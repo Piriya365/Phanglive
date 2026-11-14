@@ -1,0 +1,311 @@
+// Thin client for the local engine. Same origin: the engine serves this UI.
+
+export interface LiveStatus {
+  sessionId: string;
+  accountId: string;
+  state: 'starting' | 'live';
+  startedAt: string;
+  clipIndex: number;
+  clipCount: number;
+  clipName: string;
+  clipOffset: number;
+  clipDuration: number;
+  loops: number;
+  pinned: string;
+  nextPin: string;
+  nextPinIn: number;
+}
+
+export interface Account {
+  id: string;
+  name: string;
+  nickname: string;
+  handle: string;
+  uid: string;
+  hasCookie: boolean;
+  cookieStatus: 'none' | 'unknown' | 'ok' | 'expired';
+  verifiedAt: string;
+  rtmpUrl: string;
+  hasStreamKey: boolean;
+  title: string;
+  playlistId: string;
+  encodeMode: 'copy' | 'encode';
+  targetMode: 'rtmp' | 'test';
+  autoStopSeconds: number | null;
+  autoRestartSeconds: number | null;
+  createdAt: string;
+  live: LiveStatus | null;
+  nextRestartAt: string;
+  clipCount: number;
+  playlistName: string;
+}
+
+export interface AccountOptions {
+  proxyUrl: string;
+  keywordReply: boolean;
+  aiReply: boolean;
+  aiNotes: string;
+  aiBanned: string;
+  autoPin: boolean;
+  silenceStop: boolean;
+  overlay: { path: string; pos: string; scale: number; opacity: number };
+}
+
+export interface Product {
+  accountId: string;
+  productId: string;
+  title: string;
+  price: string;
+  image: string;
+}
+
+export interface ChatMsg {
+  id: string;
+  user: string;
+  uniqueId?: string;
+  text: string;
+  at: string;
+  kind: 'viewer' | 'reply';
+  source?: string;
+  status?: string;
+  note?: string;
+}
+
+export interface RoomState {
+  sessionId: string;
+  roomId: string;
+  viewers: number;
+  totalUsers: number;
+  peakViewers: number;
+  gmv: number;
+  gmvText: string;
+  gmvAt: string;
+  pinned: string;
+  aiStatus: string;
+  keeperSeen: string;
+  chat: ChatMsg[];
+  chatCount: number;
+  repliesSent: number;
+  repliesFailed: number;
+  pendingReplies: number;
+}
+
+export interface TelegramCfg {
+  configured: boolean;
+  botName: string;
+  chatId: string;
+  chatTitle: string;
+  events: Record<string, boolean>;
+}
+
+export interface AICfg {
+  baseUrl: string;
+  model: string;
+  hasKey: boolean;
+}
+
+export interface Video {
+  id: string;
+  filename: string;
+  path: string;
+  sizeBytes: number;
+  duration: number;
+  width: number;
+  height: number;
+  vcodec: string;
+  acodec: string;
+  hasThumb: boolean;
+  missing: boolean;
+  usedIn: number;
+  createdAt: string;
+  prepareState: string;
+  prepareError: string;
+}
+
+export interface PinCue {
+  id?: string;
+  product: string;
+  offsetSeconds: number;
+  durationSeconds: number;
+  productId?: string;
+}
+
+export interface PlaylistItem {
+  id: string;
+  videoId: string;
+  filename: string;
+  duration: number;
+  hasThumb: boolean;
+  cues: PinCue[];
+}
+
+export interface Playlist {
+  id: string;
+  name: string;
+  createdAt: string;
+  items: PlaylistItem[];
+  duration: number;
+  usedBy: string[];
+}
+
+export interface Rule {
+  id: string;
+  keyword: string;
+  response: string;
+  matchType: 'contains' | 'exact';
+  enabled: boolean;
+}
+
+export interface SessionRow {
+  id: string;
+  accountId: string;
+  accountName: string;
+  playlistName: string;
+  state: 'starting' | 'live' | 'stopped' | 'error';
+  startedAt: string;
+  endedAt: string;
+  endReason: string;
+  clipsPlayed: number;
+  pinsFired: number;
+  seconds: number;
+  chatCount: number;
+  repliesSent: number;
+  viewersPeak: number;
+  gmv: string;
+}
+
+export interface SessionLog {
+  at: string;
+  level: string;
+  stage: string;
+  message: string;
+}
+
+export interface Summary {
+  days: number;
+  sessions: number;
+  seconds: number;
+  errors: number;
+  clips: number;
+  pins: number;
+  series: { date: string; seconds: number }[];
+}
+
+export interface ApiResult {
+  status: number;
+  finalUrl: string;
+  contentType: string;
+  loggedOut: boolean;
+  body: string;
+  truncated: boolean;
+  elapsedMs: number;
+}
+
+export class ApiError extends Error {
+  code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(`/api${path}`, {
+    method,
+    headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  if (res.status === 204) return undefined as T;
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    const e = data?.error;
+    throw new ApiError(e?.code ?? 'UNKNOWN', e?.message ?? `ทำรายการไม่สำเร็จ (HTTP ${res.status})`);
+  }
+  return data as T;
+}
+
+export const api = {
+  system: () => call<{ version: string; dataDir: string; ffmpeg: string; ffmpegFound: boolean; ffprobe: string; ffmpegPath: string; liveCount: number }>('GET', '/system'),
+  saveSettings: (s: Record<string, string>) => call('PUT', '/settings', s),
+
+  accounts: () => call<{ items: Account[] }>('GET', '/accounts').then((r) => r.items),
+  account: (id: string) => call<Account>('GET', `/accounts/${id}`),
+  createAccount: (name: string) => call<Account>('POST', '/accounts', { name }),
+  updateAccount: (id: string, patch: Record<string, unknown>) => call<Account>('PUT', `/accounts/${id}`, patch),
+  deleteAccount: (id: string) => call<void>('DELETE', `/accounts/${id}`),
+  setCookie: (id: string, cookie: string) =>
+    call<{ account: Account; status?: string; profile?: { nickname: string; handle: string } | null; http?: ApiResult }>('POST', `/accounts/${id}/cookie`, { cookie, verify: true }),
+  clearCookie: (id: string) => call<Account>('DELETE', `/accounts/${id}/cookie`),
+  verify: (id: string) =>
+    call<{ account: Account; status: string; profile: { nickname: string; handle: string; uid: string } | null; http: ApiResult }>('POST', `/accounts/${id}/verify`),
+  apiCall: (id: string, url: string, withCookie = true) => call<ApiResult>('POST', `/accounts/${id}/api-call`, { url, withCookie }),
+  startLive: (id: string) => call<{ sessionId: string; warnings: string[] | null }>('POST', `/accounts/${id}/live`),
+  stopLive: (id: string) => call<void>('DELETE', `/accounts/${id}/live`),
+
+  rules: (id: string) => call<{ items: Rule[] }>('GET', `/accounts/${id}/keyword-rules`).then((r) => r.items),
+  createRule: (id: string, r: Partial<Rule>) => call<Rule>('POST', `/accounts/${id}/keyword-rules`, r),
+  updateRule: (r: Rule) => call<Rule>('PUT', `/keyword-rules/${r.id}`, r),
+  deleteRule: (rid: string) => call<void>('DELETE', `/keyword-rules/${rid}`),
+  testRules: (id: string, message: string) => call<{ match: Rule | null }>('POST', `/accounts/${id}/keyword-test`, { message }),
+
+  sessions: (accountId?: string) =>
+    call<{ items: SessionRow[] }>('GET', `/sessions${accountId ? `?account=${accountId}` : ''}`).then((r) => r.items),
+  summary: (days: number) => call<Summary>('GET', `/sessions/summary?days=${days}`),
+  session: (sid: string) => call<{ session: SessionRow; logs: SessionLog[] }>('GET', `/sessions/${sid}`),
+
+  videos: () => call<{ items: Video[]; totalBytes: number }>('GET', '/videos'),
+  importVideos: (paths: string[], copy: boolean) =>
+    call<{ results: { path: string; id?: string; error?: string }[] }>('POST', '/videos/import', { paths, copy }),
+  deleteVideo: (vid: string) => call<void>('DELETE', `/videos/${vid}`),
+
+  options: (id: string) => call<AccountOptions>('GET', `/accounts/${id}/options`),
+  saveOptions: (id: string, patch: Partial<AccountOptions>) => call<AccountOptions>('PUT', `/accounts/${id}/options`, patch),
+  setOverlay: (id: string, path: string) => call<AccountOptions>('POST', `/accounts/${id}/overlay`, { path }),
+  clearOverlay: (id: string) => call<AccountOptions>('DELETE', `/accounts/${id}/overlay`),
+  products: (id: string) => call<{ items: Product[] }>('GET', `/accounts/${id}/products`).then((r) => r.items),
+  allProducts: () => call<{ items: Product[] }>('GET', '/products').then((r) => r.items),
+  clearProducts: (id: string) => call<void>('DELETE', `/accounts/${id}/products`),
+  room: (sid: string) => call<RoomState>('GET', `/live/${sid}/room`),
+  roomReply: (sid: string, text: string) => call('POST', `/live/${sid}/reply`, { text }),
+  roomPin: (sid: string, productId: string, op: 'pin' | 'unpin') => call('POST', `/live/${sid}/pin`, { productId, op }),
+  playlistRules: (pid: string) => call<{ items: Rule[] }>('GET', `/playlists/${pid}/keyword-rules`).then((r) => r.items),
+  createPlaylistRule: (pid: string, r: Partial<Rule>) => call<Rule>('POST', `/playlists/${pid}/keyword-rules`, r),
+  telegram: () => call<TelegramCfg>('GET', '/telegram'),
+  saveTelegram: (patch: Record<string, unknown>) => call<TelegramCfg>('PUT', '/telegram', patch),
+  discoverTelegram: () => call<{ chats: { id: string; title: string; type: string }[] }>('POST', '/telegram/discover'),
+  testTelegram: () => call('POST', '/telegram/test'),
+  ai: () => call<AICfg>('GET', '/ai'),
+  saveAI: (patch: Record<string, unknown>) => call<AICfg>('PUT', '/ai', patch),
+  tryAI: (accountId: string, question: string) => call<{ replies: { reply: string; topic: string }[] }>('POST', '/ai/try', { accountId, question }),
+  audit: () => call<{ items: { at: string; action: string; detail: string }[] }>('GET', '/audit').then((r) => r.items),
+  prepareVideo: (vid: string) => call('POST', `/videos/${vid}/prepare`),
+
+  playlists: () => call<{ items: Playlist[] }>('GET', '/playlists').then((r) => r.items),
+  createPlaylist: (name: string) => call<{ id: string }>('POST', '/playlists', { name }),
+  renamePlaylist: (pid: string, name: string) => call('PUT', `/playlists/${pid}`, { name }),
+  deletePlaylist: (pid: string) => call<void>('DELETE', `/playlists/${pid}`),
+  addItems: (pid: string, videoIds: string[]) => call<void>('POST', `/playlists/${pid}/items`, { videoIds }),
+  reorder: (pid: string, itemIds: string[]) => call<void>('PUT', `/playlists/${pid}/order`, { itemIds }),
+  removeItem: (iid: string) => call<void>('DELETE', `/playlist-items/${iid}`),
+  putCues: (iid: string, cues: PinCue[]) => call<{ cues: PinCue[] }>('PUT', `/playlist-items/${iid}/pin-cues`, { cues }),
+};
+
+// The desktop shell (Electron preload) — undefined in a plain browser.
+export interface DesktopBridge {
+  pickVideos: () => Promise<string[]>;
+  loginTikTok: (accountId: string) => Promise<{ ok: boolean; error?: string; cookieCount?: number }>;
+  logoutTikTok: (accountId: string) => Promise<void>;
+  importProducts: (accountId: string) => Promise<{ ok: boolean; count?: number; error?: string }>;
+  pickImage: () => Promise<string>;
+  fetchStreamKey: (accountId: string) => Promise<{ ok: boolean; server?: string; keyHint?: string; error?: string; partial?: boolean }>;
+  openDataFolder: () => Promise<void>;
+  openExternal: (url: string) => Promise<void>;
+}
+
+declare global {
+  interface Window {
+    phang?: DesktopBridge;
+  }
+}
+
+export const desktop = (): DesktopBridge | undefined => window.phang;

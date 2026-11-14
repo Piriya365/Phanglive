@@ -1,0 +1,418 @@
+{
+ "version": 1,
+ "values": [
+  {
+   "name": "audio bitrate",
+   "group": "streaming",
+   "value": "128k",
+   "source": "function 0x100e3bac0 (media.buildArgs)"
+  },
+  {
+   "name": "read input at native speed (-re)",
+   "group": "streaming",
+   "value": true,
+   "source": "function 0x100e3bac0 (media.buildArgs)"
+  },
+  {
+   "name": "loop playlist forever (-stream_loop -1)",
+   "group": "streaming",
+   "value": true,
+   "source": "function 0x100e3bac0 (media.buildArgs)"
+  },
+  {
+   "name": "output container",
+   "group": "streaming",
+   "value": "flv",
+   "source": "function 0x100e3bac0 (media.buildArgs)"
+  },
+  {
+   "name": "video bitrate (encode mode)",
+   "group": "streaming",
+   "value": 4500,
+   "unit": "kbps",
+   "source": "function 0x100e3e330 (media.rateControlFor)"
+  },
+  {
+   "name": "stop grace before kill",
+   "group": "streaming",
+   "value": 5,
+   "unit": "s",
+   "source": "function 0x100733c50 (config.Load, FFMPEG_STOP_TIMEOUT)"
+  },
+  {
+   "name": "thumbnail frame time",
+   "group": "library",
+   "value": 0.5,
+   "unit": "s",
+   "source": "string -ss0.5 in media.buildArgs table"
+  },
+  {
+   "name": "keyword match modes",
+   "group": "chat",
+   "value": "contains, exact",
+   "source": "use-list-keyword-rules.ts"
+  },
+  {
+   "name": "playlist name max",
+   "group": "playlists",
+   "value": 200,
+   "unit": "chars",
+   "source": "CreatePlaylistDialog.tsx MAX_NAME"
+  },
+  {
+   "name": "pin duration maximum",
+   "group": "pins",
+   "value": 86400,
+   "unit": "s",
+   "source": "PinCueEditor.tsx MAX_DURATION_SECONDS"
+  },
+  {
+   "name": "pin duration 0 means sticky",
+   "group": "pins",
+   "value": true,
+   "source": "use-pin-cues.ts"
+  },
+  {
+   "name": "concurrent live warning threshold",
+   "group": "live",
+   "value": 3,
+   "unit": "lives",
+   "source": "function 0x100e93c80 (sessions.Start, cmp #3 @0x100e95558)"
+  },
+  {
+   "name": "logged-in cookie",
+   "group": "cookie",
+   "value": "sessionid",
+   "source": "electron src/tiktok-login.js"
+  },
+  {
+   "name": "user id from cookie",
+   "group": "cookie",
+   "value": "multi_sids pair matching sessionid",
+   "source": "function 0x100706ae0 (accounts.userIDFromCookie)"
+  },
+  {
+   "name": "profile check endpoint",
+   "group": "cookie",
+   "value": "https://www.tiktok.com/node-webapp/api/common-app-context",
+   "source": "function 0x100702cf0 (accounts.fetchProfile) / binary strings"
+  },
+  {
+   "name": "expired-cookie URL markers",
+   "group": "cookie",
+   "value": "login, passport, signup, /sso, account/login",
+   "source": "function 0x100707690 (accounts.looksLikeLogin)"
+  },
+  {
+   "name": "auto-stop minimum",
+   "group": "auto",
+   "value": 60,
+   "unit": "s",
+   "source": "function 0x100e43880 (livesettings.SetAutoStop)"
+  },
+  {
+   "name": "auto-restart minimum",
+   "group": "auto",
+   "value": 30,
+   "unit": "s",
+   "source": "function 0x100e43ce0 (livesettings.SetAutoRestart)"
+  },
+  {
+   "name": "auto window maximum",
+   "group": "auto",
+   "value": 86400,
+   "unit": "s",
+   "source": "functions 0x100e43880 / 0x100e43ce0"
+  },
+  {
+   "name": "keyword max length",
+   "group": "chat",
+   "value": 64,
+   "unit": "runes",
+   "source": "function 0x100ee6d00 (keywordrules.validateRule)"
+  },
+  {
+   "name": "reply max length",
+   "group": "chat",
+   "value": 500,
+   "unit": "runes",
+   "source": "function 0x100ee6d00 (keywordrules.validateRule)"
+  },
+  {
+   "name": "keyword/reply need a visible character",
+   "group": "chat",
+   "value": true,
+   "source": "function 0x100ee6ef0 (keywordrules.hasVisibleRune)"
+  },
+  {
+   "name": "first enabled matching rule wins",
+   "group": "chat",
+   "value": true,
+   "source": "function 0x100ee75d0 (keywordreply.match)"
+  },
+  {
+   "name": "echo guard weight threshold",
+   "group": "chat",
+   "value": 298,
+   "source": "function 0x100ee7990 (keywordreply.isEcho)"
+  },
+  {
+   "name": "one cue per product per clip",
+   "group": "pins",
+   "value": true,
+   "source": "function 0x100ef2c60 (pincue.validateCues)"
+  },
+  {
+   "name": "video file type",
+   "group": "library",
+   "value": ".mp4 only",
+   "source": "function 0x100e4c6d0 (videos.validateFilename)"
+  },
+  {
+   "name": "video filename max",
+   "group": "library",
+   "value": 255,
+   "unit": "bytes",
+   "source": "function 0x100e4c6d0 (videos.validateFilename)"
+  },
+  {
+   "name": "profile check timeout",
+   "group": "cookie",
+   "value": 15,
+   "unit": "s",
+   "source": "function 0x100702cf0 (accounts.fetchProfile)"
+  },
+  {
+   "name": "auth-failure words",
+   "group": "cookie",
+   "value": "login, log in, logged in, session, expired, not authorized, unauthorized, token",
+   "source": "function 0x100707750 (accounts.looksLikeAuthFailure)"
+  },
+  {
+   "name": "account ok needs statusCode 0 and uniqueId",
+   "group": "cookie",
+   "value": true,
+   "source": "function 0x100702fa0 (accounts.judgeProfile)"
+  },
+  {
+   "name": "x264 preset (encode mode)",
+   "group": "streaming",
+   "value": "veryfast",
+   "source": "function 0x100e3d8a0 (media encoder args)"
+  },
+  {
+   "name": "pass-through output",
+   "group": "streaming",
+   "value": "-c copy -f flv",
+   "source": "function 0x100e3bac0 (media.buildArgs)"
+  },
+  {
+   "name": "keyframe interval (-g)",
+   "group": "streaming",
+   "value": 60,
+   "unit": "frames",
+   "source": "function 0x100e3e330 (media.rateControlFor)"
+  },
+  {
+   "name": "max rate (encode mode)",
+   "group": "streaming",
+   "value": 6000,
+   "unit": "kbps",
+   "source": "function 0x100e3e330 (bitrate×4÷3)"
+  },
+  {
+   "name": "buffer size (encode mode)",
+   "group": "streaming",
+   "value": 9000,
+   "unit": "kbps",
+   "source": "function 0x100e3e330 (bitrate×2)"
+  },
+  {
+   "name": "ffmpeg max restarts in a row",
+   "group": "streaming",
+   "value": 8,
+   "source": "function 0x100733c50 (config.Load, FFMPEG_MAX_RESTARTS)"
+  },
+  {
+   "name": "ffmpeg restart delay",
+   "group": "streaming",
+   "value": 1000,
+   "unit": "ms",
+   "source": "function 0x100733c50 (config.Load, FFMPEG_RESTART_DELAY)"
+  },
+  {
+   "name": "ffmpeg restart backoff max",
+   "group": "streaming",
+   "value": 30000,
+   "unit": "ms",
+   "source": "function 0x100733c50 (config.Load, FFMPEG_RESTART_BACKOFF_MAX)"
+  },
+  {
+   "name": "ffmpeg recover after",
+   "group": "streaming",
+   "value": 10000,
+   "unit": "ms",
+   "source": "function 0x100733c50 (config.Load, FFMPEG_RECOVER_AFTER)"
+  },
+  {
+   "name": "ffmpeg startup grace",
+   "group": "streaming",
+   "value": 3000,
+   "unit": "ms",
+   "source": "function 0x100733c50 (config.Load, FFMPEG_STARTUP_GRACE)"
+  },
+  {
+   "name": "restart backoff grows by doubling",
+   "group": "streaming",
+   "value": true,
+   "source": "function 0x100e86be0 (sessions.mediaRuntime.backoffDelay)"
+  },
+  {
+   "name": "pin fires at exact cue offset each clip play",
+   "group": "pins",
+   "value": true,
+   "source": "function 0x100f82ba0 (pinsched.loopEvents)"
+  },
+  {
+   "name": "auto-unpin only if before clip end",
+   "group": "pins",
+   "value": true,
+   "source": "function 0x100f82ba0 (pinsched.loopEvents)"
+  },
+  {
+   "name": "cue offset at or past clip length is rejected",
+   "group": "pins",
+   "value": true,
+   "source": "function 0x100f82ff0 (pinsched.Run)"
+  },
+  {
+   "name": "thumbnail width",
+   "group": "library",
+   "value": 540,
+   "unit": "px",
+   "source": "function 0x100e39530 (media.StillArgs)"
+  },
+  {
+   "name": "thumbnail JPEG quality (-q:v)",
+   "group": "library",
+   "value": 3,
+   "source": "function 0x100e39530 (media.StillArgs)"
+  },
+  {
+   "name": "keyword reply max delay",
+   "group": "chat",
+   "value": 7000,
+   "unit": "ms",
+   "source": "function 0x100ee7210 (keywordreply.defaultJitter)"
+  },
+  {
+   "name": "AI round interval",
+   "group": "ai",
+   "value": 15,
+   "unit": "s",
+   "source": "function 0x100733c50 (config.Load AI_REPLY_ROUND_SECONDS)"
+  },
+  {
+   "name": "AI max replies per round",
+   "group": "ai",
+   "value": 3,
+   "source": "function 0x100733c50 (config.Load AI_REPLY_MAX_PER_ROUND)"
+  },
+  {
+   "name": "AI timeout",
+   "group": "ai",
+   "value": 15,
+   "unit": "s",
+   "source": "function 0x100733c50 (config.Load AI_REPLY_TIMEOUT_SECONDS)"
+  },
+  {
+   "name": "AI gap min",
+   "group": "ai",
+   "value": 5,
+   "unit": "s",
+   "source": "function 0x100733c50 (config.Load AI_REPLY_GAP_MIN_SECONDS)"
+  },
+  {
+   "name": "AI gap max",
+   "group": "ai",
+   "value": 8,
+   "unit": "s",
+   "source": "function 0x100733c50 (config.Load AI_REPLY_GAP_MAX_SECONDS)"
+  },
+  {
+   "name": "AI topic cooldown",
+   "group": "ai",
+   "value": 180,
+   "unit": "s",
+   "source": "function 0x100733c50 (config.Load AI_REPLY_TOPIC_COOLDOWN_SECONDS)"
+  },
+  {
+   "name": "AI max tokens",
+   "group": "ai",
+   "value": 400,
+   "source": "function 0x100733c50 (config.Load AI_REPLY_MAX_TOKENS)"
+  },
+  {
+   "name": "silence stop after",
+   "group": "live",
+   "value": 180,
+   "unit": "s",
+   "source": "function 0x100733c50 (config.Load SILENCE_STOP_SEC)"
+  },
+  {
+   "name": "silence threshold",
+   "group": "live",
+   "value": -50,
+   "unit": "dB",
+   "source": "function 0x100e3f460 (media.silenceArgs)"
+  },
+  {
+   "name": "GMV poll interval",
+   "group": "sales",
+   "value": 5,
+   "unit": "s",
+   "source": "function 0x100e61aa0 (gmv.Poller.Run)"
+  },
+  {
+   "name": "power guard check interval",
+   "group": "live",
+   "value": 15000,
+   "unit": "ms",
+   "source": "electron src/power-guard.js DEFAULT_INTERVAL_MS"
+  },
+  {
+   "name": "same viewer same rule gap",
+   "group": "chat",
+   "value": 60,
+   "unit": "s",
+   "estimated": true
+  },
+  {
+   "name": "chat lines kept",
+   "group": "chat",
+   "value": 300,
+   "estimated": true
+  },
+  {
+   "name": "reply max length",
+   "group": "chat",
+   "value": 150,
+   "unit": "chars",
+   "estimated": true
+  },
+  {
+   "name": "room id lookup interval",
+   "group": "live",
+   "value": 15,
+   "unit": "s",
+   "estimated": true
+  },
+  {
+   "name": "live helper poll",
+   "group": "live",
+   "value": 3000,
+   "unit": "ms",
+   "estimated": true
+  }
+ ]
+}
