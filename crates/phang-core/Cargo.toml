@@ -1,0 +1,18 @@
+[package]
+name = "phang-core"
+description = "ผังไลฟ์ core: SQLite open/schema/migrations, settings, audit, ids/time, Host guard, CLI contract (port of backend/db.go + main.go)"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rusqlite = { version = "0.43", features = ["bundled"] }
+chrono = { version = "0.4.45", default-features = false, features = ["now", "alloc"] }
+getrandom = "0.4.4"
+
+[dev-dependencies]
+tempfile = "3"

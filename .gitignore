@@ -14,3 +14,7 @@ usage.json
 capture/
 inbox/
 investigation.cany/
+
+# Rust
+/target/
+rust/bin/
