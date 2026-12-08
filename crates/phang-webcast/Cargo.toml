@@ -1,0 +1,21 @@
+[package]
+name = "phang-webcast"
+description = "ผังไลฟ์ webcast decoder: TikTok live chat frames (WebSocket push frames and /webcast/im/fetch bodies) to the simplified events keeper.js posts to the engine (port of the tiktok-live-connector part of electron/keeper.js)"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+prost = { version = "0.14", default-features = false, features = ["derive", "std"] }
+flate2 = "1.1"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+[dev-dependencies]
+serde_json = "1"
+base64 = "0.22"
+proptest = { version = "1", default-features = false, features = ["std"] }

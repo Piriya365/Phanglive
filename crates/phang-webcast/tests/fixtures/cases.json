@@ -1,0 +1,271 @@
+{
+  "generator": "crates/phang-webcast/tests/js/gen-fixtures.js",
+  "encoder": "tiktok-live-connector 2.1.1-beta1 (MIT)",
+  "decoder": "electron/keeper.js onFrame (decode section, run with stubbed Electron state)",
+  "maxFrame": 8388608,
+  "loneSurrogatesReplaced": true,
+  "cases": [
+    {
+      "name": "ws_gzip_mixed",
+      "note": "gzip payload; chat + viewer count + like (roomId only) + unknown type + chat with padded text",
+      "kind": "ws",
+      "viaHub": false,
+      "bytesB64": "CCoQByoVCg1jb21wcmVzc190eXBlEgRnemlwMgJwYjoDbXNnQswDH4sIAAAAAAAAE+O6zMglFJ6alJxYXOKckVjim1pcnJieKrSHkUtaoLFhUduDxr8r0iUW3Xv6d/rHvyvTFRou3luzy0jIn6Ox4cTGyevePYiXknqwY+aDnZ0Pdqx9sKP9wY75YPYmhQ/ze3ZsYuJOS8yIL87ILyhILfrEJOQbbFLuk+Xo5Ojo6BiflpidaviImaGLhUHK88GOVWBzmh/s6Hiwo+XBzo4HOzYoPNjZ8GDHLLDRix/s7FEwVniwY9GDHRvBNi18sGPrg50tD3asfrBjocKH+TN6P8yfPWkRIwOXPZck1FNB+fm5ocWpRcGphTC/KXGJCDRhek2igVGJxUTP1NtipTJXBTxUfDKzU2E6k7i4EOoF+CVa2LWoHRBcAVzqUJuD83NTSzIy89L9UsvdivJzQzJS3UpLSovgzlG94mg2Ja7dkPNM1Y+vYhNNPh23t4vJ+JC1et0h8SlJLOX3RfLl2eu5SrHGcDyXiEAzZigIKXI0wTy0iYkvPy+nMr40L7OwNDU+MwUaV4oKCs5uCkYKD3Z0PdixBezLmaAo27EYHDOzFBQWMTIIiRqaGxubmRpAQHxaZgXI7RIv2KFpCAAexvyAewIAAA==",
+      "outcome": "posted",
+      "sessionId": "S-fixture",
+      "postedJson": "{\"sessionId\":\"S-fixture\",\"roomId\":\"7445566778899001122\",\"messages\":[{\"id\":\"m7445000000000000001\",\"user\":\"น้องฟ้า 🌸\",\"text\":\"สนใจค่ะ เบอร์ 3 ยังมีไหม 😍🛒\",\"uniqueId\":\"fah_shopper\"},{\"id\":\"m7445000000000000003\",\"user\":\"only_unique_id\",\"text\":\"CF 2 ชิ้นครับ\",\"uniqueId\":\"only_unique_id\"}],\"viewers\":{\"viewerCount\":128,\"totalUser\":4521}}",
+      "decodedJson": "{\"roomId\":\"7445566778899001122\",\"messages\":[{\"id\":\"m7445000000000000001\",\"user\":\"น้องฟ้า 🌸\",\"text\":\"สนใจค่ะ เบอร์ 3 ยังมีไหม 😍🛒\",\"uniqueId\":\"fah_shopper\"},{\"id\":\"m7445000000000000003\",\"user\":\"only_unique_id\",\"text\":\"CF 2 ชิ้นครับ\",\"uniqueId\":\"only_unique_id\"}],\"viewers\":{\"viewerCount\":128,\"totalUser\":4521}}"
+    },
+    {
+      "name": "ws_gzip_mixed_hub",
+      "note": "same frame read by the shared reply account (via: hub)",
+      "kind": "ws",
+      "viaHub": true,
+      "bytesB64": "CCoQBzICcGI6A21zZ0LNAx+LCAAAAAAAABPjuszIJRSempScWFzinJFY4ptaXJyYniq0h5FLWqCxYVHbg8a/K9IlFt17+nf6x78r0xUaLt5bs8tIyJ+jseHExsnr3j2Il5J6sGPmg52dD3asfbCj/cGO+WD2JoUP83t2bGLiTkvMiC/OyC8oSC36xCTkG2xS7pPl6OTo6OgYn5aYnWr4iJmhi4VByvPBjlVgc5of7Oh4sKPlwc6OBzs2KDzY2fBgxyyw0Ysf7OxRMFZ4sGPRgx0bwTYtfLBj64OdLQ92rH6wY6HCh/kzej/Mnz1pESMDlz2XJNRTQfn5uaHFqUXBqYUwvylxiQg0YXpNooFRicVEz9TbYqUyVwU8VHwys1NhOpO4uBDqBfglWti1qB0QXAFc6lCbg/NzU0syMvPS/VLL3Yryc0MyUt1KS0qL4M5RVfOdvDv/r7mq/qqVfOpPXNQ+Tk9YvkM0x3HXiwsn6qNaFlw/UPBkKlcp1hiO5xIRaMYMBSFFjiaYhzYx8eXn5VTGl+ZlFpamxmemQONKUUHB2U3BSOHBjq4HO7aAfTkTFGU7FoNjZpaCwiJGBiFRQ3NjYzNTAwiIT8usALld4gU7NA0BADnMEEx7AgAA",
+      "outcome": "posted",
+      "sessionId": "S-hub",
+      "postedJson": "{\"sessionId\":\"S-hub\",\"via\":\"hub\",\"roomId\":\"7445566778899001122\",\"messages\":[{\"id\":\"m7445000000000000001\",\"user\":\"น้องฟ้า 🌸\",\"text\":\"สนใจค่ะ เบอร์ 3 ยังมีไหม 😍🛒\",\"uniqueId\":\"fah_shopper\"},{\"id\":\"m7445000000000000003\",\"user\":\"only_unique_id\",\"text\":\"CF 2 ชิ้นครับ\",\"uniqueId\":\"only_unique_id\"}],\"viewers\":{\"viewerCount\":128,\"totalUser\":4521}}",
+      "decodedJson": "{\"roomId\":\"7445566778899001122\",\"messages\":[{\"id\":\"m7445000000000000001\",\"user\":\"น้องฟ้า 🌸\",\"text\":\"สนใจค่ะ เบอร์ 3 ยังมีไหม 😍🛒\",\"uniqueId\":\"fah_shopper\"},{\"id\":\"m7445000000000000003\",\"user\":\"only_unique_id\",\"text\":\"CF 2 ชิ้นครับ\",\"uniqueId\":\"only_unique_id\"}],\"viewers\":{\"viewerCount\":128,\"totalUser\":4521}}"
+    },
+    {
+      "name": "ws_plain_mixed",
+      "note": "same messages, payload not gzipped",
+      "kind": "ws",
+      "viaHub": false,
+      "bytesB64": "CCoQBzICcGI6A21zZ0L7BArTAQoSV2ViY2FzdENoYXRNZXNzYWdlErwBChsQgYCihuCB/ahnGKLe5f2X8f2pZyCA0d6sujISTwiBgMixk67u4F8aGuC4meC5ieC4reC4h+C4n+C5ieC4siDwn4y4sgILZmFoX3Nob3BwZXLyAhJNUzR3TGpBQkFBQUFfZmFrZTHiAwCKBAAaSeC4quC4meC5g+C4iOC4hOC5iOC4sCDguYDguJrguK3guKPguYwgMyDguKLguLHguIfguKHguLXguYTguKvguKEg8J+YjfCfm5KiAQAKPwoZV2ViY2FzdFJvb21Vc2VyU2VxTWVzc2FnZRIiChQQgoCihuCB/ahnGKLe5f2X8f2pZxiAASIENC41SzipIwp4ChJXZWJjYXN0TGlrZU1lc3NhZ2USYgoKGKLe5f2X8f2pZxAPGIQHKk8IgYDIsZOu7uBfGhrguJnguYnguK3guIfguJ/guYnguLIg8J+MuLICC2ZhaF9zaG9wcGVy8gISTVM0d0xqQUJBQUFBX2Zha2Ux4gMAigQAClAKJ1dlYmNhc3RTb21ldGhpbmdOZXdGcm9tVGhlRnV0dXJlTWVzc2FnZRIli4JZDA2RFk0K9e8fBuKmu0mJ0Eyy7YgpQYXX0GKX36L6T8phMwp1ChJXZWJjYXN0Q2hhdE1lc3NhZ2USXwoUEIOAoobggf2oZxii3uX9l/H9qWcSIQiCgMixk67u4F+yAg5vbmx5X3VuaXF1ZV9pZOIDAIoEABohICBDRiAyIOC4iuC4tOC5ieC4meC4hOC4o+C4seC4miAgogEAEhUxNzMzNjUwMDAwMDAwX2ZpeHR1cmUY6AcggNHerLoy",
+      "outcome": "posted",
+      "sessionId": "S-fixture",
+      "postedJson": "{\"sessionId\":\"S-fixture\",\"roomId\":\"7445566778899001122\",\"messages\":[{\"id\":\"m7445000000000000001\",\"user\":\"น้องฟ้า 🌸\",\"text\":\"สนใจค่ะ เบอร์ 3 ยังมีไหม 😍🛒\",\"uniqueId\":\"fah_shopper\"},{\"id\":\"m7445000000000000003\",\"user\":\"only_unique_id\",\"text\":\"CF 2 ชิ้นครับ\",\"uniqueId\":\"only_unique_id\"}],\"viewers\":{\"viewerCount\":128,\"totalUser\":4521}}",
+      "decodedJson": "{\"roomId\":\"7445566778899001122\",\"messages\":[{\"id\":\"m7445000000000000001\",\"user\":\"น้องฟ้า 🌸\",\"text\":\"สนใจค่ะ เบอร์ 3 ยังมีไหม 😍🛒\",\"uniqueId\":\"fah_shopper\"},{\"id\":\"m7445000000000000003\",\"user\":\"only_unique_id\",\"text\":\"CF 2 ชิ้นครับ\",\"uniqueId\":\"only_unique_id\"}],\"viewers\":{\"viewerCount\":128,\"totalUser\":4521}}"
+    },
+    {
+      "name": "fetch_plain_mixed",
+      "note": "/webcast/im/fetch body, not gzipped",
+      "kind": "fetch",
+      "viaHub": false,
+      "bytesB64": "CtMBChJXZWJjYXN0Q2hhdE1lc3NhZ2USvAEKGxCBgKKG4IH9qGcYot7l/Zfx/alnIIDR3qy6MhJPCIGAyLGTru7gXxoa4LiZ4LmJ4Lit4LiH4Lif4LmJ4LiyIPCfjLiyAgtmYWhfc2hvcHBlcvICEk1TNHdMakFCQUFBQV9mYWtlMeIDAIoEABpJ4Liq4LiZ4LmD4LiI4LiE4LmI4LiwIOC5gOC4muC4reC4o+C5jCAzIOC4ouC4seC4h+C4oeC4teC5hOC4q+C4oSDwn5iN8J+bkqIBAAo/ChlXZWJjYXN0Um9vbVVzZXJTZXFNZXNzYWdlEiIKFBCCgKKG4IH9qGcYot7l/Zfx/alnGIABIgQ0LjVLOKkjCngKEldlYmNhc3RMaWtlTWVzc2FnZRJiCgoYot7l/Zfx/alnEA8YhAcqTwiBgMixk67u4F8aGuC4meC5ieC4reC4h+C4n+C5ieC4siDwn4y4sgILZmFoX3Nob3BwZXLyAhJNUzR3TGpBQkFBQUFfZmFrZTHiAwCKBAAKUAonV2ViY2FzdFNvbWV0aGluZ05ld0Zyb21UaGVGdXR1cmVNZXNzYWdlEiWidGkI5dqxjytCgQljKPGrLuwlKoI9SgkAQ0+iFY9k9tLDMzSMCnUKEldlYmNhc3RDaGF0TWVzc2FnZRJfChQQg4CihuCB/ahnGKLe5f2X8f2pZxIhCIKAyLGTru7gX7ICDm9ubHlfdW5pcXVlX2lk4gMAigQAGiEgIENGIDIg4LiK4Li04LmJ4LiZ4LiE4Lij4Lix4LiaICCiAQASFTE3MzM2NTAwMDAwMDBfZml4dHVyZRjoByCA0d6sujI=",
+      "outcome": "posted",
+      "sessionId": "S-fixture",
+      "postedJson": "{\"sessionId\":\"S-fixture\",\"roomId\":\"7445566778899001122\",\"messages\":[{\"id\":\"m7445000000000000001\",\"user\":\"น้องฟ้า 🌸\",\"text\":\"สนใจค่ะ เบอร์ 3 ยังมีไหม 😍🛒\",\"uniqueId\":\"fah_shopper\"},{\"id\":\"m7445000000000000003\",\"user\":\"only_unique_id\",\"text\":\"CF 2 ชิ้นครับ\",\"uniqueId\":\"only_unique_id\"}],\"viewers\":{\"viewerCount\":128,\"totalUser\":4521}}",
+      "decodedJson": "{\"roomId\":\"7445566778899001122\",\"messages\":[{\"id\":\"m7445000000000000001\",\"user\":\"น้องฟ้า 🌸\",\"text\":\"สนใจค่ะ เบอร์ 3 ยังมีไหม 😍🛒\",\"uniqueId\":\"fah_shopper\"},{\"id\":\"m7445000000000000003\",\"user\":\"only_unique_id\",\"text\":\"CF 2 ชิ้นครับ\",\"uniqueId\":\"only_unique_id\"}],\"viewers\":{\"viewerCount\":128,\"totalUser\":4521}}"
+    },
+    {
+      "name": "fetch_gzip_mixed",
+      "note": "/webcast/im/fetch body, gzipped",
+      "kind": "fetch",
+      "viaHub": false,
+      "bytesB64": "H4sIAAAAAAAAE+O6zMglFJ6alJxYXOKckVjim1pcnJieKrSHkUtaoLFhUduDxr8r0iUW3Xv6d/rHvyvTFRou3luzy0jIn6Ox4cTGyevePYiXknqwY+aDnZ0Pdqx9sKP9wY75YPYmhQ/ze3ZsYuJOS8yIL87ILyhILfrEJOQbbFLuk+Xo5Ojo6BiflpidaviImaGLhUHK88GOVWBzmh/s6Hiwo+XBzo4HOzYoPNjZ8GDHLLDRix/s7FEwVniwY9GDHRvBNi18sGPrg50tD3asfrBjocKH+TN6P8yfPWkRIwOXPZck1FNB+fm5ocWpRcGphTC/KXGJCDRhek2igVGJxUTP1NtipTJXBTxUfDKzU2E6k7i4EOoF+CVa2LWoHRBcAVzqUJuD83NTSzIy89L9UsvdivJzQzJS3UpLSovgzlFlfMhtLHJ4fXHig7U93dr5n17W9i9ZGXLH56CfrszM5BfJlU8DPm7hKsUaw/FcIgLNmKEgpMjRBPPQJia+/LycyvjSvMzC0tT4zBRoXCkqKDi7KRgpPNjR9WDHFrAvZ4KibMdicMzMUlBYxMggJGpobmxsZmoAAfFpmRUgt0u8YIemIQBAXuUTewIAAA==",
+      "outcome": "posted",
+      "sessionId": "S-fixture",
+      "postedJson": "{\"sessionId\":\"S-fixture\",\"roomId\":\"7445566778899001122\",\"messages\":[{\"id\":\"m7445000000000000001\",\"user\":\"น้องฟ้า 🌸\",\"text\":\"สนใจค่ะ เบอร์ 3 ยังมีไหม 😍🛒\",\"uniqueId\":\"fah_shopper\"},{\"id\":\"m7445000000000000003\",\"user\":\"only_unique_id\",\"text\":\"CF 2 ชิ้นครับ\",\"uniqueId\":\"only_unique_id\"}],\"viewers\":{\"viewerCount\":128,\"totalUser\":4521}}",
+      "decodedJson": "{\"roomId\":\"7445566778899001122\",\"messages\":[{\"id\":\"m7445000000000000001\",\"user\":\"น้องฟ้า 🌸\",\"text\":\"สนใจค่ะ เบอร์ 3 ยังมีไหม 😍🛒\",\"uniqueId\":\"fah_shopper\"},{\"id\":\"m7445000000000000003\",\"user\":\"only_unique_id\",\"text\":\"CF 2 ชิ้นครับ\",\"uniqueId\":\"only_unique_id\"}],\"viewers\":{\"viewerCount\":128,\"totalUser\":4521}}"
+    },
+    {
+      "name": "ws_chat_edge_cases",
+      "note": "chat simplification edge cases: truncation (UTF-16), missing user/common, JS trim set, int64 ids; chat common.roomId is not used",
+      "kind": "ws",
+      "viaHub": false,
+      "bytesB64": "CCoQBzICcGI6A21zZ0KZBh+LCAAAAAAAABPtV89PE0EU7q5GyiCwriXBJsQx8egBLGBSvRTjAQQ9YKK3daVLWaQtdttYRMLys9AQI4oiNVKpIWr8kdAgzurBhJMno/8AeakhejCKJsYT0cy01Qp74NCESzff3mbm+743b968QascEs8qF9pkLXi8Qw62KJomexTxHYd4oUSc5exRDshdMMaBJMEYADIFJAJkYFuQ5K3dsuSWFZ8ntcMS3WmxHwQSBfISjDEgz4AkqEryEAydTVgEMoNrqxOcBX0y9/me+twtTnL2vm1xtBa/o9M/yRcrXn+nKrWFghlrDuboBRiDQOaAjDE7t4EYbOYtIAtsM4aBPACyxCIQoU5PmhqtQ7xQKu76GzZjmK5KJ81Rktwo0uDNA0nQxRymi1UhXiiz2zYsgkOaEqCTlsxjHefE09YB/e3CzedfQbLbgcywvHrGMiqezjG8Fp8gSb6kXe6QtA5/d7cS+MGLLa21l5s7XQ0ul8sltcsXlZqMkcaNGtr8Xq/fh1OjN7DqxixsSRawfwavAhnMEg/TbKEj5qhwyVR3I7KIB6yDWeFJvszv6+qRQj71UkiRVHdGyv4MNcu/NG2E6fBqnkY3ZlnoMyU4h3ihPO+xoXz9pnwq4gUh/3tRjovRR13/9vrN8v2U/ghTAU/MU2GKHrs9+ZfgTPPjnPMRzdaGSO7GsFIWAxLDTa04pQ+VIqr2nrnaUapWzL/aQ8sjp04045wU3nS8jSFawppal0eoviGrqb4vRYgX9uZf32QRPSkFFFDANmEtfm0cyHSm/0rfyRPFplXgpxXxgi3/VSBmZddkAQUUUMB/oOXovGk1akIlwq/fmY/bSv9cke6TWe+zyFq3eSAxynDdvC27gmxClqG/MrGyuj79ff2xZytcx1RfsL4We+XwURzw+72Ul7VarC+Msoq7qSmjA6JgjFNJs+aSIhyqEioa9iEuLNp6q530RdTnxL01Ti0YUH2evvyXZzHz8HGrWneX3HNGCQcTnEWsqDnicNTXVac/qV0NB0MBpfJzEdY/rDx9dfgPDgWoP/kPAAA=",
+      "outcome": "posted",
+      "sessionId": "S-fixture",
+      "postedJson": "{\"sessionId\":\"S-fixture\",\"messages\":[{\"id\":\"m11\",\"user\":\"ป้าแดงกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกก\",\"text\":\"ชื่อยาวเกิน 40\",\"uniqueId\":\"pa_daeng\"},{\"id\":\"m12\",\"user\":\"กกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกก�\",\"text\":\"อีโมจิถูกตัดครึ่ง\",\"uniqueId\":\"emoji_cut\"},{\"id\":\"m13\",\"user\":\"?\",\"text\":\"ไม่มีชื่อเลย\",\"uniqueId\":\"\"},{\"id\":\"m14\",\"user\":\"?\",\"text\":\"ไม่มี user\",\"uniqueId\":\"\"},{\"id\":\"mน้องฟ้า 🌸|ไม่มี common → id จากชื่อ|ข้อความ\",\"user\":\"น้องฟ้า 🌸\",\"text\":\"ไม่มี common → id จากชื่อ|ข้อความ\",\"uniqueId\":\"fah_shopper\"},{\"id\":\"m0\",\"user\":\"only_unique_id\",\"text\":\"common ว่าง → msgId 0\",\"uniqueId\":\"only_unique_id\"},{\"id\":\"m17\",\"user\":\"น้องฟ้า 🌸\",\"text\":\"ตัดช่องว่างแบบ JS\",\"uniqueId\":\"fah_shopper\"},{\"id\":\"m18\",\"user\":\"น้องฟ้า 🌸\",\"text\":\"NEL ไม่ถูกตัดใน JS\",\"uniqueId\":\"fah_shopper\"},{\"id\":\"m19\",\"user\":\"น้องฟ้า 🌸\",\"text\":\"ขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขข�\",\"uniqueId\":\"fah_shopper\"},{\"id\":\"m20\",\"user\":\"น้องฟ้า 🌸\",\"text\":\"คคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคค\",\"uniqueId\":\"fah_shopper\"},{\"id\":\"m-9\",\"user\":\"only_unique_id\",\"text\":\"msgId ติดลบ\",\"uniqueId\":\"only_unique_id\"},{\"id\":\"m9223372036854775807\",\"user\":\"only_unique_id\",\"text\":\"int64 max; roomId ในแชทไม่ถูกใช้\",\"uniqueId\":\"only_unique_id\"},{\"id\":\"m21\",\"user\":\"น้องฟ้า 🌸\",\"text\":\"มี displayText\",\"uniqueId\":\"fah_shopper\"}]}",
+      "decodedJson": "{\"messages\":[{\"id\":\"m11\",\"user\":\"ป้าแดงกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกก\",\"text\":\"ชื่อยาวเกิน 40\",\"uniqueId\":\"pa_daeng\"},{\"id\":\"m12\",\"user\":\"กกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกก�\",\"text\":\"อีโมจิถูกตัดครึ่ง\",\"uniqueId\":\"emoji_cut\"},{\"id\":\"m13\",\"user\":\"?\",\"text\":\"ไม่มีชื่อเลย\",\"uniqueId\":\"\"},{\"id\":\"m14\",\"user\":\"?\",\"text\":\"ไม่มี user\",\"uniqueId\":\"\"},{\"id\":\"mน้องฟ้า 🌸|ไม่มี common → id จากชื่อ|ข้อความ\",\"user\":\"น้องฟ้า 🌸\",\"text\":\"ไม่มี common → id จากชื่อ|ข้อความ\",\"uniqueId\":\"fah_shopper\"},{\"id\":\"m0\",\"user\":\"only_unique_id\",\"text\":\"common ว่าง → msgId 0\",\"uniqueId\":\"only_unique_id\"},{\"id\":\"m17\",\"user\":\"น้องฟ้า 🌸\",\"text\":\"ตัดช่องว่างแบบ JS\",\"uniqueId\":\"fah_shopper\"},{\"id\":\"m18\",\"user\":\"น้องฟ้า 🌸\",\"text\":\"NEL ไม่ถูกตัดใน JS\",\"uniqueId\":\"fah_shopper\"},{\"id\":\"m19\",\"user\":\"น้องฟ้า 🌸\",\"text\":\"ขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขข�\",\"uniqueId\":\"fah_shopper\"},{\"id\":\"m20\",\"user\":\"น้องฟ้า 🌸\",\"text\":\"คคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคคค\",\"uniqueId\":\"fah_shopper\"},{\"id\":\"m-9\",\"user\":\"only_unique_id\",\"text\":\"msgId ติดลบ\",\"uniqueId\":\"only_unique_id\"},{\"id\":\"m9223372036854775807\",\"user\":\"only_unique_id\",\"text\":\"int64 max; roomId ในแชทไม่ถูกใช้\",\"uniqueId\":\"only_unique_id\"},{\"id\":\"m21\",\"user\":\"น้องฟ้า 🌸\",\"text\":\"มี displayText\",\"uniqueId\":\"fah_shopper\"}]}"
+    },
+    {
+      "name": "ws_room_id_rules",
+      "note": "roomId = first non-zero common.roomId among decoded non-chat messages (unknown type and roomId 0 skipped)",
+      "kind": "ws",
+      "viaHub": false,
+      "bytesB64": "CCoQBzICcGI6A21zZ0KbAwovCidXZWJjYXN0U29tZXRoaW5nTmV3RnJvbVRoZUZ1dHVyZU1lc3NhZ2USBAoCGG8KiQEKEldlYmNhc3RDaGF0TWVzc2FnZRJzCgUQARjeARJPCIGAyLGTru7gXxoa4LiZ4LmJ4Lit4LiH4Lif4LmJ4LiyIPCfjLiyAgtmYWhfc2hvcHBlcvICEk1TNHdMakFCQUFBQV9mYWtlMeIDAIoEABoW4LmB4LiK4LiX4Lih4Li1IHJvb21JZKIBAAptChRXZWJjYXN0TWVtYmVyTWVzc2FnZRJVCgASTwiBgMixk67u4F8aGuC4meC5ieC4reC4h+C4n+C5ieC4siDwn4y4sgILZmFoX3Nob3BwZXLyAhJNUzR3TGpBQkFBQUFfZmFrZTHiAwCKBAAYAwokChJXZWJjYXN0Um9vbU1lc3NhZ2USDgoDGM0CEgd3ZWxjb21lCiYKGVdlYmNhc3RSb29tVXNlclNlcU1lc3NhZ2USCQoDGLwDGAU4BhIVMTczMzY1MDAwMDAwMF9maXh0dXJlGOgHIIDR3qy6Mg==",
+      "outcome": "posted",
+      "sessionId": "S-fixture",
+      "postedJson": "{\"sessionId\":\"S-fixture\",\"roomId\":\"333\",\"messages\":[{\"id\":\"m1\",\"user\":\"น้องฟ้า 🌸\",\"text\":\"แชทมี roomId\",\"uniqueId\":\"fah_shopper\"}],\"viewers\":{\"viewerCount\":5,\"totalUser\":6}}",
+      "decodedJson": "{\"roomId\":\"333\",\"messages\":[{\"id\":\"m1\",\"user\":\"น้องฟ้า 🌸\",\"text\":\"แชทมี roomId\",\"uniqueId\":\"fah_shopper\"}],\"viewers\":{\"viewerCount\":5,\"totalUser\":6}}"
+    },
+    {
+      "name": "ws_viewers_last_wins",
+      "note": "several viewer messages: the last one wins (empty payload → zeros); no common → no roomId",
+      "kind": "ws",
+      "viaHub": false,
+      "bytesB64": "CCoQBzICcGI6A21zZ0KRAQohChlXZWJjYXN0Um9vbVVzZXJTZXFNZXNzYWdlEgQYCjgUCi4KGVdlYmNhc3RSb29tVXNlclNlcU1lc3NhZ2USERj7//////////8BOP////8HChsKGVdlYmNhc3RSb29tVXNlclNlcU1lc3NhZ2USFTE3MzM2NTAwMDAwMDBfZml4dHVyZRjoByCA0d6sujI=",
+      "outcome": "posted",
+      "sessionId": "S-fixture",
+      "postedJson": "{\"sessionId\":\"S-fixture\",\"messages\":[],\"viewers\":{\"viewerCount\":0,\"totalUser\":0}}",
+      "decodedJson": "{\"messages\":[],\"viewers\":{\"viewerCount\":0,\"totalUser\":0}}"
+    },
+    {
+      "name": "ws_room_only",
+      "note": "only a gift message: keeper still posts because of roomId",
+      "kind": "ws",
+      "viaHub": false,
+      "bytesB64": "CCoQBzICcGI6A21zZ0JKCicKEldlYmNhc3RHaWZ0TWVzc2FnZRIRCgoYot7l/Zfx/alnEJcsKAESFTE3MzM2NTAwMDAwMDBfZml4dHVyZRjoByCA0d6sujI=",
+      "outcome": "posted",
+      "sessionId": "S-fixture",
+      "postedJson": "{\"sessionId\":\"S-fixture\",\"roomId\":\"7445566778899001122\",\"messages\":[]}",
+      "decodedJson": "{\"roomId\":\"7445566778899001122\",\"messages\":[]}"
+    },
+    {
+      "name": "ws_unknown_only",
+      "note": "only unknown types → nothing",
+      "kind": "ws",
+      "viaHub": false,
+      "bytesB64": "CCoQBzICcGI6A21zZ0JsCjkKJ1dlYmNhc3RTb21ldGhpbmdOZXdGcm9tVGhlRnV0dXJlTWVzc2FnZRIOCgoYot7l/Zfx/alnGAkKDhIMOZMwklOP///zaE30EhUxNzMzNjUwMDAwMDAwX2ZpeHR1cmUY6AcggNHerLoy",
+      "outcome": "nothing"
+    },
+    {
+      "name": "ws_nested_truncated",
+      "note": "a broken nested message is skipped, the rest still decodes",
+      "kind": "ws",
+      "viaHub": false,
+      "bytesB64": "CCoQBzICcGI6A21zZ0LYAQoqChJXZWJjYXN0Q2hhdE1lc3NhZ2USFAoCEB8STwiBgMixk67u4F8aGuC4CmkKEldlYmNhc3RDaGF0TWVzc2FnZRJTCgIQIBIhCIKAyLGTru7gX7ICDm9ubHlfdW5pcXVlX2lk4gMAigQAGifguILguYnguK3guITguKfguLLguKHguJnguLXguYnguITguKPguJqiAQAKHgoZV2ViY2FzdFJvb21Vc2VyU2VxTWVzc2FnZRIBGBIVMTczMzY1MDAwMDAwMF9maXh0dXJlGOgHIIDR3qy6Mg==",
+      "outcome": "posted",
+      "sessionId": "S-fixture",
+      "postedJson": "{\"sessionId\":\"S-fixture\",\"messages\":[{\"id\":\"m32\",\"user\":\"only_unique_id\",\"text\":\"ข้อความนี้ครบ\",\"uniqueId\":\"only_unique_id\"}]}",
+      "decodedJson": "{\"messages\":[{\"id\":\"m32\",\"user\":\"only_unique_id\",\"text\":\"ข้อความนี้ครบ\",\"uniqueId\":\"only_unique_id\"}]}"
+    },
+    {
+      "name": "ws_not_pb",
+      "note": "payloadEncoding != \"pb\" → nothing",
+      "kind": "ws",
+      "viaHub": false,
+      "bytesB64": "CCoQBzIEanNvbjoDbXNnQvsECtMBChJXZWJjYXN0Q2hhdE1lc3NhZ2USvAEKGxCBgKKG4IH9qGcYot7l/Zfx/alnIIDR3qy6MhJPCIGAyLGTru7gXxoa4LiZ4LmJ4Lit4LiH4Lif4LmJ4LiyIPCfjLiyAgtmYWhfc2hvcHBlcvICEk1TNHdMakFCQUFBQV9mYWtlMeIDAIoEABpJ4Liq4LiZ4LmD4LiI4LiE4LmI4LiwIOC5gOC4muC4reC4o+C5jCAzIOC4ouC4seC4h+C4oeC4teC5hOC4q+C4oSDwn5iN8J+bkqIBAAo/ChlXZWJjYXN0Um9vbVVzZXJTZXFNZXNzYWdlEiIKFBCCgKKG4IH9qGcYot7l/Zfx/alnGIABIgQ0LjVLOKkjCngKEldlYmNhc3RMaWtlTWVzc2FnZRJiCgoYot7l/Zfx/alnEA8YhAcqTwiBgMixk67u4F8aGuC4meC5ieC4reC4h+C4n+C5ieC4siDwn4y4sgILZmFoX3Nob3BwZXLyAhJNUzR3TGpBQkFBQUFfZmFrZTHiAwCKBAAKUAonV2ViY2FzdFNvbWV0aGluZ05ld0Zyb21UaGVGdXR1cmVNZXNzYWdlEiWhynqpaf9td1ewdY+xeuFd9zheupsLE9SAKX7dNWsMdu6Ue9pGCnUKEldlYmNhc3RDaGF0TWVzc2FnZRJfChQQg4CihuCB/ahnGKLe5f2X8f2pZxIhCIKAyLGTru7gX7ICDm9ubHlfdW5pcXVlX2lk4gMAigQAGiEgIENGIDIg4LiK4Li04LmJ4LiZ4LiE4Lij4Lix4LiaICCiAQASFTE3MzM2NTAwMDAwMDBfZml4dHVyZRjoByCA0d6sujI=",
+      "outcome": "nothing"
+    },
+    {
+      "name": "ws_heartbeat",
+      "note": "empty pb payload → nothing",
+      "kind": "ws",
+      "viaHub": false,
+      "bytesB64": "CCoQBzICcGI6Amhi",
+      "outcome": "nothing"
+    },
+    {
+      "name": "ws_empty_fetch_result",
+      "note": "no messages → nothing",
+      "kind": "ws",
+      "viaHub": false,
+      "bytesB64": "CCoQBzICcGI6A21zZ0IxH4sIAAAAAAAAExMSNTQ3NjYzNYCA+LTMipLSolSJF+wKDRfvrdllBAC/9HyYIQAAAA==",
+      "outcome": "nothing"
+    },
+    {
+      "name": "ws_gzip_two_members",
+      "note": "two concatenated gzip members (protobuf concatenation appends the repeated messages)",
+      "kind": "ws",
+      "viaHub": false,
+      "bytesB64": "CCoQBzICcGI6A21zZ0LJAh+LCAAAAAAAABPjms3IJRSempScWFzinJFY4ptaXJyYnirUwsjFJKAp5M/R2HBi4+R17x7ES0k92DHzwc7OBzvWPtjR/mDHfDB7k8KH+T07NjFxpyVmxBdn5BcUpBZ9YhLyDTYp98lydHJ0dHSMT0vMTjV8xMzQxcIgpfVgx6oHOxY+2LHpwY6uBzu2PNjRqJBelVmg8GDH1Ac7Nj7YsfzBzsYHOxY/2NG4iJFBSNTQ3NjYzNQAAuLTMitKSotSJV6wKzRcvLdmlxEAff8OAb8AAAAfiwgAAAAAAAATAV8AoP8KXQoSV2ViY2FzdENoYXRNZXNzYWdlEkcKAhAqEiEIgoDIsZOu7uBfsgIOb25seV91bmlxdWVfaWTiAwCKBAAaG+C4leC4seC4p+C4l+C4teC5iOC4quC4reC4h6IBANyKIKZfAAAA",
+      "outcome": "posted",
+      "sessionId": "S-fixture",
+      "postedJson": "{\"sessionId\":\"S-fixture\",\"messages\":[{\"id\":\"m41\",\"user\":\"น้องฟ้า 🌸\",\"text\":\"สมาชิก gzip ตัวแรก\",\"uniqueId\":\"fah_shopper\"},{\"id\":\"m42\",\"user\":\"only_unique_id\",\"text\":\"ตัวที่สอง\",\"uniqueId\":\"only_unique_id\"}]}",
+      "decodedJson": "{\"messages\":[{\"id\":\"m41\",\"user\":\"น้องฟ้า 🌸\",\"text\":\"สมาชิก gzip ตัวแรก\",\"uniqueId\":\"fah_shopper\"},{\"id\":\"m42\",\"user\":\"only_unique_id\",\"text\":\"ตัวที่สอง\",\"uniqueId\":\"only_unique_id\"}]}"
+    },
+    {
+      "name": "ws_gzip_trailing_zeros",
+      "note": "gzip followed by zero padding (ignored by Node zlib)",
+      "kind": "ws",
+      "viaHub": false,
+      "bytesB64": "CCoQBzICcGI6A21zZ0LSAR+LCAAAAAAAABPjms3IJRSempScWFzinJFY4ptaXJyYnirUwsjFJKAt5M/R2HBi4+R17x7ES0k92DHzwc7OBzvWPtjR/mDHfDB7k8KH+T07NjFxpyVmxBdn5BcUpBZ9YhLyDTYp98lydHJ0dHSMT0vMTjV8xMzQxcIgpfVgx8IHO7Y+2LHiwY6dIAN3LHqws+fBjqkPdnaATZ4OMfbBjkWLGBmERA3NjY3NTA0gID4ts6KktChV4gW7QsPFe2t2GQEACYciZL8AAAAAAAAAAAAAAA==",
+      "outcome": "posted",
+      "sessionId": "S-fixture",
+      "postedJson": "{\"sessionId\":\"S-fixture\",\"messages\":[{\"id\":\"m43\",\"user\":\"น้องฟ้า 🌸\",\"text\":\"มีศูนย์ต่อท้าย\",\"uniqueId\":\"fah_shopper\"}]}",
+      "decodedJson": "{\"messages\":[{\"id\":\"m43\",\"user\":\"น้องฟ้า 🌸\",\"text\":\"มีศูนย์ต่อท้าย\",\"uniqueId\":\"fah_shopper\"}]}"
+    },
+    {
+      "name": "ws_gzip_trailing_garbage",
+      "note": "gzip followed by non-zero garbage → error",
+      "kind": "ws",
+      "viaHub": false,
+      "bytesB64": "CCoQBzICcGI6A21zZ0LAAR+LCAAAAAAAABPj6mPkEgpPTUpOLC5xzkgs8U0tLk5MTxWq4GIS0BHy52hsOLFx8rp3D+KlpB7smPlgZ+eDHWsf7Gh/sGM+mL1J4cP8nh2bmLjTEjPiizPyCwpSiz4xCfkGm5T7ZDk6OTo6OsanJWanGj5iZuhiYZCSe7Cj6cGORQ92bHiwY+qDnR1g06ZDjHqwY9EiRgYhUUNzY2MzUwMIiE/LrCgpLUqVeMGu0HDx3ppdRgBfPWwOsgAAAHh5eg==",
+      "outcome": "error",
+      "jsError": "incorrect header check"
+    },
+    {
+      "name": "ws_gzip_truncated",
+      "note": "truncated gzip → error",
+      "kind": "ws",
+      "viaHub": false,
+      "bytesB64": "CCoQBzICcGI6A21zZ0IoH4sIAAAAAAAAE+O6zMglFJ6alJxYXOKckVjim1pcnJieKrSHkUtaoA==",
+      "outcome": "error",
+      "jsError": "unexpected end of file"
+    },
+    {
+      "name": "ws_gzip_bad_crc",
+      "note": "gzip CRC mismatch → error",
+      "kind": "ws",
+      "viaHub": false,
+      "bytesB64": "CCoQBzICcGI6A21zZ0LMAx+LCAAAAAAAABPjuszIJRSempScWFzinJFY4ptaXJyYniq0h5FLWqCxYVHbg8a/K9IlFt17+nf6x78r0xUaLt5bs8tIyJ+jseHExsnr3j2Il5J6sGPmg52dD3asfbCj/cGO+WD2JoUP83t2bGLiTkvMiC/OyC8oSC36xCTkG2xS7pPl6OTo6OgYn5aYnWr4iJmhi4VByvPBjlVgc5of7Oh4sKPlwc6OBzs2KDzY2fBgxyyw0Ysf7OxRMFZ4sGPRgx0bwTYtfLBj64OdLQ92rH6wY6HCh/kzej/Mnz1pESMDlz2XJNRTQfn5uaHFqUXBqYUwvylxiQg0YXpNooFRicVEz9TbYqUyVwU8VHwys1NhOpO4uBDqBfglWti1qB0QXAFc6lCbg/NzU0syMvPS/VLL3Yryc0MyUt1KS0qL4M5RtbJqm7f5iKKfUhiztOarN88a7dg+T7F7bHzHyMLv5/Looqnydfd+cJVijeF4LhGBZsxQEFLkaIJ5aBMTX35eTmV8aV5mYWlqfGYKNK4UFRSc3RSMFB7s6HqwYwvYlzNBUbZjMThmZikoLGJkEBI1NDc2NjM1gID4tMwKkNslXrBD0xAAd4uNJnsCAAA=",
+      "outcome": "error",
+      "jsError": "incorrect data check"
+    },
+    {
+      "name": "ws_truncated_frame",
+      "note": "outer frame cut short → error",
+      "kind": "ws",
+      "viaHub": false,
+      "bytesB64": "CCoQBzICcGI6A21zZ0LMAx+LCAAAAAAAABPjuszI",
+      "outcome": "error",
+      "jsError": "premature EOF"
+    },
+    {
+      "name": "ws_garbage",
+      "note": "varint too long → error",
+      "kind": "ws",
+      "viaHub": false,
+      "bytesB64": "//////////////8B",
+      "outcome": "error",
+      "jsError": "invalid varint"
+    },
+    {
+      "name": "ws_bad_wire_type",
+      "note": "wire type 7 → error",
+      "kind": "ws",
+      "viaHub": false,
+      "bytesB64": "DwEC",
+      "outcome": "error",
+      "jsError": "cant skip wire type 7"
+    },
+    {
+      "name": "ws_payload_not_proto",
+      "note": "pb payload whose length runs past the end → error",
+      "kind": "ws",
+      "viaHub": false,
+      "bytesB64": "CCoQBzICcGI6A21zZ0IDCn8B",
+      "outcome": "error",
+      "jsError": "Failed to decode message type: ProtoMessageFetchResult: RangeError: premature EOF"
+    },
+    {
+      "name": "fetch_truncated",
+      "note": "fetch body cut short → error",
+      "kind": "fetch",
+      "viaHub": false,
+      "bytesB64": "CtMBChJXZWJjYXN0Q2hhdE1lc3NhZ2USvA==",
+      "outcome": "error",
+      "jsError": "Failed to decode message type: ProtoMessageFetchResult: RangeError: premature EOF"
+    },
+    {
+      "name": "fetch_bad_gzip",
+      "note": "looks like gzip but is not: keeper falls back to the raw bytes, which are not protobuf → error",
+      "kind": "fetch",
+      "viaHub": false,
+      "bytesB64": "H4sIAH+bTsosAjx9Y+OCdjCa4VZCKCw4",
+      "outcome": "error",
+      "jsError": "Failed to decode message type: ProtoMessageFetchResult: Error: cant skip wire type 7"
+    },
+    {
+      "name": "fetch_1f8b_not_gzip_short",
+      "note": "two bytes 1f 8b → error",
+      "kind": "fetch",
+      "viaHub": false,
+      "bytesB64": "H4s=",
+      "outcome": "error",
+      "jsError": "Failed to decode message type: ProtoMessageFetchResult: Error: cant skip wire type 7"
+    },
+    {
+      "name": "fetch_empty_result",
+      "note": "valid but empty → nothing",
+      "kind": "fetch",
+      "viaHub": false,
+      "bytesB64": "EhUxNzMzNjUwMDAwMDAwX2ZpeHR1cmUY6AcggNHerLoy",
+      "outcome": "nothing"
+    }
+  ]
+}

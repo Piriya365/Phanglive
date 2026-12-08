@@ -1,0 +1,92 @@
+// Minimal schema for the TikTok live chat frames that ผังไลฟ์ reads (crate phang-webcast).
+//
+// Written for this project. It lists ONLY the messages and fields that electron/keeper.js uses.
+// The Rust decoder does not compile this file (no protoc, no build.rs): src/proto.rs holds the same
+// messages as hand-written `#[derive(prost::Message)]` structs, and this file is the reference for
+// them. Keep the two in step.
+//
+// Field numbers and wire types were read from the npm package tiktok-live-connector, version
+// 2.1.1-beta1, as installed in node_modules/tiktok-live-connector (generated encoders in
+// dist/types/tiktok-schema.js). That package version is under the MIT License, reproduced below.
+// Nothing here was taken from the upstream GitHub repository, which changed to AGPL-3.0 on
+// 2026-07-11.
+//
+// Differences from the package's schema, on purpose:
+//   - Messages hold only the fields below; protobuf skips every other field on the wire.
+//   - Text fields are declared `bytes` (same wire type as `string`) so that the decoder can turn
+//     invalid UTF-8 into U+FFFD like the JavaScript decoder (TextDecoder, non-fatal) instead of
+//     rejecting the whole message.
+//   - The package names the common block `CommonMessageData`; here it is `Common`.
+//   - `CommonOnly` is not in the package: it reads field 1 (`common`) of the other message types
+//     whose `common` keeper.js looks at for the room id (list in src/lib.rs, ROOM_ID_TYPES).
+//
+// ---------------------------------------------------------------------------------------------
+// MIT License
+//
+// Copyright (c) 2022 zerodytrash
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+// ---------------------------------------------------------------------------------------------
+
+syntax = "proto3";
+
+package phang.webcast;
+
+// The page's chat WebSocket frame.
+message WebcastPushFrame {
+  bytes payload_encoding = 6; // string in the package; "pb" means `payload` is protobuf
+  bytes payload = 8;          // ProtoMessageFetchResult, gzip-compressed when it starts 1f 8b 08
+}
+
+// WebSocket payload, and the body of /webcast/im/fetch/.
+message ProtoMessageFetchResult {
+  repeated BaseProtoMessage messages = 1;
+}
+
+message BaseProtoMessage {
+  bytes type = 1;    // string in the package, e.g. "WebcastChatMessage"
+  bytes payload = 2; // the message named by `type`
+}
+
+message Common { // CommonMessageData in the package
+  int64 msg_id = 2;
+  int64 room_id = 3;
+}
+
+message User {
+  bytes nickname = 3;   // string in the package
+  bytes unique_id = 38; // string in the package
+}
+
+message WebcastChatMessage {
+  Common common = 1;
+  User user = 2;
+  bytes comment = 3; // string in the package
+}
+
+message WebcastRoomUserSeqMessage {
+  Common common = 1;
+  int32 viewer_count = 3;
+  int32 total_user = 7;
+}
+
+// Not in the package: field 1 of any message type listed in ROOM_ID_TYPES.
+message CommonOnly {
+  Common common = 1;
+}
