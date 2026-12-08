@@ -1,0 +1,15 @@
+[package]
+name = "phang-replyhub"
+description = "ผังไลฟ์ M6: reply hub + timed shop announcements, pure logic (port of backend/replyhub.go + backend/promo.go)"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+fastrand = "2.5.0"

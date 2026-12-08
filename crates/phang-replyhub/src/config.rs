@@ -1,0 +1,520 @@
+//! Hub settings (`hubCfg`, stored as JSON in setting "reply_hub") and the pure parts of the
+//! settings handlers: `hubConfig` (load + defaults), `hPutHub` (patch + validation),
+//! `hAddHubChannel` / `hRemoveHubChannel` (outside channels).
+//!
+//! Anything that needs the database (does this account exist? create an account) is passed in by
+//! the caller; nothing here touches storage or TikTok.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::promo::{PROMO_EVERY_MAX_CEIL, PROMO_EVERY_MIN_FLOOR, PromoCfg, parse_promo_lines};
+use crate::script::{HUB_SCRIPT_BYTES, parse_reply_script};
+use crate::text::{is_valid_handle, truncate};
+
+/// `hubGapDefault`: seconds between two comments from the shared account (any live), estimated.
+pub const HUB_GAP_DEFAULT: i64 = 6;
+/// `hubGapMin` (estimated).
+pub const HUB_GAP_MIN: i64 = 3;
+/// `hubGapMax` (estimated).
+pub const HUB_GAP_MAX: i64 = 120;
+/// `extPrefix`: ids of outside channels (lives that air from somewhere else).
+pub const EXT_PREFIX: &str = "x-";
+/// Most outside channels the seller can add.
+pub const HUB_EXTRA_MAX: usize = 20;
+
+/// `isExtID`.
+pub fn is_ext_id(id: &str) -> bool {
+    id.starts_with(EXT_PREFIX)
+}
+
+/// Go `json.Unmarshal` into an existing value skips a field whose JSON is `null` or of the wrong
+/// type and keeps decoding the rest. This mirrors that per field: anything that doesn't fit gives
+/// the field's zero value (the defaults that differ from zero are restored by `normalize`).
+pub(crate) fn lenient<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned + Default,
+{
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(v).unwrap_or_default())
+}
+
+/// A request field Go decodes into a plain value: `null` leaves it zero, a wrong type is an error.
+fn null_default<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
+}
+
+/// `apiErr(w, status, code, message)` as a value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApiError {
+    pub status: u16,
+    pub code: &'static str,
+    pub message: String,
+}
+
+impl ApiError {
+    pub fn new(status: u16, code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            code,
+            message: message.into(),
+        }
+    }
+
+    fn bad(code: &'static str, message: impl Into<String>) -> Self {
+        Self::new(400, code, message)
+    }
+
+    /// The JSON body Go writes: `{"error":{"code":…,"message":…}}`.
+    pub fn body(&self) -> serde_json::Value {
+        serde_json::json!({"error": {"code": self.code, "message": self.message}})
+    }
+}
+
+impl fmt::Display for ApiError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {}: {}", self.status, self.code, self.message)
+    }
+}
+
+impl std::error::Error for ApiError {}
+
+/// `INVALID_REQUEST` for a body that is not the expected JSON.
+pub fn invalid_request() -> ApiError {
+    ApiError::bad("INVALID_REQUEST", "ข้อมูลไม่ถูกต้อง")
+}
+
+const MSG_INVALID_HANDLE: &str = "ชื่อ @ บน TikTok ใช้ได้เฉพาะ a-z 0-9 _ . (ไม่เกิน 30 ตัว)";
+
+/// `hubExtra`: the seller's own channel that goes live from somewhere else, added by @name.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct HubExtra {
+    #[serde(default, deserialize_with = "lenient")]
+    pub id: String,
+    #[serde(default, deserialize_with = "lenient")]
+    pub name: String,
+    #[serde(default, deserialize_with = "lenient")]
+    pub handle: String,
+    #[serde(rename = "addedAt", default, deserialize_with = "lenient")]
+    pub added_at: String,
+}
+
+/// `hubCfg`. Field names and order follow the Go JSON tags, so a saved setting reads the same in
+/// both engines.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HubCfg {
+    #[serde(default, deserialize_with = "lenient")]
+    pub enabled: bool,
+    #[serde(rename = "accountId", default, deserialize_with = "lenient")]
+    pub account_id: String,
+    #[serde(default, deserialize_with = "lenient")]
+    pub channels: Vec<String>,
+    #[serde(rename = "gapSeconds", default, deserialize_with = "lenient")]
+    pub gap_seconds: i64,
+    #[serde(default, deserialize_with = "lenient")]
+    pub mention: bool,
+    #[serde(default, deserialize_with = "lenient")]
+    pub script: String,
+    /// TikTok @name of a chosen live whose account in this app doesn't know it yet.
+    /// A sorted map, so it is written in the same key order as Go's `encoding/json`.
+    #[serde(default, deserialize_with = "lenient")]
+    pub handles: BTreeMap<String, String>,
+    /// The seller's own channels that go live from somewhere else.
+    #[serde(default, deserialize_with = "lenient")]
+    pub extra: Vec<HubExtra>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub promo: PromoCfg,
+    /// Turns off answering comments from the script (announcements only).
+    #[serde(rename = "noReplies", default, deserialize_with = "lenient")]
+    pub no_replies: bool,
+}
+
+impl Default for HubCfg {
+    /// The `hubConfig` starting value before the stored JSON is read, already normalized.
+    fn default() -> Self {
+        let mut c = Self {
+            enabled: false,
+            account_id: String::new(),
+            channels: Vec::new(),
+            gap_seconds: HUB_GAP_DEFAULT,
+            mention: false,
+            script: String::new(),
+            handles: BTreeMap::new(),
+            extra: Vec::new(),
+            promo: PromoCfg::default(),
+            no_replies: false,
+        };
+        c.normalize();
+        c
+    }
+}
+
+impl HubCfg {
+    /// `hubConfig`: reads the stored setting ("" or `None` = never saved). Unreadable JSON gives
+    /// the defaults, like Go ignoring the Unmarshal error. Always normalized.
+    pub fn from_stored(js: Option<&str>) -> Self {
+        let js = js.unwrap_or("");
+        if js.is_empty() {
+            return Self::default();
+        }
+        let mut c = match serde_json::from_str::<serde_json::Value>(js) {
+            Ok(v) if v.is_object() => serde_json::from_value(v).unwrap_or_default(),
+            _ => Self::default(),
+        };
+        c.normalize();
+        c
+    }
+
+    /// The JSON Go's `saveHub` stores.
+    pub fn to_stored(&self) -> String {
+        serde_json::to_string(self).expect("hub config serializes")
+    }
+
+    /// The defaults `hubConfig` applies after reading: announcements fixed/sequence with a valid
+    /// interval, and a gap inside 3..=120 s (else 6 s).
+    pub fn normalize(&mut self) {
+        self.promo.normalize();
+        if self.gap_seconds < HUB_GAP_MIN || self.gap_seconds > HUB_GAP_MAX {
+            self.gap_seconds = HUB_GAP_DEFAULT;
+        }
+    }
+
+    /// `hubCfg.extra`: the outside channel with this id.
+    pub fn extra(&self, id: &str) -> Option<&HubExtra> {
+        self.extra.iter().find(|x| x.id == id)
+    }
+
+    /// The config part of `hubFor`: the hub is on, has an account, and this channel is chosen.
+    /// The server must also check that the hub account exists and is signed in to TikTok
+    /// (`HasCookie`) before treating the channel as covered.
+    pub fn covers(&self, account_id: &str) -> bool {
+        self.enabled && !self.account_id.is_empty() && self.channels.iter().any(|c| c == account_id)
+    }
+}
+
+/// The `promo` part of the `PUT /api/reply-hub` body.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct PromoPatch {
+    pub enabled: Option<bool>,
+    pub lines: Option<String>,
+    #[serde(rename = "everyMin")]
+    pub every_min: Option<i64>,
+    #[serde(rename = "everyMax")]
+    pub every_max: Option<i64>,
+    pub mode: Option<String>,
+    pub order: Option<String>,
+}
+
+/// The `PUT /api/reply-hub` body: every field optional; absent or null = unchanged.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct HubPatch {
+    pub enabled: Option<bool>,
+    #[serde(rename = "accountId")]
+    pub account_id: Option<String>,
+    pub channels: Option<Vec<String>>,
+    #[serde(rename = "gapSeconds")]
+    pub gap_seconds: Option<i64>,
+    pub mention: Option<bool>,
+    pub script: Option<String>,
+    /// Channel id → TikTok @name ("" or null = forget it).
+    pub handles: Option<BTreeMap<String, Option<String>>>,
+    #[serde(rename = "noReplies")]
+    pub no_replies: Option<bool>,
+    pub promo: Option<PromoPatch>,
+}
+
+/// Reads the first JSON value of a request body like Go's `json.NewDecoder(r).Decode` (a body of
+/// `null` = an empty patch; duplicate keys: the last one wins). Anything else → INVALID_REQUEST.
+fn decode_body<T: DeserializeOwned + Default>(body: &str) -> Result<T, ApiError> {
+    let v = serde_json::Deserializer::from_str(body)
+        .into_iter::<serde_json::Value>()
+        .next()
+        .ok_or_else(invalid_request)?
+        .map_err(|_| invalid_request())?;
+    if v.is_null() {
+        return Ok(T::default());
+    }
+    serde_json::from_value(v).map_err(|_| invalid_request())
+}
+
+impl HubPatch {
+    /// Decodes a request body (INVALID_REQUEST "ข้อมูลไม่ถูกต้อง" when it doesn't fit).
+    pub fn from_json(body: &str) -> Result<Self, ApiError> {
+        decode_body(body)
+    }
+}
+
+/// `hPutHub` without HTTP or storage: applies `patch` to the current (normalized) config and
+/// returns the config to save, or the first error in Go's order. `account_exists` answers "is
+/// this an account of this app?" (Go `loadAccount(id) == nil`).
+pub fn apply_patch(
+    current: &HubCfg,
+    patch: &HubPatch,
+    account_exists: impl Fn(&str) -> bool,
+) -> Result<HubCfg, ApiError> {
+    let mut c = current.clone();
+    if let Some(v) = patch.no_replies {
+        c.no_replies = v;
+    }
+    if let Some(p) = &patch.promo {
+        if let Some(lines) = &p.lines {
+            if lines.len() > HUB_SCRIPT_BYTES {
+                return Err(ApiError::bad("TOO_LONG", "สคริปคอมเมนต์ยาวเกินไป"));
+            }
+            let (_, probs) = parse_promo_lines(lines);
+            if let Some(first) = probs.first() {
+                return Err(ApiError::bad(
+                    "PROMO_PROBLEMS",
+                    format!("คอมเมนต์บรรทัด {}: {}", first.line, first.message),
+                ));
+            }
+            c.promo.lines = lines.clone();
+        }
+        // Current behaviour kept from Go: a missing everyMax falls back to the stored one, which
+        // after normalize equals the stored everyMin, so raising only everyMin is refused.
+        let mn = p.every_min.unwrap_or(c.promo.every_min);
+        let mx = p.every_max.unwrap_or(c.promo.every_max);
+        if mn < PROMO_EVERY_MIN_FLOOR || mx > PROMO_EVERY_MAX_CEIL || mx < mn {
+            return Err(ApiError::bad(
+                "INVALID_EVERY",
+                format!(
+                    "ตั้งเวลาคอมเมนต์ได้ทุก {PROMO_EVERY_MIN_FLOOR}–{PROMO_EVERY_MAX_CEIL} วินาที (ค่าแรกต้องไม่มากกว่าค่าหลัง)"
+                ),
+            ));
+        }
+        c.promo.every_min = mn;
+        c.promo.every_max = mx;
+        if let Some(m) = &p.mode {
+            c.promo.mode = m.clone();
+        }
+        if let Some(o) = &p.order {
+            c.promo.order = o.clone();
+        }
+        c.promo.normalize();
+        if let Some(e) = p.enabled {
+            c.promo.enabled = e;
+        }
+    }
+    if let Some(id) = &patch.account_id {
+        let id = id.trim();
+        if !id.is_empty() && !account_exists(id) {
+            return Err(ApiError::bad("ACCOUNT_NOT_FOUND", "ไม่พบบัญชีนี้"));
+        }
+        c.account_id = id.to_string();
+    }
+    if let Some(chans) = &patch.channels {
+        let mut out: Vec<String> = Vec::new();
+        for id in chans {
+            if id.is_empty() || out.contains(id) {
+                continue;
+            }
+            let known = if is_ext_id(id) {
+                c.extra(id).is_some()
+            } else {
+                account_exists(id) // only accounts of this app, or channels added on this screen
+            };
+            if known {
+                out.push(id.clone());
+            }
+        }
+        c.channels = out;
+    }
+    if let Some(g) = patch.gap_seconds {
+        if !(HUB_GAP_MIN..=HUB_GAP_MAX).contains(&g) {
+            return Err(ApiError::bad(
+                "INVALID_GAP",
+                format!("เว้นระยะได้ {HUB_GAP_MIN}–{HUB_GAP_MAX} วินาที"),
+            ));
+        }
+        c.gap_seconds = g;
+    }
+    if let Some(handles) = &patch.handles {
+        for (id, h) in handles {
+            let h = h.as_deref().unwrap_or("").trim();
+            let h = h.strip_prefix('@').unwrap_or(h);
+            if h.is_empty() {
+                c.handles.remove(id);
+                continue;
+            }
+            if !is_valid_handle(h) {
+                return Err(ApiError::bad("INVALID_HANDLE", MSG_INVALID_HANDLE));
+            }
+            if account_exists(id) {
+                c.handles.insert(id.clone(), h.to_string());
+            }
+        }
+    }
+    if let Some(m) = patch.mention {
+        c.mention = m;
+    }
+    if let Some(script) = &patch.script {
+        if script.len() > HUB_SCRIPT_BYTES {
+            return Err(ApiError::bad("TOO_LONG", "สคริปยาวเกินไป"));
+        }
+        let (_, probs) = parse_reply_script(script);
+        if let Some(first) = probs.first() {
+            return Err(ApiError::bad(
+                "SCRIPT_PROBLEMS",
+                format!("สคริปบรรทัด {}: {}", first.line, first.message),
+            ));
+        }
+        c.script = script.clone();
+    }
+    if let Some(e) = patch.enabled {
+        c.enabled = e;
+    }
+    if c.enabled {
+        if c.account_id.is_empty() {
+            return Err(ApiError::bad("NO_ACCOUNT", "เลือกบัญชีตอบกลางก่อน"));
+        }
+        if c.channels.is_empty() {
+            return Err(ApiError::bad("NO_CHANNELS", "เลือกอย่างน้อย 1 ช่องให้บัญชีนี้ตอบ"));
+        }
+        let (lines, _) = parse_reply_script(&c.script);
+        let (promo, _) = parse_promo_lines(&c.promo.lines);
+        let replies = !c.no_replies && !lines.is_empty();
+        let promos = c.promo.enabled && !promo.is_empty();
+        if !replies && !promos {
+            return Err(ApiError::bad(
+                "NOTHING_TO_POST",
+                "เปิดประกาศโปร (ใส่ข้อความอย่างน้อย 1 บรรทัด) หรือเปิดตอบคอมเมนต์ตามสคริปก่อน",
+            ));
+        }
+    }
+    Ok(c)
+}
+
+/// The `POST /api/reply-hub/channels` body.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct AddChannelInput {
+    #[serde(default, deserialize_with = "null_default")]
+    pub kind: String,
+    #[serde(default, deserialize_with = "null_default")]
+    pub name: String,
+    #[serde(default, deserialize_with = "null_default")]
+    pub handle: String,
+    #[serde(default, deserialize_with = "null_default")]
+    pub owned: bool,
+}
+
+impl AddChannelInput {
+    /// Decodes a request body (INVALID_REQUEST when it doesn't fit).
+    pub fn from_json(body: &str) -> Result<Self, ApiError> {
+        decode_body(body)
+    }
+}
+
+/// What the server does next for a valid `AddChannelInput`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AddChannelPlan {
+    /// Create a new live account in this app named `name` (Go inserts into `accounts` and audits
+    /// "account.create"), then call [`HubCfg::add_app_channel`] with its id and `handle`.
+    App { name: String, handle: String },
+    /// Call [`HubCfg::add_external_channel`].
+    External { name: String, handle: String },
+}
+
+/// `hAddHubChannel` validation, in Go's order. Kind "app" = a new live account of this app;
+/// kind "external" = the seller's own channel (or one they moderate) that airs elsewhere — the
+/// seller must confirm `owned`, the shared account never comments in other people's lives.
+pub fn plan_add_channel(cfg: &HubCfg, input: &AddChannelInput) -> Result<AddChannelPlan, ApiError> {
+    let name = truncate(input.name.trim(), 60);
+    let handle = input.handle.trim();
+    let handle = handle.strip_prefix('@').unwrap_or(handle).to_string();
+    if !handle.is_empty() && !is_valid_handle(&handle) {
+        return Err(ApiError::bad("INVALID_HANDLE", MSG_INVALID_HANDLE));
+    }
+    match input.kind.as_str() {
+        "app" => {
+            if name.is_empty() {
+                return Err(ApiError::bad("NO_NAME", "ตั้งชื่อช่องก่อน"));
+            }
+            Ok(AddChannelPlan::App { name, handle })
+        }
+        "external" => {
+            if handle.is_empty() {
+                return Err(ApiError::bad("NO_HANDLE", "ใส่ชื่อ @ ของช่องบน TikTok"));
+            }
+            if !input.owned {
+                return Err(ApiError::bad(
+                    "NOT_OWNED",
+                    "เพิ่มได้เฉพาะช่องของคุณเอง หรือช่องที่คุณเป็นผู้ดูแล (moderator) — ติ๊กยืนยันก่อน",
+                ));
+            }
+            // Handles passed `is_valid_handle` (ASCII), so Go's EqualFold is an ASCII compare.
+            if cfg
+                .extra
+                .iter()
+                .any(|x| x.handle.eq_ignore_ascii_case(&handle))
+            {
+                return Err(ApiError::bad(
+                    "DUPLICATE",
+                    format!("เพิ่มช่อง @{handle} ไว้แล้ว"),
+                ));
+            }
+            if cfg.extra.len() >= HUB_EXTRA_MAX {
+                return Err(ApiError::bad(
+                    "TOO_MANY",
+                    format!("เพิ่มช่องจากที่อื่นได้ไม่เกิน {HUB_EXTRA_MAX} ช่อง"),
+                ));
+            }
+            let name = if name.is_empty() {
+                format!("@{handle}")
+            } else {
+                name
+            };
+            Ok(AddChannelPlan::External { name, handle })
+        }
+        _ => Err(ApiError::bad("INVALID_KIND", "เลือกประเภทช่อง")),
+    }
+}
+
+impl HubCfg {
+    /// After the server created the new app account `id`: remember its @name (if given) and
+    /// choose it.
+    pub fn add_app_channel(&mut self, id: &str, handle: &str) {
+        if !handle.is_empty() {
+            self.handles.insert(id.to_string(), handle.to_string());
+        }
+        self.channels.push(id.to_string());
+    }
+
+    /// Adds an outside channel with id `"x-" + new_id` (Go `extPrefix + newID()`), chooses it and
+    /// returns the id. `added_at` is the RFC 3339 UTC time (Go `nowISO()`).
+    pub fn add_external_channel(
+        &mut self,
+        new_id: &str,
+        name: &str,
+        handle: &str,
+        added_at: &str,
+    ) -> String {
+        let id = format!("{EXT_PREFIX}{new_id}");
+        self.extra.push(HubExtra {
+            id: id.clone(),
+            name: name.to_string(),
+            handle: handle.to_string(),
+            added_at: added_at.to_string(),
+        });
+        self.channels.push(id.clone());
+        id
+    }
+
+    /// `hRemoveHubChannel`: removes an outside channel and un-chooses it; 404 NOT_FOUND for an id
+    /// that is not an added outside channel.
+    pub fn remove_external_channel(&mut self, id: &str) -> Result<(), ApiError> {
+        if !is_ext_id(id) || self.extra(id).is_none() {
+            return Err(ApiError::new(404, "NOT_FOUND", "ไม่พบช่องนี้"));
+        }
+        self.extra.retain(|x| x.id != id);
+        self.channels.retain(|c| c != id);
+        Ok(())
+    }
+}
