@@ -118,6 +118,7 @@ func openDB(path string) (*sql.DB, error) {
 		`CREATE TABLE IF NOT EXISTS account_options (account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE, json TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS playlist_keyword_rules (id TEXT PRIMARY KEY, playlist_id TEXT NOT NULL REFERENCES playlists(id) ON DELETE CASCADE, keyword TEXT NOT NULL, response TEXT NOT NULL, match_type TEXT NOT NULL DEFAULT 'contains', enabled INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS products (account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, product_id TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', price TEXT NOT NULL DEFAULT '', image TEXT NOT NULL DEFAULT '', imported_at TEXT NOT NULL, PRIMARY KEY(account_id, product_id))`,
+		`CREATE TABLE IF NOT EXISTS session_chat (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, at TEXT NOT NULL, kind TEXT NOT NULL, user TEXT NOT NULL, text TEXT NOT NULL, source TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT '')`,
 		`CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '')`,
 	} {
 		_, _ = db.Exec(stmt) // "duplicate column" on databases that already have it

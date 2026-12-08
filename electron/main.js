@@ -6,6 +6,7 @@
 
 const { app, BrowserWindow, ipcMain, dialog, session, shell, powerSaveBlocker } = require('electron');
 const keeper = require('./keeper');
+const monitor = require('./monitor');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -117,6 +118,25 @@ function startPowerGuard() {
   }, 15000);
 }
 const partitionFor = (id) => 'persist:tt-' + id;
+
+// Live monitor: the channels the shared reply account answers in, watched through that account's
+// own storage (so TikTok shows the live without asking to sign in). One channel, or all of them.
+async function openMonitor(handle) {
+  let hub;
+  try {
+    hub = await requestJSON('GET', '/api/reply-hub');
+  } catch (e) {
+    return { ok: false, error: 'อ่านรายการช่องไม่ได้' };
+  }
+  const list = (hub && hub.monitor) || [];
+  const acct = hub && hub.accountId && ACCOUNT_ID_RE.test(hub.accountId) ? hub.accountId : '';
+  const part = acct ? partitionFor(acct) : 'persist:tt-monitor';
+  if (acct) await keeper.applyProxy(part, await proxyFor(acct));
+  if (handle == null) return monitor.openWall(list, part);
+  const ch = list.find((c) => String(c.handle).toLowerCase() === String(handle).toLowerCase());
+  if (!ch) return { ok: false, error: 'ช่องนี้ไม่ได้อยู่ในรายการที่บัญชีกลางตอบ' };
+  return monitor.openOne({ handle: ch.handle, name: ch.name, partition: part });
+}
 
 // The browser identity every window sends. Electron's default carries the app's display name,
 // which for us is Thai ("ผังไลฟ์/0.1.0"): non-ASCII text is not valid in a User-Agent header and
@@ -460,6 +480,9 @@ function registerIpc() {
     if (typeof id !== 'string' || !ACCOUNT_ID_RE.test(id)) return { ok: false, error: 'บัญชีไม่ถูกต้อง' };
     return keeper.importProducts(id, await proxyFor(id));
   });
+  ipcMain.handle('phang:showReplyHub', (_e, sid) => (typeof sid === 'string' && /^[\w-]{1,64}$/.test(sid) ? keeper.showHub(sid) : { ok: false, error: 'ไลฟ์ไม่ถูกต้อง' }));
+  ipcMain.handle('phang:monitorLive', (_e, handle) => openMonitor(handle));
+  ipcMain.handle('phang:monitorWall', () => openMonitor(null));
   ipcMain.handle('phang:pickImage', async () => {
     const r = await dialog.showOpenDialog(win, { title: 'เลือกรูปภาพซ้อน', properties: ['openFile'], filters: [{ name: 'รูปภาพ', extensions: ['png', 'jpg', 'jpeg', 'webp'] }] });
     return r.canceled ? '' : r.filePaths[0];

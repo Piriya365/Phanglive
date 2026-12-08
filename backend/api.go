@@ -857,7 +857,17 @@ func (s *server) hSession(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	writeJSON(w, 200, map[string]any{"session": list[0], "logs": logs})
+	chat := []map[string]string{}
+	if rows2, err := s.db.Query(`SELECT at,kind,user,text,source,status FROM session_chat WHERE session_id=? ORDER BY id`, sid); err == nil {
+		for rows2.Next() {
+			var at, kind, user, text, source, status string
+			if rows2.Scan(&at, &kind, &user, &text, &source, &status) == nil {
+				chat = append(chat, map[string]string{"at": at, "kind": kind, "user": user, "text": text, "source": source, "status": status})
+			}
+		}
+		rows2.Close()
+	}
+	writeJSON(w, 200, map[string]any{"session": list[0], "logs": logs, "chat": chat})
 }
 
 // ---------- videos ----------

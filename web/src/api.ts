@@ -88,6 +88,68 @@ export interface RoomState {
   repliesSent: number;
   repliesFailed: number;
   pendingReplies: number;
+  replyVia: string;
+  hubSeen: string;
+  hubNote: string;
+}
+
+export interface HubLine {
+  line: number;
+  keywords: string[];
+  replies: string[];
+}
+
+export interface HubProblem {
+  line: number;
+  message: string;
+}
+
+export interface ReplyHub {
+  enabled: boolean;
+  accountId: string;
+  account: { id: string; name: string; handle: string; nickname: string; hasCookie: boolean; cookieStatus: string } | null;
+  channels: string[];
+  handles: Record<string, string>;
+  extra: { id: string; name: string; handle: string; addedAt: string }[];
+  monitor: { id: string; name: string; handle: string; external: boolean; live: boolean }[];
+  promo: { enabled: boolean; lines: string; everyMin: number; everyMax: number; mode: 'random' | 'fixed'; order: 'random' | 'sequence' };
+  promoLines: string[];
+  promoProblems: HubProblem[];
+  promoSample: string;
+  promoMinFloor: number;
+  promoMaxCeil: number;
+  noReplies: boolean;
+  gapSeconds: number;
+  gapMin: number;
+  gapMax: number;
+  mention: boolean;
+  script: string;
+  lines: HubLine[];
+  problems: HubProblem[];
+  sample: string;
+  live: {
+    external: boolean;
+    accountId: string;
+    sessionId: string;
+    handle: string;
+    nickname: string;
+    chatCount: number;
+    repliesSent: number;
+    repliesFailed: number;
+    pending: number;
+    hubSeen: string;
+    hubNote: string;
+    promoCount: number;
+    promoNextIn: number;
+  }[];
+}
+
+export interface HubTestRow {
+  comment: string;
+  keyword?: string;
+  line?: number;
+  reply?: string;
+  skipped?: string;
 }
 
 export interface TelegramCfg {
@@ -277,6 +339,15 @@ export const api = {
   ai: () => call<AICfg>('GET', '/ai'),
   saveAI: (patch: Record<string, unknown>) => call<AICfg>('PUT', '/ai', patch),
   tryAI: (accountId: string, question: string) => call<{ replies: { reply: string; topic: string }[] }>('POST', '/ai/try', { accountId, question }),
+  replyHub: () => call<ReplyHub>('GET', '/reply-hub'),
+  saveReplyHub: (patch: Record<string, unknown>) => call<ReplyHub>('PUT', '/reply-hub', patch),
+  addHubChannel: (c: { kind: 'app' | 'external'; name: string; handle: string; owned?: boolean }) => call<ReplyHub>('POST', '/reply-hub/channels', c),
+  removeHubChannel: (id: string) => call<ReplyHub>('DELETE', `/reply-hub/channels/${id}`),
+  testReplyHub: (comments: string, script?: string, name?: string) =>
+    call<{ results: HubTestRow[]; problems: HubProblem[]; lineCount: number }>('POST', '/reply-hub/test', { comments, script, name }),
+  checkPromo: (promoLines: string) =>
+    call<{ promoProblems: HubProblem[]; promoCount: number }>('POST', '/reply-hub/test', { comments: '', promoLines }),
+  promoNow: () => call<{ sent: number; waiting: number }>('POST', '/reply-hub/promo/now'),
   audit: () => call<{ items: { at: string; action: string; detail: string }[] }>('GET', '/audit').then((r) => r.items),
   prepareVideo: (vid: string) => call('POST', `/videos/${vid}/prepare`),
 
@@ -297,6 +368,9 @@ export interface DesktopBridge {
   logoutTikTok: (accountId: string) => Promise<void>;
   importProducts: (accountId: string) => Promise<{ ok: boolean; count?: number; error?: string }>;
   pickImage: () => Promise<string>;
+  showReplyHub?: (sessionId: string) => Promise<{ ok: boolean; visible?: boolean; error?: string }>;
+  monitorLive?: (handle: string) => Promise<{ ok: boolean; error?: string }>;
+  monitorWall?: () => Promise<{ ok: boolean; count?: number; error?: string }>;
   fetchStreamKey: (accountId: string) => Promise<{ ok: boolean; server?: string; keyHint?: string; error?: string; partial?: boolean }>;
   openDataFolder: () => Promise<void>;
   openExternal: (url: string) => Promise<void>;

@@ -5,3 +5,12 @@ shots/
 backend/backend
 .DS_Store
 *.log
+
+# Craft Anything workspace files
+agent-session.jsonl
+craft.json
+feed.json
+usage.json
+capture/
+inbox/
+investigation.cany/

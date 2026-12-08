@@ -8,7 +8,7 @@
 // Everything goes to and from the local engine only. Written fresh from the evidence in
 // MECHANICS.md; UNVERIFIED against a real TikTok live (needs an eligible account airing).
 
-const { BrowserWindow, ipcMain, session } = require('electron');
+const { app, BrowserWindow, ipcMain, session } = require('electron');
 const path = require('node:path');
 const zlib = require('node:zlib');
 
@@ -27,8 +27,13 @@ const MAX_FRAME = 8 * 1024 * 1024;
 let api = null; // { get(path), post(path, body) }
 const partitionFor = (id) => 'persist:tt-' + id;
 
-const helpers = new Map(); // accountId -> { win, gmvWin, sessionId, base, roomId, gmvReq, gmvTimer }
+const helpers = new Map(); // accountId -> { win, gmvWin, sessionId, base, roomId, gmvReq, gmvTimer, readChat }
 const wcToAccount = new Map();
+// Shared reply account: one viewer page of each chosen live, all in that one account's storage.
+const hubs = new Map(); // sessionId -> { win, sessionId, handle, hubAccountId, roomId, busy }
+const wcToHub = new Map();
+let quitting = false;
+try { app.on('before-quit', () => { quitting = true; }); } catch (_) {}
 let busy = false;
 
 // ---------- chat decoding ----------
@@ -72,9 +77,11 @@ function extractRoomId(messages) {
 }
 
 async function onFrame(sender, raw, kind) {
+  const hubSid = wcToHub.get(sender.id);
   const accountId = wcToAccount.get(sender.id);
-  const h = accountId && helpers.get(accountId);
+  const h = hubSid ? hubs.get(hubSid) : accountId && helpers.get(accountId);
   if (!h || !tlc) return;
+  if (!hubSid && h.readChat === false) return; // the shared reply account reads this live's chat
   const len = raw && (raw.byteLength != null ? raw.byteLength : raw.length);
   if (!len || len > MAX_FRAME) return;
   try {
@@ -95,7 +102,7 @@ async function onFrame(sender, raw, kind) {
     const roomId = extractRoomId(messages);
     if (roomId && !h.roomId) h.roomId = roomId;
     if (chats.length || viewers || roomId) {
-      await api.post('/api/keeper/chat', { sessionId: h.sessionId, roomId: roomId || undefined, messages: chats, viewers: viewers || undefined });
+      await api.post('/api/keeper/chat', { sessionId: h.sessionId, via: hubSid ? 'hub' : undefined, roomId: roomId || undefined, messages: chats, viewers: viewers || undefined });
     }
   } catch (_) {}
 }
@@ -232,6 +239,7 @@ async function applyProxy(part, proxyUrl) {
 async function ensureHelper(item) {
   let h = helpers.get(item.accountId);
   if (h && h.sessionId === item.sessionId && h.win && !h.win.isDestroyed()) {
+    h.readChat = item.readChat !== false;
     if (item.roomId && !h.roomId) h.roomId = item.roomId;
     if (h.roomId && !h.gmvWin) startGmv(item.accountId, h, partitionFor(item.accountId), item.gmvPollSeconds);
     return h;
@@ -241,7 +249,7 @@ async function ensureHelper(item) {
   const part = partitionFor(item.accountId);
   await applyProxy(part, item.proxyUrl);
   const ses = session.fromPartition(part);
-  h = { sessionId: item.sessionId, roomId: item.roomId || '', base: '', win: null, gmvWin: null, gmvTimer: null, gmvReq: null };
+  h = { sessionId: item.sessionId, roomId: item.roomId || '', base: '', win: null, gmvWin: null, gmvTimer: null, gmvReq: null, readChat: item.readChat !== false };
   helpers.set(item.accountId, h);
   // Capture a signed streamer_desktop request so replies and pins reuse its query.
   try {
@@ -287,6 +295,118 @@ function closeHelper(accountId) {
   try { session.fromPartition(partitionFor(accountId)).webRequest.onSendHeaders(null); } catch (_) {}
 }
 
+
+// ---------- shared reply account (one account answering in several lives) ----------
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Finds the live page's comment box (TikTok's own page), clears it and focuses it.
+// UNVERIFIED against a real live: the box is looked up by its editable role, not a fixed class.
+const FOCUS_COMMENT_JS = `(()=>{try{
+  const vis=(el)=>{const r=el.getBoundingClientRect();const st=getComputedStyle(el);return r.width>20&&r.height>8&&st.visibility!=='hidden'&&st.display!=='none';};
+  const sel='[data-e2e*="comment"] [contenteditable="true"],[data-e2e*="comment"] [contenteditable="plaintext-only"],[data-e2e*="chat"] [contenteditable],div[contenteditable="plaintext-only"],div[contenteditable="true"][placeholder],div[contenteditable="true"],textarea';
+  const list=[...document.querySelectorAll(sel)].filter(vis);
+  const el=list[list.length-1];
+  if(!el){const login=/login|เข้าสู่ระบบ|log in/i.test(document.body?document.body.innerText.slice(0,4000):'');return{ok:false,msg:login?'บัญชีตอบกลางยังไม่ได้เข้าสู่ระบบ TikTok ในหน้านี้':'ไม่พบช่องพิมพ์คอมเมนต์ (ไลฟ์อาจยังไม่ขึ้น หรือช่องนี้ปิดคอมเมนต์)'};}
+  el.focus();
+  if(el.tagName==='TEXTAREA'){el.select();}else{const r=document.createRange();r.selectNodeContents(el);const s=getSelection();s.removeAllRanges();s.addRange(r);}
+  document.execCommand('delete');
+  return{ok:true};
+}catch(e){return{ok:false,msg:String(e&&e.message||e)};}})()`;
+
+const COMMENT_LEFT_JS = `(()=>{const el=document.activeElement;if(!el)return'';return String(el.tagName==='TEXTAREA'?el.value:el.innerText||'').trim();})()`;
+
+// Types one comment the way a person would: focus the box, insert the text, press Enter.
+async function typeComment(win, text) {
+  const wc = win.webContents;
+  const f = await wc.executeJavaScript(FOCUS_COMMENT_JS);
+  if (!f || !f.ok) return { ok: false, msg: (f && f.msg) || 'ไม่พบช่องพิมพ์คอมเมนต์' };
+  await sleep(250);
+  await wc.insertText(text);
+  await sleep(400 + Math.floor(Math.random() * 500));
+  wc.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
+  wc.sendInputEvent({ type: 'char', keyCode: '\r' });
+  wc.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
+  await sleep(1500);
+  const left = await wc.executeJavaScript(COMMENT_LEFT_JS);
+  if (left && left.length) return { ok: false, msg: 'พิมพ์แล้วแต่ TikTok ไม่รับคอมเมนต์ (ช่องยังค้างข้อความ)' };
+  return { ok: true };
+}
+
+async function drainHub(h) {
+  if (h.busy || !h.win || h.win.isDestroyed()) return;
+  h.busy = true;
+  try {
+    const out = await api.get('/api/keeper/outbox?via=hub&sessionId=' + encodeURIComponent(h.sessionId));
+    for (const it of (out && out.items) || []) {
+      let res;
+      try {
+        res = await typeComment(h.win, it.text);
+      } catch (e) {
+        res = { ok: false, msg: String((e && e.message) || e) };
+      }
+      await api.post('/api/keeper/result', { sessionId: h.sessionId, id: it.id, kind: 'reply', ok: !!res.ok, error: res.ok ? '' : res.msg });
+    }
+  } catch (_) {
+  } finally {
+    h.busy = false;
+  }
+}
+
+async function ensureHub(item) {
+  let h = hubs.get(item.sessionId);
+  if (h && h.hubAccountId === item.hubAccountId && h.handle === item.handle && h.win && !h.win.isDestroyed()) return h;
+  closeHub(item.sessionId);
+  registerIpc();
+  const part = partitionFor(item.hubAccountId);
+  await applyProxy(part, item.proxyUrl);
+  h = { win: null, sessionId: item.sessionId, handle: item.handle, hubAccountId: item.hubAccountId, roomId: '', busy: false };
+  hubs.set(item.sessionId, h);
+  const w = new BrowserWindow({
+    show: false,
+    width: 1100,
+    height: 820,
+    title: 'บัญชีตอบกลาง — @' + item.handle,
+    autoHideMenuBar: true,
+    webPreferences: { partition: part, preload: path.join(__dirname, 'preload-webcast.js'), contextIsolation: false, sandbox: false, nodeIntegration: false, backgroundThrottling: false },
+  });
+  h.win = w;
+  wcToHub.set(w.webContents.id, item.sessionId);
+  w.webContents.setAudioMuted(true);
+  w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  w.on('close', (e) => {
+    // Closing the window the seller opened to look only hides it; the live keeps being answered.
+    if (!quitting && hubs.get(item.sessionId) === h) {
+      e.preventDefault();
+      w.hide();
+    }
+  });
+  w.webContents.on('render-process-gone', () => {
+    try { w.destroy(); } catch (_) {}
+  });
+  w.loadURL('https://www.tiktok.com/@' + encodeURIComponent(item.handle) + '/live').catch(() => {});
+  return h;
+}
+
+function closeHub(sessionId) {
+  const h = hubs.get(sessionId);
+  if (!h) return;
+  hubs.delete(sessionId);
+  if (h.win && !h.win.isDestroyed()) {
+    wcToHub.delete(h.win.webContents.id);
+    try { h.win.destroy(); } catch (_) {}
+  }
+}
+
+// Shows (or hides) the shared reply account's page for one live, so the seller can see it.
+function showHub(sessionId) {
+  const h = hubs.get(sessionId);
+  if (!h || !h.win || h.win.isDestroyed()) return { ok: false, error: 'ยังไม่ได้เปิดหน้าของบัญชีตอบกลางสำหรับไลฟ์นี้' };
+  if (h.win.isVisible()) h.win.hide();
+  else h.win.show();
+  return { ok: true, visible: h.win.isVisible() };
+}
+
 async function tick() {
   if (busy) return;
   busy = true;
@@ -298,6 +418,13 @@ async function tick() {
     for (const it of items) {
       const h = await ensureHelper(it);
       await drainOutbox(it.accountId, h);
+    }
+    const hubItems = (st && st.hub) || [];
+    const hubLive = new Set(hubItems.map((i) => i.sessionId));
+    for (const sid of [...hubs.keys()]) if (!hubLive.has(sid)) closeHub(sid);
+    for (const it of hubItems) {
+      const h = await ensureHub(it);
+      drainHub(h); // runs on its own; the engine spaces comments across every live
     }
   } catch (_) {
   } finally {
@@ -389,4 +516,4 @@ function start(engineApi) {
   setInterval(tick, POLL_MS);
 }
 
-module.exports = { start, importProducts, applyProxy, _internal: { extractChats, extractViewers, findGmv, swapPath } };
+module.exports = { start, importProducts, applyProxy, showHub, _internal: { extractChats, extractViewers, findGmv, swapPath } };

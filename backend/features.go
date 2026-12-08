@@ -706,6 +706,12 @@ type liveRoom struct {
 	repliesOK   int
 	repliesFail int
 	stop        chan struct{}
+	HubSeen     time.Time   // last time the shared reply account's page reported in
+	HubNote     string      // why the shared reply account can't answer here (shown on screen)
+	hubPick     map[int]int // script line → reply used last, so the same answer doesn't repeat
+	promoNext   time.Time   // when the next shop announcement goes out (zero: not counting yet)
+	promoLast   int         // announcement line used last
+	promoCount  int         // announcements posted in this live
 }
 
 var (
@@ -721,7 +727,7 @@ func getRoom(sid string) *liveRoom {
 
 func (s *server) openRoom(sid string, a *account) {
 	rm := &liveRoom{SessionID: sid, AccountID: a.ID, PlaylistID: a.PlaylistID, Handle: a.Handle, Nick: a.Nickname,
-		seen: map[string]bool{}, ruleLast: map[string]time.Time{}, aiTopics: map[string]time.Time{}, stop: make(chan struct{})}
+		seen: map[string]bool{}, ruleLast: map[string]time.Time{}, aiTopics: map[string]time.Time{}, hubPick: map[int]int{}, stop: make(chan struct{})}
 	roomsMu.Lock()
 	rooms[sid] = rm
 	roomsMu.Unlock()
@@ -740,6 +746,13 @@ func (s *server) closeRoom(sid string) {
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
 	_, _ = s.db.Exec(`UPDATE sessions SET chat_count=?, replies_sent=?, viewers_peak=?, gmv=? WHERE id=?`, rm.chatCount, rm.repliesOK, rm.PeakViewers, rm.GMVText, sid)
+	// Keep the chat with the live's history (the original keeps session events per live).
+	if tx, err := s.db.Begin(); err == nil {
+		for _, m := range rm.chat {
+			_, _ = tx.Exec(`INSERT INTO session_chat(session_id,at,kind,user,text,source,status) VALUES(?,?,?,?,?,?,?)`, sid, m.At, m.Kind, m.User, m.Text, m.Source, m.Status)
+		}
+		_ = tx.Commit()
+	}
 }
 
 func (rm *liveRoom) addChat(m chatMsg) {
@@ -937,6 +950,7 @@ func (s *server) aiRound(rm *liveRoom) {
 // ---- endpoints the live helper window (Electron) talks to ----
 
 func (s *server) hKeeperState(w http.ResponseWriter, r *http.Request) {
+	s.syncExtRooms()
 	roomsMu.Lock()
 	list := make([]*liveRoom, 0, len(rooms))
 	for _, rm := range rooms {
@@ -944,24 +958,52 @@ func (s *server) hKeeperState(w http.ResponseWriter, r *http.Request) {
 	}
 	roomsMu.Unlock()
 	out := []map[string]any{}
+	hub := []map[string]any{}
 	for _, rm := range list {
 		a, err := s.loadAccount(rm.AccountID)
-		if err != nil || !a.HasCookie {
+		if err != nil && !isExtID(rm.AccountID) {
 			continue
 		}
+		if a == nil {
+			a = &account{ID: rm.AccountID} // an outside channel: no seller page, the shared account only
+		}
+		cfg, hubAcct, viaHub := s.hubFor(rm.AccountID)
+		if viaHub && hubAcct.ID == rm.AccountID {
+			viaHub = false // the shared account is this live's own account: answer as the seller
+		}
+		handle := rm.Handle
+		if handle == "" {
+			handle = strings.TrimPrefix(strings.TrimSpace(cfg.Handles[rm.AccountID]), "@")
+		}
 		rm.mu.Lock()
-		rm.KeeperSeen = time.Now()
-		out = append(out, map[string]any{"accountId": rm.AccountID, "sessionId": rm.SessionID, "handle": rm.Handle, "roomId": rm.RoomID,
-			"proxyUrl": s.options(rm.AccountID).ProxyURL, "gmvPollSeconds": gmvPollSeconds})
+		if viaHub {
+			if handle == "" {
+				rm.HubNote = "ยังไม่รู้ชื่อ @ ของช่องนี้บน TikTok — ใส่ชื่อในหน้าตอบคอมเมนต์รวม"
+			} else {
+				rm.HubNote = ""
+				hub = append(hub, map[string]any{"sessionId": rm.SessionID, "accountId": rm.AccountID, "hubAccountId": hubAcct.ID,
+					"handle": handle, "hubHandle": hubAcct.Handle, "proxyUrl": s.options(hubAcct.ID).ProxyURL})
+			}
+		} else {
+			rm.HubNote = ""
+		}
+		if a.HasCookie {
+			rm.KeeperSeen = time.Now()
+			// When the shared account answers here, the seller's own page still pins products and
+			// reads sales, but leaves chat and replies to the shared account.
+			out = append(out, map[string]any{"accountId": rm.AccountID, "sessionId": rm.SessionID, "handle": rm.Handle, "roomId": rm.RoomID,
+				"proxyUrl": s.options(rm.AccountID).ProxyURL, "gmvPollSeconds": gmvPollSeconds, "readChat": !viaHub || handle == ""})
+		}
 		rm.mu.Unlock()
 	}
-	writeJSON(w, 200, map[string]any{"items": out})
+	writeJSON(w, 200, map[string]any{"items": out, "hub": hub})
 }
 
 func (s *server) hKeeperChat(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		SessionID string    `json:"sessionId"`
 		RoomID    string    `json:"roomId"`
+		Via       string    `json:"via"` // "hub" when the shared reply account's page reads it
 		Messages  []chatMsg `json:"messages"`
 		Viewers   *struct {
 			ViewerCount int `json:"viewerCount"`
@@ -985,9 +1027,18 @@ func (s *server) hKeeperChat(w http.ResponseWriter, r *http.Request) {
 	if opts.KeywordReply {
 		rules = s.rulesForLive(rm.AccountID, rm.PlaylistID)
 	}
+	hubCfgNow, hubAcct, viaHub := s.hubFor(rm.AccountID)
+	var script []hubLine
+	if viaHub && !hubCfgNow.NoReplies {
+		script = s.hubScript() // the reply script answers first, then this live's own keyword rules
+	}
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
-	rm.KeeperSeen = time.Now()
+	if in.Via == "hub" {
+		rm.HubSeen = time.Now()
+	} else {
+		rm.KeeperSeen = time.Now()
+	}
 	if in.Viewers != nil {
 		rm.Viewers, rm.TotalUsers = in.Viewers.ViewerCount, in.Viewers.TotalUser
 		if rm.Viewers > rm.PeakViewers {
@@ -1004,8 +1055,31 @@ func (s *server) hKeeperChat(w http.ResponseWriter, r *http.Request) {
 		if rm.isOwn(m) || isRuleResponse(rules, m.Text) {
 			continue // our own replies coming back, or the seller typing
 		}
+		if viaHub && (strings.EqualFold(m.UniqueID, hubAcct.Handle) && hubAcct.Handle != "" || isScriptReply(script, m.Text)) {
+			continue // the shared reply account's own comments
+		}
 		rm.chatCount++
-		if hit := matchRule(rules, m.Text); hit != nil {
+		if hl, kw := matchScript(script, m.Text); hl != nil {
+			key := m.User + "|script|" + strconv.Itoa(hl.Line)
+			if t, ok := rm.ruleLast[key]; ok && time.Since(t) < keywordSameUserGapSec*time.Second {
+				m.Status, m.Note = "skipped", "ตอบคนนี้ด้วยบรรทัดนี้ไปแล้ว"
+			} else {
+				rm.ruleLast[key] = time.Now()
+				m.Status, m.Note = "answered", "สคริป “"+kw+"”"
+				resp := fillReply(pickReply(hl, rm.hubPick), m.User, hubCfgNow.Mention)
+				delay := time.Duration(rand.Intn(keywordJitterMs+1)) * time.Millisecond
+				go func() {
+					select {
+					case <-rm.stop:
+						return
+					case <-time.After(delay):
+					}
+					rm.mu.Lock()
+					rm.enqueueReply(resp, "script")
+					rm.mu.Unlock()
+				}()
+			}
+		} else if hit := matchRule(rules, m.Text); hit != nil {
 			key := m.User + "|" + hit.ID
 			if t, ok := rm.ruleLast[key]; ok && time.Since(t) < keywordSameUserGapSec*time.Second {
 				m.Status, m.Note = "skipped", "ตอบคนนี้ด้วยกฎนี้ไปแล้ว"
@@ -1040,13 +1114,42 @@ func (s *server) hKeeperOutbox(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"items": []outItem{}})
 		return
 	}
-	rm.mu.Lock()
-	items := rm.outbox
-	rm.outbox = nil
-	roomID := rm.RoomID
-	if roomID == "" { // can't send without the room id: keep them for later
-		rm.outbox, items = items, nil
+	fromHub := r.URL.Query().Get("via") == "hub"
+	cfg, hubAcct, viaHub := s.hubFor(rm.AccountID)
+	if viaHub && hubAcct.ID == rm.AccountID {
+		viaHub = false
 	}
+	rm.mu.Lock()
+	var items []outItem
+	if fromHub {
+		// The shared reply account sends replies only, one at a time, with its gap across every live.
+		if viaHub {
+			for i, it := range rm.outbox {
+				if it.Kind == "reply" {
+					if hubTakeTurn(cfg.GapSeconds) {
+						items = []outItem{it}
+						rm.outbox = append(rm.outbox[:i:i], rm.outbox[i+1:]...)
+					}
+					break
+				}
+			}
+		}
+	} else {
+		roomID := rm.RoomID
+		keep := []outItem{}
+		for _, it := range rm.outbox {
+			switch {
+			case viaHub && it.Kind == "reply":
+				keep = append(keep, it) // the shared reply account sends these
+			case roomID == "": // can't send without the room id: keep them for later
+				keep = append(keep, it)
+			default:
+				items = append(items, it)
+			}
+		}
+		rm.outbox = keep
+	}
+	roomID := rm.RoomID
 	rm.mu.Unlock()
 	if items == nil {
 		items = []outItem{}
@@ -1145,6 +1248,15 @@ func (s *server) hRoomState(w http.ResponseWriter, r *http.Request) {
 		apiErr(w, 404, "SESSION_NOT_LIVE", "ไลฟ์นี้จบแล้ว")
 		return
 	}
+	via := ""
+	if _, hubAcct, ok := s.hubFor(rm.AccountID); ok && hubAcct.ID != rm.AccountID {
+		via = hubAcct.Handle
+		if via == "" {
+			via = hubAcct.displayName()
+		} else {
+			via = "@" + via
+		}
+	}
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
 	chat := rm.chat
@@ -1161,10 +1273,15 @@ func (s *server) hRoomState(w http.ResponseWriter, r *http.Request) {
 			pending++
 		}
 	}
+	replyVia, hubSeen := via, ""
+	if !rm.HubSeen.IsZero() {
+		hubSeen = rm.HubSeen.UTC().Format(time.RFC3339)
+	}
 	writeJSON(w, 200, map[string]any{
 		"sessionId": rm.SessionID, "roomId": rm.RoomID, "viewers": rm.Viewers, "totalUsers": rm.TotalUsers, "peakViewers": rm.PeakViewers,
 		"gmv": rm.GMV, "gmvText": rm.GMVText, "gmvAt": rm.GMVAt, "pinned": rm.Pinned, "aiStatus": rm.AIStatus, "keeperSeen": keeper,
 		"chat": append([]chatMsg{}, chat...), "chatCount": rm.chatCount, "repliesSent": rm.repliesOK, "repliesFailed": rm.repliesFail, "pendingReplies": pending,
+		"replyVia": replyVia, "hubSeen": hubSeen, "hubNote": rm.HubNote,
 	})
 }
 
@@ -1459,6 +1576,7 @@ func (s *server) featureRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/keeper/result", s.hKeeperResult)
 	mux.HandleFunc("POST /api/keeper/gmv", s.hKeeperGMV)
 	mux.HandleFunc("POST /api/keeper/room", s.hKeeperRoom)
+	s.replyHubRoutes(mux)
 }
 
 // keep imports used on every platform

@@ -86,13 +86,18 @@ export function LiveRoomPanel({ a, sessionId }: { a: Account; sessionId: string 
       </div>
       <div className="row gap wrap small" style={{ margin: '8px 0' }}>
         {!a.hasCookie ? (
-          <Badge tone="warn">ยังไม่ได้เชื่อม TikTok — อ่านแชท/ตอบ/ปักหมุดไม่ได้</Badge>
+          <Badge tone="warn">{room.replyVia ? 'บัญชีนี้ยังไม่ได้เชื่อม TikTok — ปักหมุด/ยอดขายใช้ไม่ได้' : 'ยังไม่ได้เชื่อม TikTok — อ่านแชท/ตอบ/ปักหมุดไม่ได้'}</Badge>
         ) : keeperOk ? (
           <Badge tone="ok">ตัวช่วยไลฟ์ทำงาน</Badge>
         ) : (
           <Badge tone="warn">กำลังเปิดตัวช่วยไลฟ์…</Badge>
         )}
         {room.roomId ? <span className="muted">ห้อง {room.roomId}</span> : <span className="muted">ยังไม่พบห้องไลฟ์บน TikTok</span>}
+        {room.replyVia ? (
+          room.hubNote ? <Badge tone="warn">{room.hubNote}</Badge>
+          : room.hubSeen && Date.now() - new Date(room.hubSeen).getTime() < 30000 ? <Badge tone="ok">ตอบคอมเมนต์ด้วยบัญชีกลาง {room.replyVia}</Badge>
+          : <Badge tone="info">บัญชีกลาง {room.replyVia} กำลังเข้าห้อง…</Badge>
+        ) : null}
         {room.repliesFailed ? <Badge tone="error">ส่งไม่สำเร็จ {room.repliesFailed}</Badge> : null}
         {room.aiStatus ? <span className="muted">AI: {room.aiStatus}</span> : null}
       </div>
@@ -117,7 +122,7 @@ export function LiveRoomPanel({ a, sessionId }: { a: Account; sessionId: string 
             {room.chat.length === 0 ? <p className="muted small pad">ยังไม่มีแชท — ข้อความจากผู้ชมจะขึ้นที่นี่เมื่อตัวช่วยไลฟ์เชื่อมห้องได้</p> : null}
             {room.chat.map((m) => (
               <div key={m.id} className={`chat-line ${m.kind}`}>
-                <span className="chat-user">{m.kind === 'reply' ? `ร้าน${m.source === 'ai' ? ' (AI)' : m.source === 'keyword' ? ' (คำค้น)' : ''}` : m.user}</span>
+                <span className="chat-user">{m.kind === 'reply' ? `ร้าน${m.source === 'ai' ? ' (AI)' : m.source === 'keyword' ? ' (คำค้น)' : m.source === 'script' ? ' (สคริป)' : m.source === 'promo' ? ' (ประกาศ)' : ''}${room.replyVia ? ' · ' + room.replyVia : ''}` : m.user}</span>
                 <span className="chat-text">{m.text}</span>
                 {m.status ? <span className={`chat-st st-${m.status}`} title={m.note}>{statusLabel[m.status] ?? m.status}{m.note && m.status !== 'failed' ? ` · ${m.note}` : ''}</span> : null}
               </div>

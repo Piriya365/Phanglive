@@ -6,8 +6,9 @@ import { AccountDetail } from './pages/AccountDetail';
 import { VideosPage } from './pages/Videos';
 import { HistoryPage } from './pages/History';
 import { SettingsPage } from './pages/Settings';
+import { ReplyHubPage } from './pages/ReplyHub';
 
-// Hash routes: #/ · #/account/<id> · #/videos · #/history · #/history/<sid> · #/settings
+// Hash routes: #/ · #/account/<id> · #/videos · #/replies · #/history · #/history/<sid> · #/settings
 function useRoute(): string[] {
   const read = () => (window.location.hash.replace(/^#\/?/, '') || '').split('/').filter(Boolean);
   const [r, setR] = useState(read);
@@ -26,6 +27,7 @@ export function go(path: string) {
 const nav = [
   { key: '', label: 'บัญชีไลฟ์', icon: Icon.grid },
   { key: 'videos', label: 'คลังวิดีโอ', icon: Icon.film },
+  { key: 'replies', label: 'คอมเมนต์อัตโนมัติ', icon: Icon.chat },
   { key: 'history', label: 'สรุปไลฟ์ย้อนหลัง', icon: Icon.chart },
 ];
 
@@ -39,6 +41,7 @@ export function App() {
   else if (route[0] === 'videos') page = <VideosPage />;
   else if (route[0] === 'history') page = <HistoryPage sessionId={route[1]} />;
   else if (route[0] === 'settings') page = <SettingsPage />;
+  else if (route[0] === 'replies') page = <ReplyHubPage />;
   else page = <AccountsPage />;
 
   const ready = sys.data?.ffmpegFound;

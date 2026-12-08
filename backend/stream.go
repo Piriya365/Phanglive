@@ -205,6 +205,22 @@ func (m *manager) Start(accountID string, manual bool) (*liveSession, []string, 
 			encodeMode = "encode" // an overlay has to be drawn into the picture
 		}
 	}
+	// sessions.(*Service).duplicateClipWarning @0x100e9d920 / chatReplyWarnings @0x100e9da30:
+	// warn (not refuse) when a clip is already airing elsewhere, or when nobody will answer chat.
+	if dup := m.duplicateClip(accountID, clips); dup != "" {
+		warnings = append(warnings, "คลิป "+dup+" กำลังออกอากาศอยู่ในอีกห้อง — คลิปซ้ำกันหลายห้องเสี่ยงถูก TikTok มองว่าเป็นเนื้อหาซ้ำ")
+	}
+	if opts.AIReply {
+		if _, key := m.s.aiConfig(); key == "" {
+			warnings = append(warnings, "เปิด AI ตอบแชทไว้ แต่ยังไม่ได้ใส่ API key — AI จะยังไม่ตอบ")
+		}
+	}
+	_, hubAcct, viaHub := m.s.hubFor(accountID)
+	if viaHub && !a.HasCookie {
+		warnings = append(warnings, "บัญชีนี้ยังไม่ได้เชื่อม TikTok — บัญชีกลาง "+hubAcct.displayName()+" จะตอบคอมเมนต์ให้ แต่ปักหมุดและยอดขายใช้ไม่ได้")
+	} else if (opts.KeywordReply || opts.AIReply) && !a.HasCookie {
+		warnings = append(warnings, "บัญชีนี้ยังไม่ได้เชื่อม TikTok — ไลฟ์นี้จะไม่มีการอ่านหรือตอบแชท")
+	}
 	if encodeMode == "copy" {
 		// media.ClipFormat.Conforms @0x100e36940: passing clips through untouched only works
 		// when they all share one format.
@@ -250,6 +266,24 @@ func (m *manager) Start(accountID string, manual bool) (*liveSession, []string, 
 	m.s.notify("started", a.displayName(), "เริ่มไลฟ์เพลย์ลิสต์ \""+plName+"\"")
 	m.s.audit("live.start", accountID, plName)
 	return ls, warnings, nil
+}
+
+func (m *manager) duplicateClip(accountID string, clips []clip) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for acct, ls := range m.live {
+		if acct == accountID {
+			continue
+		}
+		for _, other := range ls.Clips {
+			for _, c := range clips {
+				if c.VideoID == other.VideoID {
+					return c.Name
+				}
+			}
+		}
+	}
+	return ""
 }
 
 // startSilenceWatch mirrors media.WatchSilence/silenceArgs @0x100e3f460: a second ffmpeg reads
@@ -692,4 +726,11 @@ func truncate(s string, n int) string {
 func safeName(s string) string {
 	out := normalizeVideoFilename(s + ".x")
 	return strings.TrimSuffix(out, ".x")
+}
+
+func (m *manager) isLive(accountID string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.live[accountID]
+	return ok
 }
