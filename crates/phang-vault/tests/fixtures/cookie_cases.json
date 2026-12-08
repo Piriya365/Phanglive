@@ -1,0 +1,888 @@
+{
+ "_note": "Fake values only. 'want' = what Go's cookie.go returns (checked by tests/cookie_tables.rs against tests/go-vectors when Go is installed).",
+ "cases": [
+  {
+   "name": "raw header",
+   "case": {
+    "fn": "extract",
+    "in": "sessionid=fake1; tt_csrf_token=t1"
+   },
+   "want": "sessionid=fake1; tt_csrf_token=t1"
+  },
+  {
+   "name": "Cookie: line trimmed",
+   "case": {
+    "fn": "extract",
+    "in": "  Cookie: sessionid=fake1; a=b  \n"
+   },
+   "want": "sessionid=fake1; a=b"
+  },
+  {
+   "name": "cookie: no space",
+   "case": {
+    "fn": "extract",
+    "in": "cookie:sessionid=fake1"
+   },
+   "want": "sessionid=fake1"
+  },
+  {
+   "name": "COOKIE space before colon",
+   "case": {
+    "fn": "extract",
+    "in": "COOKIE : a=b"
+   },
+   "want": "a=b"
+  },
+  {
+   "name": "Set-Cookie is not Cookie",
+   "case": {
+    "fn": "extract",
+    "in": "Set-Cookie: a=b"
+   },
+   "want": "Set-Cookie: a=b"
+  },
+  {
+   "name": "colon at start",
+   "case": {
+    "fn": "extract",
+    "in": ": a=b"
+   },
+   "want": ": a=b"
+  },
+  {
+   "name": "Kelvin sign folds to k",
+   "case": {
+    "fn": "extract",
+    "in": "CooKie: a=b"
+   },
+   "want": "a=b"
+  },
+  {
+   "name": "unicode spaces trimmed",
+   "case": {
+    "fn": "extract",
+    "in": " Cookie: a=b　"
+   },
+   "want": "a=b"
+  },
+  {
+   "name": "curl -H cookie",
+   "case": {
+    "fn": "extract",
+    "in": "curl 'https://www.tiktok.com/api/x' -H 'accept: */*' -H 'cookie: sessionid=fake1; tt_csrf_token=t1' -H 'user-agent: UA'"
+   },
+   "want": "sessionid=fake1; tt_csrf_token=t1"
+  },
+  {
+   "name": "curl -b wins over -H",
+   "case": {
+    "fn": "extract",
+    "in": "curl 'https://www.tiktok.com/' -H 'cookie: other=1' -b 'sessionid=fake2; msToken=m'"
+   },
+   "want": "sessionid=fake2; msToken=m"
+  },
+  {
+   "name": "curl --cookie double quotes",
+   "case": {
+    "fn": "extract",
+    "in": "curl \"https://www.tiktok.com/\" --cookie \"sessionid=fake3; x=\\\"q\\\"\""
+   },
+   "want": "sessionid=fake3; x=\"q\""
+  },
+  {
+   "name": "curl $'...' quoting",
+   "case": {
+    "fn": "extract",
+    "in": "curl 'https://www.tiktok.com/' -H $'cookie: sessionid=fake4; name=it\\'s'"
+   },
+   "want": "sessionid=fake4; name=it's"
+  },
+  {
+   "name": "curl multi-line",
+   "case": {
+    "fn": "extract",
+    "in": "curl 'https://www.tiktok.com/' \\\n  -H 'Cookie: sessionid=fake5' \\\n  --compressed"
+   },
+   "want": "sessionid=fake5"
+  },
+  {
+   "name": "CURL uppercase",
+   "case": {
+    "fn": "extract",
+    "in": "CURL 'https://www.tiktok.com/' -H 'COOKIE: a=1'"
+   },
+   "want": "a=1"
+  },
+  {
+   "name": "curl -h lowercase",
+   "case": {
+    "fn": "extract",
+    "in": "curl 'u' -h 'cookie: a=2'"
+   },
+   "want": "a=2"
+  },
+  {
+   "name": "curl --header",
+   "case": {
+    "fn": "extract",
+    "in": "curl 'u' --header \"Cookie: a=7\""
+   },
+   "want": "a=7"
+  },
+  {
+   "name": "curl skips other header with colon",
+   "case": {
+    "fn": "extract",
+    "in": "curl 'u' -H 'x-note: cookie: no' -H 'cookie: a=3'"
+   },
+   "want": "a=3"
+  },
+  {
+   "name": "curl without cookie",
+   "case": {
+    "fn": "extract",
+    "in": "curl 'https://www.tiktok.com/' -H 'accept: */*'"
+   },
+   "want": ""
+  },
+  {
+   "name": "curl cmd.exe quoting not supported",
+   "case": {
+    "fn": "extract",
+    "in": "curl ^\"https://www.tiktok.com/^\" -H ^\"cookie: a=b^\""
+   },
+   "want": ""
+  },
+  {
+   "name": "curl -b tab",
+   "case": {
+    "fn": "extract",
+    "in": "curl 'u' -b\t'a=4'"
+   },
+   "want": "a=4"
+  },
+  {
+   "name": "curl -b vertical tab is not \\s in Go",
+   "case": {
+    "fn": "extract",
+    "in": "curl 'u' -b\u000b'a=5'"
+   },
+   "want": ""
+  },
+  {
+   "name": "curl -b NBSP is not \\s in Go",
+   "case": {
+    "fn": "extract",
+    "in": "curl 'u' -b 'a=6'"
+   },
+   "want": ""
+  },
+  {
+   "name": "bare curl word",
+   "case": {
+    "fn": "extract",
+    "in": "curl"
+   },
+   "want": "curl"
+  },
+  {
+   "name": "empty",
+   "case": {
+    "fn": "extract",
+    "in": ""
+   },
+   "want": ""
+  },
+  {
+   "name": "normalize drops junk, last wins, sorted",
+   "case": {
+    "fn": "normalize",
+    "in": "b=2; a=1; ; noeq; =v; a=3 ; c = x y "
+   },
+   "want": "a=3; b=2; c=x y"
+  },
+  {
+   "name": "normalize byte order",
+   "case": {
+    "fn": "normalize",
+    "in": "Z=1; a=2; _b=3"
+   },
+   "want": "Z=1; _b=3; a=2"
+  },
+  {
+   "name": "value keeps later =",
+   "case": {
+    "fn": "normalize",
+    "in": "tok=a=b=="
+   },
+   "want": "tok=a=b=="
+  },
+  {
+   "name": "normalize from curl",
+   "case": {
+    "fn": "normalize",
+    "in": "curl 'u' -H 'cookie: sessionid=s; msToken=m'"
+   },
+   "want": "msToken=m; sessionid=s"
+  },
+  {
+   "name": "uid matches sessionid",
+   "case": {
+    "fn": "uid",
+    "in": "multi_sids=7000000000000000001%3Asid1%7C7000000000000000002%3Asid2; sessionid=sid2"
+   },
+   "want": "7000000000000000002"
+  },
+  {
+   "name": "uid first without sessionid",
+   "case": {
+    "fn": "uid",
+    "in": "multi_sids=7000000000000000001%3Asid1%7C7000000000000000002%3Asid2"
+   },
+   "want": "7000000000000000001"
+  },
+  {
+   "name": "uid none when sessionid matches nothing",
+   "case": {
+    "fn": "uid",
+    "in": "multi_sids=7000000000000000001%3Asid1; sessionid=other"
+   },
+   "want": ""
+  },
+  {
+   "name": "uid no multi_sids",
+   "case": {
+    "fn": "uid",
+    "in": "sessionid=sid1"
+   },
+   "want": ""
+  },
+  {
+   "name": "uid bad escape uses raw",
+   "case": {
+    "fn": "uid",
+    "in": "multi_sids=111:sidA|222:sidB%zz; sessionid=sidA"
+   },
+   "want": "111"
+  },
+  {
+   "name": "uid plus is space",
+   "case": {
+    "fn": "uid",
+    "in": "multi_sids=111%3As+id; sessionid=s id"
+   },
+   "want": "111"
+  },
+  {
+   "name": "uid keeps space before colon",
+   "case": {
+    "fn": "uid",
+    "in": "multi_sids=%20111%20%3A%20sidA%20; sessionid=sidA"
+   },
+   "want": "111 "
+  },
+  {
+   "name": "uid skips empty uid",
+   "case": {
+    "fn": "uid",
+    "in": "multi_sids=%3Asid0%7C333%3Asid3; sessionid=sid3"
+   },
+   "want": "333"
+  },
+  {
+   "name": "uid empty uid skipped for first",
+   "case": {
+    "fn": "uid",
+    "in": "multi_sids=%3Asid0%7C444%3Asid4"
+   },
+   "want": "444"
+  },
+  {
+   "name": "inspect full",
+   "case": {
+    "fn": "inspect",
+    "in": "multi_sids=111%3Asid1; sessionid=sid1; tt_csrf_token=t"
+   },
+   "want": {
+    "hasSession": true,
+    "uid": "111",
+    "cookieCount": 3,
+    "missing": null
+   }
+  },
+  {
+   "name": "inspect empty",
+   "case": {
+    "fn": "inspect",
+    "in": ""
+   },
+   "want": {
+    "hasSession": false,
+    "uid": "",
+    "cookieCount": 0,
+    "missing": [
+     "sessionid",
+     "multi_sids",
+     "tt_csrf_token"
+    ]
+   }
+  },
+  {
+   "name": "inspect empty sessionid",
+   "case": {
+    "fn": "inspect",
+    "in": "sessionid=; a=b"
+   },
+   "want": {
+    "hasSession": false,
+    "uid": "",
+    "cookieCount": 2,
+    "missing": [
+     "sessionid",
+     "multi_sids",
+     "tt_csrf_token"
+    ]
+   }
+  },
+  {
+   "name": "inspect missing csrf",
+   "case": {
+    "fn": "inspect",
+    "in": "sessionid=s; multi_sids=9%3As"
+   },
+   "want": {
+    "hasSession": true,
+    "uid": "9",
+    "cookieCount": 2,
+    "missing": [
+     "tt_csrf_token"
+    ]
+   }
+  },
+  {
+   "name": "401",
+   "case": {
+    "fn": "judge",
+    "status": 401,
+    "loggedOut": false,
+    "body": ""
+   },
+   "want": {
+    "profile": null,
+    "verdict": "expired"
+   }
+  },
+  {
+   "name": "403",
+   "case": {
+    "fn": "judge",
+    "status": 403,
+    "loggedOut": false,
+    "body": "{}"
+   },
+   "want": {
+    "profile": null,
+    "verdict": "expired"
+   }
+  },
+  {
+   "name": "redirected to login",
+   "case": {
+    "fn": "judge",
+    "status": 200,
+    "loggedOut": true,
+    "body": "{\"statusCode\":0,\"user\":{\"uniqueId\":\"x\"}}"
+   },
+   "want": {
+    "profile": null,
+    "verdict": "expired"
+   }
+  },
+  {
+   "name": "302 unknown",
+   "case": {
+    "fn": "judge",
+    "status": 302,
+    "loggedOut": false,
+    "body": ""
+   },
+   "want": {
+    "profile": null,
+    "verdict": "unknown"
+   }
+  },
+  {
+   "name": "500 with auth words still unknown",
+   "case": {
+    "fn": "judge",
+    "status": 500,
+    "loggedOut": false,
+    "body": "{\"message\":\"login\"}"
+   },
+   "want": {
+    "profile": null,
+    "verdict": "unknown"
+   }
+  },
+  {
+   "name": "html",
+   "case": {
+    "fn": "judge",
+    "status": 200,
+    "loggedOut": false,
+    "body": "<html>"
+   },
+   "want": {
+    "profile": null,
+    "verdict": "unknown"
+   }
+  },
+  {
+   "name": "null",
+   "case": {
+    "fn": "judge",
+    "status": 200,
+    "loggedOut": false,
+    "body": "null"
+   },
+   "want": {
+    "profile": null,
+    "verdict": "unknown"
+   }
+  },
+  {
+   "name": "array",
+   "case": {
+    "fn": "judge",
+    "status": 200,
+    "loggedOut": false,
+    "body": "[]"
+   },
+   "want": {
+    "profile": null,
+    "verdict": "unknown"
+   }
+  },
+  {
+   "name": "ok camelCase, number uid as %.0f",
+   "case": {
+    "fn": "judge",
+    "status": 200,
+    "loggedOut": false,
+    "body": "{\"statusCode\":0,\"user\":{\"uniqueId\":\"fake_shop\",\"nickName\":\"ร้านทดสอบ\",\"uid\":7000000000000000001,\"secUid\":\"MS4w-fake\",\"avatarUri\":[\"https://p16.example/a.jpg\",\"x\"]}}"
+   },
+   "want": {
+    "profile": {
+     "uid": "7000000000000000000",
+     "handle": "fake_shop",
+     "nickname": "ร้านทดสอบ",
+     "avatar": "https://p16.example/a.jpg",
+     "secUid": "MS4w-fake"
+    },
+    "verdict": "ok"
+   }
+  },
+  {
+   "name": "ok snake_case under data, code as string",
+   "case": {
+    "fn": "judge",
+    "status": 200,
+    "loggedOut": false,
+    "body": "{\"status_code\":\"0\",\"data\":{\"user\":{\"unique_id\":\"fake_snake\",\"nickname\":\"n\",\"user_id\":\"42\",\"sec_uid\":\"s\"}}}"
+   },
+   "want": {
+    "profile": {
+     "uid": "42",
+     "handle": "fake_snake",
+     "nickname": "n",
+     "avatar": "",
+     "secUid": "s"
+    },
+    "verdict": "ok"
+   }
+  },
+  {
+   "name": "user beats data.user",
+   "case": {
+    "fn": "judge",
+    "status": 200,
+    "loggedOut": false,
+    "body": "{\"status\":0,\"user\":{\"uniqueId\":\"top\"},\"data\":{\"user\":{\"uniqueId\":\"inner\",\"nickName\":\"in\"}}}"
+   },
+   "want": {
+    "profile": {
+     "uid": "",
+     "handle": "top",
+     "nickname": "in",
+     "avatar": "",
+     "secUid": ""
+    },
+    "verdict": "ok"
+   }
+  },
+  {
+   "name": "first present code key decides",
+   "case": {
+    "fn": "judge",
+    "status": 200,
+    "loggedOut": false,
+    "body": "{\"statusCode\":1,\"status_code\":0,\"user\":{\"uniqueId\":\"x\"}}"
+   },
+   "want": {
+    "profile": null,
+    "verdict": "unknown"
+   }
+  },
+  {
+   "name": "bool code",
+   "case": {
+    "fn": "judge",
+    "status": 200,
+    "loggedOut": false,
+    "body": "{\"statusCode\":true,\"user\":{\"uniqueId\":\"x\"}}"
+   },
+   "want": {
+    "profile": null,
+    "verdict": "unknown"
+   }
+  },
+  {
+   "name": "code 0 no handle but log in message",
+   "case": {
+    "fn": "judge",
+    "status": 200,
+    "loggedOut": false,
+    "body": "{\"statusCode\":0,\"user\":{},\"message\":\"Please log in\"}"
+   },
+   "want": {
+    "profile": null,
+    "verdict": "expired"
+   }
+  },
+  {
+   "name": "dotted capital I lowercases to i like Go",
+   "case": {
+    "fn": "judge",
+    "status": 200,
+    "loggedOut": false,
+    "body": "{\"statusCode\":5,\"message\":\"LOGİN REQUIRED\"}"
+   },
+   "want": {
+    "profile": null,
+    "verdict": "expired"
+   }
+  },
+  {
+   "name": "prompts not a string",
+   "case": {
+    "fn": "judge",
+    "status": 200,
+    "loggedOut": false,
+    "body": "{\"prompts\":[\"login\"]}"
+   },
+   "want": {
+    "profile": null,
+    "verdict": "unknown"
+   }
+  },
+  {
+   "name": "status_msg token",
+   "case": {
+    "fn": "judge",
+    "status": 200,
+    "loggedOut": false,
+    "body": "{\"status_code\":8,\"status_msg\":\"Invalid TOKEN\"}"
+   },
+   "want": {
+    "profile": null,
+    "verdict": "expired"
+   }
+  },
+  {
+   "name": "avatar not a string stops search",
+   "case": {
+    "fn": "judge",
+    "status": 200,
+    "loggedOut": false,
+    "body": "{\"statusCode\":0,\"user\":{\"uniqueId\":\"a\",\"avatarUri\":[5,\"b\"]},\"data\":{\"user\":{\"avatarUri\":[\"c\"]}}}"
+   },
+   "want": {
+    "profile": {
+     "uid": "",
+     "handle": "a",
+     "nickname": "",
+     "avatar": "",
+     "secUid": ""
+    },
+    "verdict": "ok"
+   }
+  },
+  {
+   "name": "empty avatar list falls through",
+   "case": {
+    "fn": "judge",
+    "status": 200,
+    "loggedOut": false,
+    "body": "{\"statusCode\":0,\"user\":{\"uniqueId\":\"a\",\"avatarUri\":[]},\"data\":{\"user\":{\"avatarUri\":[\"c\"]}}}"
+   },
+   "want": {
+    "profile": {
+     "uid": "",
+     "handle": "a",
+     "nickname": "",
+     "avatar": "c",
+     "secUid": ""
+    },
+    "verdict": "ok"
+   }
+  },
+  {
+   "name": "number formatting",
+   "case": {
+    "fn": "judge",
+    "status": 200,
+    "loggedOut": false,
+    "body": "{\"statusCode\":0.0,\"user\":{\"uniqueId\":123,\"nickName\":1.5,\"uid\":2.5,\"secUid\":1e21}}"
+   },
+   "want": {
+    "profile": {
+     "uid": "2",
+     "handle": "123",
+     "nickname": "2",
+     "avatar": "",
+     "secUid": "1000000000000000000000"
+    },
+    "verdict": "ok"
+   }
+  },
+  {
+   "name": "negative zero",
+   "case": {
+    "fn": "judge",
+    "status": 200,
+    "loggedOut": false,
+    "body": "{\"statusCode\":-0,\"user\":{\"uniqueId\":\"z\",\"uid\":-0}}"
+   },
+   "want": {
+    "profile": {
+     "uid": "-0",
+     "handle": "z",
+     "nickname": "",
+     "avatar": "",
+     "secUid": ""
+    },
+    "verdict": "ok"
+   }
+  },
+  {
+   "name": "invalid utf-8 inside a string",
+   "case": {
+    "fn": "judge",
+    "status": 200,
+    "loggedOut": false,
+    "body": "",
+    "bodyB64": "eyJzdGF0dXNDb2RlIjowLCJ1c2VyIjp7InVuaXF1ZUlkIjoieP8ifX0="
+   },
+   "want": {
+    "profile": {
+     "uid": "",
+     "handle": "x�",
+     "nickname": "",
+     "avatar": "",
+     "secUid": ""
+    },
+    "verdict": "ok"
+   }
+  },
+  {
+   "name": "duplicate key last wins",
+   "case": {
+    "fn": "judge",
+    "status": 200,
+    "loggedOut": false,
+    "body": "{\"statusCode\":1,\"statusCode\":0,\"user\":{\"uniqueId\":\"d\"}}"
+   },
+   "want": {
+    "profile": {
+     "uid": "",
+     "handle": "d",
+     "nickname": "",
+     "avatar": "",
+     "secUid": ""
+    },
+    "verdict": "ok"
+   }
+  },
+  {
+   "name": "account info ok",
+   "case": {
+    "fn": "accountInfo",
+    "body": "{\"message\":\"success\",\"data\":{\"user_id_str\":\"7000000000000000003\",\"username\":\"fake3\",\"screen_name\":\"สาม\"}}"
+   },
+   "want": {
+    "uid": "7000000000000000003",
+    "handle": "fake3",
+    "nickname": "สาม",
+    "avatar": "",
+    "secUid": ""
+   }
+  },
+  {
+   "name": "account info numeric user_id",
+   "case": {
+    "fn": "accountInfo",
+    "body": "{\"message\":\"success\",\"data\":{\"user_id\":7000000000000000003,\"username\":\"\"}}"
+   },
+   "want": {
+    "uid": "7000000000000000000",
+    "handle": "",
+    "nickname": "",
+    "avatar": "",
+    "secUid": ""
+   }
+  },
+  {
+   "name": "account info error",
+   "case": {
+    "fn": "accountInfo",
+    "body": "{\"message\":\"error\",\"data\":{\"username\":\"a\"}}"
+   },
+   "want": null
+  },
+  {
+   "name": "account info null data",
+   "case": {
+    "fn": "accountInfo",
+    "body": "{\"message\":\"success\",\"data\":null}"
+   },
+   "want": null
+  },
+  {
+   "name": "account info empty data",
+   "case": {
+    "fn": "accountInfo",
+    "body": "{\"message\":\"success\",\"data\":{}}"
+   },
+   "want": null
+  },
+  {
+   "name": "account info keys any case",
+   "case": {
+    "fn": "accountInfo",
+    "body": "{\"Message\":\"success\",\"DATA\":{\"username\":\"case\"}}"
+   },
+   "want": {
+    "uid": "",
+    "handle": "case",
+    "nickname": "",
+    "avatar": "",
+    "secUid": ""
+   }
+  },
+  {
+   "name": "account info long s folds",
+   "case": {
+    "fn": "accountInfo",
+    "body": "{\"meſsage\":\"success\",\"data\":{\"username\":\"longs\"}}"
+   },
+   "want": {
+    "uid": "",
+    "handle": "longs",
+    "nickname": "",
+    "avatar": "",
+    "secUid": ""
+   }
+  },
+  {
+   "name": "account info repeated data merges",
+   "case": {
+    "fn": "accountInfo",
+    "body": "{\"message\":\"success\",\"data\":{\"username\":\"a\"},\"data\":{\"user_id_str\":\"9\"}}"
+   },
+   "want": {
+    "uid": "9",
+    "handle": "a",
+    "nickname": "",
+    "avatar": "",
+    "secUid": ""
+   }
+  },
+  {
+   "name": "account info later null data",
+   "case": {
+    "fn": "accountInfo",
+    "body": "{\"message\":\"success\",\"data\":{\"username\":\"a\"},\"data\":null}"
+   },
+   "want": null
+  },
+  {
+   "name": "account info data wrong type",
+   "case": {
+    "fn": "accountInfo",
+    "body": "{\"message\":\"success\",\"data\":\"x\"}"
+   },
+   "want": null
+  },
+  {
+   "name": "account info message wrong type",
+   "case": {
+    "fn": "accountInfo",
+    "body": "{\"message\":5,\"data\":{\"username\":\"a\"}}"
+   },
+   "want": null
+  },
+  {
+   "name": "account info null message keeps earlier",
+   "case": {
+    "fn": "accountInfo",
+    "body": "{\"message\":\"success\",\"message\":null,\"data\":{\"username\":\"a\"}}"
+   },
+   "want": {
+    "uid": "",
+    "handle": "a",
+    "nickname": "",
+    "avatar": "",
+    "secUid": ""
+   }
+  },
+  {
+   "name": "account info top null",
+   "case": {
+    "fn": "accountInfo",
+    "body": "null"
+   },
+   "want": null
+  },
+  {
+   "name": "account info top array",
+   "case": {
+    "fn": "accountInfo",
+    "body": "[]"
+   },
+   "want": null
+  },
+  {
+   "name": "account info session_expired",
+   "case": {
+    "fn": "accountInfo",
+    "body": "{\"data\":{\"description\":\"session_expired\",\"error_code\":4},\"message\":\"error\"}"
+   },
+   "want": null
+  },
+  {
+   "name": "account info invalid utf-8",
+   "case": {
+    "fn": "accountInfo",
+    "body": "",
+    "bodyB64": "eyJtZXNzYWdlIjoic3VjY2VzcyIsImRhdGEiOnsidXNlcm5hbWUiOiJh/2IifX0="
+   },
+   "want": {
+    "uid": "",
+    "handle": "a�b",
+    "nickname": "",
+    "avatar": "",
+    "secUid": ""
+   }
+  }
+ ]
+}
