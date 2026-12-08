@@ -1182,7 +1182,6 @@ dependencies = [
  "phang-replyhub",
  "phang-vault",
  "regex",
- "reqwest",
  "rusqlite",
  "rustls",
  "rustls-platform-verifier",

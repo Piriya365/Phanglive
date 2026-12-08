@@ -1,0 +1,42 @@
+[package]
+name = "phang-server"
+description = "ผังไลฟ์ M3/M5: the loopback HTTP engine (axum) that replaces bin/phanglive-backend (port of backend/main.go, api.go, features.go, replyhub.go routes)"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "phanglive-backend"
+path = "src/bin/phanglive-backend.rs"
+
+[dependencies]
+phang-core = { path = "../phang-core" }
+phang-vault = { path = "../phang-vault" }
+phang-replyhub = { path = "../phang-replyhub" }
+axum = { version = "0.8", default-features = false, features = ["tokio", "http1"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal", "time", "sync", "process", "io-util", "fs"] }
+tokio-util = { version = "0.7", features = ["io"] }
+hyper = { version = "1", features = ["http1", "server", "client"] }
+hyper-util = { version = "0.1", features = ["tokio", "server", "server-graceful", "http1", "service"] }
+http = "1"
+http-body-util = "0.1"
+bytes = "1"
+rusqlite = { version = "0.43", features = ["bundled"] }
+chrono = { version = "0.4.45", default-features = false, features = ["now", "alloc", "clock"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+fastrand = "2.5.0"
+regex = "1.13.2"
+httpdate = "1"
+flate2 = "1.1.11"
+crc32fast = "1"
+tokio-rustls = { version = "0.26", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-platform-verifier = "0.7"
+
+[dev-dependencies]
+tempfile = "3.27.0"
