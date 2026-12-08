@@ -1,0 +1,11 @@
+[request]
+method = "POST"
+path = "/api/keeper/chat"
+body = '{"sessionId":"x-a94001c5407491c96c307bb9","roomId":"7300000000000000001","via":"hub","viewers":{"viewerCount":42,"totalUser":100},"messages":[{"id":"m1","user":"น้องเอ","uniqueId":"viewer_a","text":"  สวยมากค่ะ  "},{"id":"m2","user":"บี","uniqueId":"viewer_b","text":"   "},{"id":"m1","user":"น้องเอ","uniqueId":"viewer_a","text":"ซ้ำ"},{"id":"m3","user":"ผู้ช่วย","uniqueId":"HUB_helper_test","text":"ข้อความจากบัญชีกลาง"},{"id":"m4","user":"ซี","uniqueId":"viewer_c","text":"มีโค้ดส่งฟรีในตะกร้าค่ะ"},{"id":"","user":"ดี","text":"ไม่มี id"}]}'
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+content-type = "application/json; charset=utf-8"

@@ -1,0 +1,11 @@
+[request]
+method = "POST"
+path = "/api/accounts"
+body = '{"name":"  บัญชีใหม่  "}'
+
+[response]
+status = 201
+optional_headers = []
+
+[response.headers]
+content-type = "application/json; charset=utf-8"

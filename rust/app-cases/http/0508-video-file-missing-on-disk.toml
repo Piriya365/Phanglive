@@ -1,0 +1,11 @@
+[request]
+method = "GET"
+path = "/api/videos/ec43391c8aae3603fcf79708/file"
+
+[response]
+status = 404
+optional_headers = []
+
+[response.headers]
+content-type = "text/plain; charset=utf-8"
+x-content-type-options = "nosniff"

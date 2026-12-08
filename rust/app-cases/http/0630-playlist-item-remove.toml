@@ -1,0 +1,7 @@
+[request]
+method = "DELETE"
+path = "/api/playlist-items/c0164b513b085895014a6a0c"
+
+[response]
+status = 204
+optional_headers = []

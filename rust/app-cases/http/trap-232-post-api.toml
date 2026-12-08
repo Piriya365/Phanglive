@@ -1,0 +1,12 @@
+[request]
+method = "POST"
+path = "/api/h%C3%A9llo%20w%C3%B6rld/gmv"
+body = '{"sessionId":"x-a94001c5407491c96c307bb9","gmv":99,"text":"฿99 (ประมาณ)"}'
+
+[response]
+status = 404
+optional_headers = []
+
+[response.headers]
+content-type = "text/plain; charset=utf-8"
+x-content-type-options = "nosniff"

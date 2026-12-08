@@ -1,0 +1,11 @@
+[request]
+method = "PUT"
+path = "/api/ai"
+body = '{"baseUrl":"https://api.openai.com/v1/","model":" gpt-4.1-mini ","key":" sk-fake-golden-0000 "}'
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+content-type = "application/json; charset=utf-8"

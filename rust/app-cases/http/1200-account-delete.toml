@@ -1,0 +1,7 @@
+[request]
+method = "DELETE"
+path = "/api/accounts/c067b5d5a7914306caf13a9a"
+
+[response]
+status = 204
+optional_headers = []

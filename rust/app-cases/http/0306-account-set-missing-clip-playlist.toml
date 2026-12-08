@@ -1,0 +1,11 @@
+[request]
+method = "PUT"
+path = "/api/accounts/c067b5d5a7914306caf13a9a"
+body = '{"playlistId":"0603715db020b170b9699f1f"}'
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+content-type = "application/json; charset=utf-8"

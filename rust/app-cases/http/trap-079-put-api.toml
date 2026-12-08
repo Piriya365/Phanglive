@@ -1,0 +1,12 @@
+[request]
+method = "PUT"
+path = "/api/h%C3%A9llo%20w%C3%B6rld/c067b5d5a7914306caf13a9a"
+body = '{"playlistId":"2355bf9979371da2a1e0ec89"}'
+
+[response]
+status = 404
+optional_headers = []
+
+[response.headers]
+content-type = "text/plain; charset=utf-8"
+x-content-type-options = "nosniff"

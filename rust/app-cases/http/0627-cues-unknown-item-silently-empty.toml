@@ -1,0 +1,11 @@
+[request]
+method = "PUT"
+path = "/api/playlist-items/nope/pin-cues"
+body = '{"cues":[{"product":"x","offsetSeconds":5}]}'
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+content-type = "application/json; charset=utf-8"

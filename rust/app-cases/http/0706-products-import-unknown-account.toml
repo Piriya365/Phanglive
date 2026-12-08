@@ -1,0 +1,11 @@
+[request]
+method = "POST"
+path = "/api/accounts/nope/products/import"
+body = '{"products":[{"productId":"1729000000000000010","title":"x"}]}'
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+content-type = "application/json; charset=utf-8"

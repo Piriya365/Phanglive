@@ -1,0 +1,11 @@
+[request]
+method = "PUT"
+path = "/api/keyword-rules/53a109e2563778c563ecdbea"
+body = '{"keyword":"ส่งฟรี","response":"โค้ดส่งฟรีอยู่ในตะกร้าค่ะ","enabled":true}'
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+content-type = "application/json; charset=utf-8"

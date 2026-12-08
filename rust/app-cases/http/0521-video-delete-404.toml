@@ -1,0 +1,10 @@
+[request]
+method = "DELETE"
+path = "/api/videos/ec43391c8aae3603fcf79708"
+
+[response]
+status = 404
+optional_headers = []
+
+[response.headers]
+content-type = "application/json; charset=utf-8"

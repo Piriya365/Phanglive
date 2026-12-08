@@ -1,0 +1,12 @@
+[request]
+method = "PUT"
+path = "/api/h%C3%A9llo%20w%C3%B6rld/53a109e2563778c563ecdbea"
+body = '{"keyword":"ส่งฟรี","response":"โค้ดส่งฟรีอยู่ในตะกร้าค่ะ","enabled":true}'
+
+[response]
+status = 404
+optional_headers = []
+
+[response.headers]
+content-type = "text/plain; charset=utf-8"
+x-content-type-options = "nosniff"

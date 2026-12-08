@@ -1,0 +1,11 @@
+[request]
+method = "POST"
+path = "/api/accounts/h%C3%A9llo%20w%C3%B6rld/overlay"
+body = '{"path":"assets/logo.gif"}'
+
+[response]
+status = 400
+optional_headers = []
+
+[response.headers]
+content-type = "application/json; charset=utf-8"

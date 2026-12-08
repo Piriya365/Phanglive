@@ -1,0 +1,11 @@
+[request]
+method = "POST"
+path = "/api/accounts/b8c29d7773722624496c4090/cookie"
+body = """{"cookie":"curl 'https://www.tiktok.com/' -H 'accept: */*' -H 'Cookie: sessionid=fakesess0003; tt_csrf_token=fakecsrf0003'","userAgent":"FakeAgent/1.0 (golden)","handle":"@third_shop_test"}"""
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+content-type = "application/json; charset=utf-8"

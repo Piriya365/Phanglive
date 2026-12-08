@@ -1,0 +1,12 @@
+[request]
+method = "PUT"
+path = "/api/h%C3%A9llo%20w%C3%B6rld/f75c934c4b4e6df86a5cd670/order"
+body = '{"itemIds":["664d13ba85c8c3dbece1577f","77cc28584a25b416d77c812e","c0164b513b085895014a6a0c"]}'
+
+[response]
+status = 404
+optional_headers = []
+
+[response.headers]
+content-type = "text/plain; charset=utf-8"
+x-content-type-options = "nosniff"

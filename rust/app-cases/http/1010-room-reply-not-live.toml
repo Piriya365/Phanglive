@@ -1,0 +1,11 @@
+[request]
+method = "POST"
+path = "/api/live/nope/reply"
+body = '{"text":"สวัสดีค่ะ"}'
+
+[response]
+status = 404
+optional_headers = []
+
+[response.headers]
+content-type = "application/json; charset=utf-8"

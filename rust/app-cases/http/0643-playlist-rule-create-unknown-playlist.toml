@@ -1,0 +1,11 @@
+[request]
+method = "POST"
+path = "/api/playlists/nope/keyword-rules"
+body = '{"keyword":"a","response":"b"}'
+
+[response]
+status = 400
+optional_headers = []
+
+[response.headers]
+content-type = "application/json; charset=utf-8"

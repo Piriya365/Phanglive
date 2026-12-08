@@ -1,0 +1,10 @@
+[request]
+method = "DELETE"
+path = "/api/accounts/b8c29d7773722624496c4090/cookie"
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+content-type = "application/json; charset=utf-8"

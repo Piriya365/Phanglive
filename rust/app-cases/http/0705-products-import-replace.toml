@@ -1,0 +1,11 @@
+[request]
+method = "POST"
+path = "/api/accounts/b8c29d7773722624496c4090/products/import"
+body = '{"products":[{"productId":"1729000000000000009","title":"สินค้าร้าน A3","price":"99999999999999999999999999999999999999999999999999"}],"replace":true}'
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+content-type = "application/json; charset=utf-8"

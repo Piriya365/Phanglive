@@ -1,0 +1,13 @@
+# Hand-written (not recorded): the zip holds the time it was made (system.json "at", sessions'
+# seconds) inside deflated data, so its bytes differ every run and no normalizer can reach them.
+# Only the status and these headers are compared; the body and the database are not.
+[request]
+method = "GET"
+path = "/api/diagnostics.zip"
+
+[response]
+status = 200
+
+[response.headers]
+content-disposition = 'attachment; filename="phanglive-diagnostics-[..].zip"'
+content-type = "application/zip"

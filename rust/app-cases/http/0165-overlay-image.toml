@@ -1,0 +1,13 @@
+[request]
+method = "GET"
+path = "/api/accounts/316e3dac6ba29b8bbb8bf5b3/overlay/image"
+
+[response]
+status = 200
+binary = true
+optional_headers = []
+
+[response.headers]
+accept-ranges = "bytes"
+content-type = "image/png"
+last-modified = "[..]"

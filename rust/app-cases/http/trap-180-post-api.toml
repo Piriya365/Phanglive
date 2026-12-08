@@ -1,0 +1,12 @@
+[request]
+method = "POST"
+path = "/api/h%C3%A9llo%20w%C3%B6rld/test"
+body = '{"comments":"ราคาเท่าไหร่\nส่งฟรีไหม\n\nสวัสดีค่ะ\nราคาอยู่ในตะกร้าสีส้มค่ะ ลูกค้า"}'
+
+[response]
+status = 404
+optional_headers = []
+
+[response.headers]
+content-type = "text/plain; charset=utf-8"
+x-content-type-options = "nosniff"

@@ -1,0 +1,148 @@
+db
+PRAGMA foreign_keys=OFF;
+BEGIN TRANSACTION;
+CREATE TABLE accounts (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL DEFAULT '',
+  nickname TEXT NOT NULL DEFAULT '',
+  handle TEXT NOT NULL DEFAULT '',
+  uid TEXT NOT NULL DEFAULT '',
+  cookie_enc TEXT NOT NULL DEFAULT '',
+  cookie_status TEXT NOT NULL DEFAULT 'none',
+  verified_at TEXT NOT NULL DEFAULT '',
+  rtmp_url TEXT NOT NULL DEFAULT '',
+  stream_key_enc TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT '',
+  playlist_id TEXT NOT NULL DEFAULT '',
+  encode_mode TEXT NOT NULL DEFAULT 'copy',
+  target_mode TEXT NOT NULL DEFAULT 'rtmp',
+  auto_stop_seconds INTEGER,
+  auto_restart_seconds INTEGER,
+  created_at TEXT NOT NULL
+, user_agent TEXT NOT NULL DEFAULT '');
+INSERT INTO accounts VALUES('316e3dac6ba29b8bbb8bf5b3','ร้านหลัก ทดสอบ','','shop_main_test','7000000000000000001','qwNFA8NVc9DyvmketsVlFQOoBPH+dKUHwwMtLG8ls9HN1iPlux2hPOkdeA8rm318E34ZiNXPcGodtQnnGEqULchaSPeVWEaVXAr3k7Jx4T0uycOafkJppntWjHip/hQIG59ZH0wepAAq8xoJThIeRfVVnWPgp7Vu0pnbIE7iYSm0RP1wscQCA1IF6DIYJ4YYzhkaIQ==','unknown','','rtmp://127.0.0.1:1935/live','UpdreCKaW3uxlCgpf6HGNodjTAX7H2PvjsCD8H7L+1cqxkJs/8D488Nd9B0dT/b+','ไลฟ์ทดสอบ','f75c934c4b4e6df86a5cd670','copy','test',3600,NULL,'[..]','');
+INSERT INTO accounts VALUES('bf860f6d4eca1fe64a916b7a','บัญชีตอบกลาง','','hub_helper_test','7000000000000000002','v78eia7t3YGrqBdkTdu4/QAD1oUjlu590My5TiVFBCYRh7HpDD00a7/vjMFwa24+9fnqBWGH+Oha0F1gmSPCwJTIaWWN7/H5amEZNTMxy2DPiPKNc89JzLvo860PmZk=','unknown','','','','','','copy','rtmp',NULL,NULL,'[..]','');
+INSERT INTO accounts VALUES('b8c29d7773722624496c4090','ร้านตั้งชื่อใหม่','','','','','none','','','','ไลฟ์ค่ำ','','encode','rtmp',NULL,NULL,'[..]','');
+INSERT INTO accounts VALUES('c067b5d5a7914306caf13a9a','บัญชีจะลบ','','','','','none','','','','','','copy','test',NULL,NULL,'[..]','');
+INSERT INTO accounts VALUES('[..]','บัญชีใหม่','','','','','none','','','','','','copy','rtmp',NULL,NULL,'[..]','');
+INSERT INTO accounts VALUES('[..]','','','','','','none','','','','','','copy','rtmp',NULL,NULL,'[..]','');
+CREATE TABLE videos (
+  id TEXT PRIMARY KEY,
+  filename TEXT NOT NULL,
+  path TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL DEFAULT 0,
+  duration_sec REAL NOT NULL DEFAULT 0,
+  width INTEGER NOT NULL DEFAULT 0,
+  height INTEGER NOT NULL DEFAULT 0,
+  vcodec TEXT NOT NULL DEFAULT '',
+  acodec TEXT NOT NULL DEFAULT '',
+  thumb_path TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+, prepare_state TEXT NOT NULL DEFAULT '', prepare_error TEXT NOT NULL DEFAULT '');
+INSERT INTO videos VALUES('cde2cde5bbaedc8a8561a7cf','clip-a.mp4','library/clip-a.mp4',14362,2.0,320,240,'h264','aac','thumbs/cde2cde5bbaedc8a8561a7cf.jpg','[..]','','');
+INSERT INTO videos VALUES('fc160eba4d1e2f37ff4f6218','clip-b.mp4','library/clip-b.mp4',30285,2.0,320,240,'h264','aac','thumbs/fc160eba4d1e2f37ff4f6218.jpg','[..]','','');
+INSERT INTO videos VALUES('ec43391c8aae3603fcf79708','missing-clip.mp4','missing-clip.mp4',14362,2.0,320,240,'h264','aac','thumbs/ec43391c8aae3603fcf79708.jpg','[..]','','');
+CREATE TABLE playlists (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+INSERT INTO playlists VALUES('f75c934c4b4e6df86a5cd670','เพลย์ลิสต์หลัก','[..]');
+INSERT INTO playlists VALUES('2355bf9979371da2a1e0ec89','เพลย์ลิสต์ว่าง','[..]');
+INSERT INTO playlists VALUES('0603715db020b170b9699f1f','เพลย์ลิสต์คลิปหาย','[..]');
+INSERT INTO playlists VALUES('b55ea7865888aa83bb52b588','เพลย์ลิสต์จะลบ','[..]');
+CREATE TABLE playlist_items (
+  id TEXT PRIMARY KEY,
+  playlist_id TEXT NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+  video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL
+);
+INSERT INTO playlist_items VALUES('77cc28584a25b416d77c812e','f75c934c4b4e6df86a5cd670','cde2cde5bbaedc8a8561a7cf',1);
+INSERT INTO playlist_items VALUES('664d13ba85c8c3dbece1577f','f75c934c4b4e6df86a5cd670','fc160eba4d1e2f37ff4f6218',2);
+INSERT INTO playlist_items VALUES('82446f998d49f041cdac97da','0603715db020b170b9699f1f','ec43391c8aae3603fcf79708',1);
+INSERT INTO playlist_items VALUES('c0164b513b085895014a6a0c','b55ea7865888aa83bb52b588','fc160eba4d1e2f37ff4f6218',1);
+CREATE TABLE pin_cues (
+  id TEXT PRIMARY KEY,
+  item_id TEXT NOT NULL REFERENCES playlist_items(id) ON DELETE CASCADE,
+  product TEXT NOT NULL,
+  offset_seconds INTEGER NOT NULL,
+  duration_seconds INTEGER NOT NULL DEFAULT 0
+, product_id TEXT NOT NULL DEFAULT '');
+INSERT INTO pin_cues VALUES('68fccbdc102e0fce31be6f24','77cc28584a25b416d77c812e','ลิปสติกสีแดง',0,1,'1729000000000000001');
+INSERT INTO pin_cues VALUES('5a1dd2c6ee84ee1b5b9b32dd','77cc28584a25b416d77c812e','แป้งพัฟ',1,0,'1729000000000000002');
+CREATE TABLE keyword_rules (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  keyword TEXT NOT NULL,
+  response TEXT NOT NULL,
+  match_type TEXT NOT NULL DEFAULT 'contains',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL
+);
+INSERT INTO keyword_rules VALUES('5cd7acaef8dc1072be9791cd','316e3dac6ba29b8bbb8bf5b3','ราคา','ราคาอยู่ในตะกร้าค่ะ','contains',1,'[..]');
+INSERT INTO keyword_rules VALUES('0f19344eaf3afa36c26a9b5d','316e3dac6ba29b8bbb8bf5b3','cod','เก็บเงินปลายทางได้ค่ะ','exact',1,'[..]');
+CREATE TABLE sessions (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  account_name TEXT NOT NULL DEFAULT '',
+  playlist_id TEXT NOT NULL DEFAULT '',
+  playlist_name TEXT NOT NULL DEFAULT '',
+  state TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  ended_at TEXT NOT NULL DEFAULT '',
+  end_reason TEXT NOT NULL DEFAULT '',
+  clips_played INTEGER NOT NULL DEFAULT 0,
+  pins_fired INTEGER NOT NULL DEFAULT 0
+, chat_count INTEGER NOT NULL DEFAULT 0, replies_sent INTEGER NOT NULL DEFAULT 0, viewers_peak INTEGER NOT NULL DEFAULT 0, gmv TEXT NOT NULL DEFAULT '');
+CREATE TABLE session_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id TEXT NOT NULL,
+  at TEXT NOT NULL,
+  level TEXT NOT NULL,
+  stage TEXT NOT NULL,
+  message TEXT NOT NULL
+);
+CREATE TABLE settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+INSERT INTO settings VALUES('reply_hub','{"enabled":true,"accountId":"bf860f6d4eca1fe64a916b7a","channels":["316e3dac6ba29b8bbb8bf5b3","x-a94001c5407491c96c307bb9"],"gapSeconds":120,"mention":true,"script":"# สคริปทดสอบ\nราคา, กี่บาท = ราคาอยู่ในตะกร้าสีส้มค่ะ {name}\nส่งฟรี = มีโค้ดส่งฟรีในตะกร้าค่ะ","handles":{},"extra":[{"id":"x-a94001c5407491c96c307bb9","name":"ช่องนอกแอป","handle":"outside_shop_test","addedAt":"[..]"},{"id":"x-94f0ebaf7113e9c8f5022839","name":"ช่องจะลบ","handle":"remove_me_test","addedAt":"[..]"}],"promo":{"enabled":false,"lines":"🔥 โปรพิเศษเฉพาะในไลฟ์นี้ กดตะกร้าสีส้มได้เลยค่ะ\nมีโค้ดส่งฟรีในตะกร้านะคะ","everyMin":60,"everyMax":60,"mode":"fixed","order":"sequence"},"noReplies":false}');
+INSERT INTO settings VALUES('telegram_chat_id','-1001234567890');
+INSERT INTO settings VALUES('telegram_chat_title','กลุ่มทดสอบ');
+INSERT INTO settings VALUES('ai_model','gpt-4.1-mini');
+CREATE TABLE account_options (account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE, json TEXT NOT NULL);
+INSERT INTO account_options VALUES('316e3dac6ba29b8bbb8bf5b3','{"proxyUrl":"","keywordReply":true,"aiReply":false,"aiNotes":"ร้านขายเครื่องสำอาง","aiBanned":"","autoPin":true,"silenceStop":true,"overlay":{"path":"","pos":"br","scale":15,"opacity":80}}');
+CREATE TABLE playlist_keyword_rules (id TEXT PRIMARY KEY, playlist_id TEXT NOT NULL REFERENCES playlists(id) ON DELETE CASCADE, keyword TEXT NOT NULL, response TEXT NOT NULL, match_type TEXT NOT NULL DEFAULT 'contains', enabled INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL);
+INSERT INTO playlist_keyword_rules VALUES('53a109e2563778c563ecdbea','f75c934c4b4e6df86a5cd670','ส่งฟรี','มีโค้ดส่งฟรีค่ะ','contains',1,'[..]');
+CREATE TABLE products (account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, product_id TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', price TEXT NOT NULL DEFAULT '', image TEXT NOT NULL DEFAULT '', imported_at TEXT NOT NULL, PRIMARY KEY(account_id, product_id));
+INSERT INTO products VALUES('316e3dac6ba29b8bbb8bf5b3','1729000000000000001','ลิปสติกสีแดง','฿199','https://example.invalid/p1.jpg','[..]');
+INSERT INTO products VALUES('316e3dac6ba29b8bbb8bf5b3','1729000000000000002','แป้งพัฟ','฿299','','[..]');
+CREATE TABLE session_chat (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, at TEXT NOT NULL, kind TEXT NOT NULL, user TEXT NOT NULL, text TEXT NOT NULL, source TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT '');
+CREATE TABLE audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '');
+INSERT INTO audit VALUES(1,'[..]','account.create','ร้านหลัก ทดสอบ');
+INSERT INTO audit VALUES(2,'[..]','account.create','บัญชีตอบกลาง');
+INSERT INTO audit VALUES(3,'[..]','account.create','ร้านยังไม่ตั้งปลายทาง');
+INSERT INTO audit VALUES(4,'[..]','account.create','บัญชีจะลบ');
+INSERT INTO audit VALUES(5,'[..]','playlist.create','เพลย์ลิสต์หลัก');
+INSERT INTO audit VALUES(6,'[..]','playlist.create','เพลย์ลิสต์ว่าง');
+INSERT INTO audit VALUES(7,'[..]','playlist.create','เพลย์ลิสต์คลิปหาย');
+INSERT INTO audit VALUES(8,'[..]','playlist.create','เพลย์ลิสต์จะลบ');
+INSERT INTO audit VALUES(9,'[..]','account.update','ร้านหลัก ทดสอบ');
+INSERT INTO audit VALUES(10,'[..]','account.update','บัญชีจะลบ');
+INSERT INTO audit VALUES(11,'[..]','tiktok.cookie.set','ร้านหลัก ทดสอบ');
+INSERT INTO audit VALUES(12,'[..]','tiktok.cookie.set','บัญชีตอบกลาง');
+INSERT INTO audit VALUES(13,'[..]','account.options','ร้านหลัก ทดสอบ');
+INSERT INTO audit VALUES(14,'[..]','products.import','ร้านหลัก ทดสอบ 2 รายการ');
+INSERT INTO audit VALUES(15,'[..]','replyhub.channel.add','ช่องนอกแอป');
+INSERT INTO audit VALUES(16,'[..]','replyhub.channel.add','ช่องจะลบ');
+INSERT INTO audit VALUES(17,'[..]','replyhub.update','2 ช่อง');
+INSERT INTO audit VALUES(18,'[..]','telegram.update','');
+INSERT INTO audit VALUES(19,'[..]','ai.update','');
+INSERT INTO audit VALUES(20,'[..]','account.create','บัญชีใหม่');
+INSERT INTO audit VALUES(21,'[..]','account.create','บัญชีไม่มีชื่อ');
+INSERT INTO audit VALUES(22,'[..]','account.update','ร้านตั้งชื่อใหม่');
+INSERT INTO audit VALUES(23,'[..]','account.update','ร้านตั้งชื่อใหม่');
+INSERT INTO audit VALUES(24,'[..]','account.update','ร้านตั้งชื่อใหม่');
+DELETE FROM sqlite_sequence;
+INSERT INTO sqlite_sequence VALUES('audit',24);
+COMMIT;

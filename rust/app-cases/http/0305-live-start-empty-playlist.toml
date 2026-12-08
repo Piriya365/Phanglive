@@ -1,0 +1,10 @@
+[request]
+method = "POST"
+path = "/api/accounts/c067b5d5a7914306caf13a9a/live"
+
+[response]
+status = 400
+optional_headers = []
+
+[response.headers]
+content-type = "application/json; charset=utf-8"

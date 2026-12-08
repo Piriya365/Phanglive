@@ -1,0 +1,11 @@
+[request]
+method = "POST"
+path = "/api/reply-hub/test"
+body = '{"script":"a, b = ตอบ 1\nบรรทัดเสีย","comments":"A","name":"ปุ้ย","promoLines":"รีวิวดีมาก\nโปรดีค่ะ"}'
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+content-type = "application/json; charset=utf-8"

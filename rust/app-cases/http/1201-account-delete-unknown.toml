@@ -1,0 +1,7 @@
+[request]
+method = "DELETE"
+path = "/api/accounts/nope"
+
+[response]
+status = 204
+optional_headers = []

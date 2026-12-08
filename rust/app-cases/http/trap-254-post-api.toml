@@ -1,0 +1,14 @@
+[request]
+method = "POST"
+path = "/api/accounts"
+body = """
+naïve café 👍🏽
+second line
+"""
+
+[response]
+status = 201
+optional_headers = []
+
+[response.headers]
+content-type = "application/json; charset=utf-8"

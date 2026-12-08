@@ -1,0 +1,1 @@
+{"error":{"code":"INVALID_PROXY","message":"Proxy ต้องอยู่ในรูป http://host:port หรือ socks5://host:port (ใส่ user:pass@ ได้)"}}

@@ -1,0 +1,10 @@
+[request]
+method = "POST"
+path = "/api/accounts/nope/verify"
+
+[response]
+status = 404
+optional_headers = []
+
+[response.headers]
+content-type = "application/json; charset=utf-8"

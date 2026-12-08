@@ -1,0 +1,11 @@
+[request]
+method = "POST"
+path = "/api/accounts/c067b5d5a7914306caf13a9a/api-call"
+body = '{"url":"https://www.tiktok.com/api/x"}'
+
+[response]
+status = 400
+optional_headers = []
+
+[response.headers]
+content-type = "application/json; charset=utf-8"

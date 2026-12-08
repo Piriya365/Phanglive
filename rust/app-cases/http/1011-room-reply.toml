@@ -1,0 +1,11 @@
+[request]
+method = "POST"
+path = "/api/live/x-a94001c5407491c96c307bb9/reply"
+body = '{"text":"  ขอบคุณที่แวะมาค่ะ  "}'
+
+[response]
+status = 201
+optional_headers = []
+
+[response.headers]
+content-type = "application/json; charset=utf-8"

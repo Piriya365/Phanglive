@@ -1,0 +1,11 @@
+[request]
+method = "POST"
+path = "/api/accounts/316e3dac6ba29b8bbb8bf5b3/api-call"
+body = '{"url":"https://www.tiktok.com/api/user/detail/?uniqueId=shop_main_test","withCookie":false}'
+
+[response]
+status = 400
+optional_headers = []
+
+[response.headers]
+content-type = "application/json; charset=utf-8"

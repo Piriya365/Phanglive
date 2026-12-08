@@ -1,0 +1,11 @@
+[request]
+method = "PUT"
+path = "/api/reply-hub"
+body = '{"promo":{"enabled":false,"lines":"🔥 โปรพิเศษเฉพาะในไลฟ์นี้ กดตะกร้าสีส้มได้เลยค่ะ\n# หมายเหตุ\nมีโค้ดส่งฟรีในตะกร้านะคะ","everyMin":60}}'
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+content-type = "application/json; charset=utf-8"

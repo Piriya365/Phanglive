@@ -1,0 +1,7 @@
+[request]
+method = "DELETE"
+path = "/api/keyword-rules/53a109e2563778c563ecdbea"
+
+[response]
+status = 204
+optional_headers = []

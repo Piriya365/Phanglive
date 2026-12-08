@@ -1,0 +1,7 @@
+[request]
+method = "DELETE"
+path = "/api/videos/ec43391c8aae3603fcf79708"
+
+[response]
+status = 204
+optional_headers = []

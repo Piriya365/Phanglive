@@ -1,0 +1,11 @@
+[request]
+method = "POST"
+path = "/api/live/x-a94001c5407491c96c307bb9/pin"
+body = '{"productId":"1729000000000000001","op":"pin"}'
+
+[response]
+status = 202
+optional_headers = []
+
+[response.headers]
+content-type = "application/json; charset=utf-8"

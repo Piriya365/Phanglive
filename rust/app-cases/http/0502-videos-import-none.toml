@@ -1,0 +1,11 @@
+[request]
+method = "POST"
+path = "/api/videos/import"
+body = '{"paths":[]}'
+
+[response]
+status = 400
+optional_headers = []
+
+[response.headers]
+content-type = "application/json; charset=utf-8"

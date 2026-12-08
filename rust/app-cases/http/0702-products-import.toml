@@ -1,0 +1,11 @@
+[request]
+method = "POST"
+path = "/api/accounts/316e3dac6ba29b8bbb8bf5b3/products/import"
+body = '{"products":[{"productId":"1729000000000000003","title":"  มาสคาร่า  ","price":"฿159","image":"https://example.invalid/p3.jpg"},{"productId":"12","title":"รหัสสั้นเกินไป"},{"productId":"1729000000000000001","title":"ลิปสติกสีแดง (ใหม่)","price":"฿189"}]}'
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+content-type = "application/json; charset=utf-8"

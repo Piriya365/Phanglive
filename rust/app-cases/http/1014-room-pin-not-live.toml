@@ -1,0 +1,11 @@
+[request]
+method = "POST"
+path = "/api/live/nope/pin"
+body = '{"productId":"1729000000000000001","op":"pin"}'
+
+[response]
+status = 404
+optional_headers = []
+
+[response.headers]
+content-type = "application/json; charset=utf-8"

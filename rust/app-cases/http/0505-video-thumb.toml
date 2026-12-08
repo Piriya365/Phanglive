@@ -1,0 +1,18 @@
+[request]
+method = "GET"
+path = "/api/videos/cde2cde5bbaedc8a8561a7cf/thumb"
+
+[request.headers]
+Range = "bytes=0-511"
+
+[response]
+status = 206
+binary = true
+optional_headers = []
+
+[response.headers]
+accept-ranges = "bytes"
+cache-control = "max-age=86400"
+content-range = "bytes 0-511/18313"
+content-type = "image/jpeg"
+last-modified = "[..]"

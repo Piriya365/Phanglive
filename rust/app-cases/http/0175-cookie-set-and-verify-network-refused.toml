@@ -1,0 +1,11 @@
+[request]
+method = "POST"
+path = "/api/accounts/b8c29d7773722624496c4090/cookie"
+body = '{"cookie":"Cookie: sessionid=fakesess0004; multi_sids=7000000000000000004%3Afakesess0004","verify":true}'
+
+[response]
+status = 502
+optional_headers = []
+
+[response.headers]
+content-type = "application/json; charset=utf-8"

@@ -1,0 +1,11 @@
+[request]
+method = "POST"
+path = "/api/ai/try"
+body = '{"accountId":"316e3dac6ba29b8bbb8bf5b3","question":"ราคาเท่าไหร่"}'
+
+[response]
+status = 400
+optional_headers = []
+
+[response.headers]
+content-type = "application/json; charset=utf-8"

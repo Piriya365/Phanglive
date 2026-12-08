@@ -1,0 +1,11 @@
+[request]
+method = "PUT"
+path = "/api/reply-hub"
+body = '{"channels":["316e3dac6ba29b8bbb8bf5b3","x-a94001c5407491c96c307bb9","b8c29d7773722624496c4090"]}'
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+content-type = "application/json; charset=utf-8"

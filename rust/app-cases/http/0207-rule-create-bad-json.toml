@@ -1,0 +1,11 @@
+[request]
+method = "POST"
+path = "/api/accounts/316e3dac6ba29b8bbb8bf5b3/keyword-rules"
+body = "{"
+
+[response]
+status = 400
+optional_headers = []
+
+[response.headers]
+content-type = "application/json; charset=utf-8"

@@ -1,0 +1,10 @@
+[request]
+method = "GET"
+path = "/api/playlists/f75c934c4b4e6df86a5cd670/keyword-rules"
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+content-type = "application/json; charset=utf-8"

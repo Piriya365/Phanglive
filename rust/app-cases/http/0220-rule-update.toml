@@ -1,0 +1,11 @@
+[request]
+method = "PUT"
+path = "/api/keyword-rules/5cd7acaef8dc1072be9791cd"
+body = '{"keyword":"ราคา","response":"ราคาในตะกร้าค่ะ","matchType":"contains","enabled":false}'
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+content-type = "application/json; charset=utf-8"

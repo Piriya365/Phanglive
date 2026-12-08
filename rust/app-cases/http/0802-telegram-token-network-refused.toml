@@ -1,0 +1,11 @@
+[request]
+method = "PUT"
+path = "/api/telegram"
+body = '{"token":"123456:FAKE-GOLDEN-TOKEN"}'
+
+[response]
+status = 400
+optional_headers = []
+
+[response.headers]
+content-type = "application/json; charset=utf-8"

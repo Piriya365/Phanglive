@@ -1,0 +1,11 @@
+[request]
+method = "POST"
+path = "/api/reply-hub/test"
+body = '{"comments":"ราคาเท่าไหร่\nส่งฟรีไหม\n\nสวัสดีค่ะ\nราคาอยู่ในตะกร้าสีส้มค่ะ ลูกค้า"}'
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+content-type = "application/json; charset=utf-8"

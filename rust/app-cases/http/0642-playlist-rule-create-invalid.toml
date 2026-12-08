@@ -1,0 +1,11 @@
+[request]
+method = "POST"
+path = "/api/playlists/f75c934c4b4e6df86a5cd670/keyword-rules"
+body = '{"keyword":"a","response":"b","matchType":"fuzzy"}'
+
+[response]
+status = 400
+optional_headers = []
+
+[response.headers]
+content-type = "application/json; charset=utf-8"

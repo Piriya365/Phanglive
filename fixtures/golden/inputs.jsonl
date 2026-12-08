@@ -1,0 +1,261 @@
+{"name": "0010-health", "method": "GET", "path": "/api/health"}
+{"name": "0020-system", "method": "GET", "path": "/api/system"}
+{"name": "0030-settings-bad-json", "method": "PUT", "path": "/api/settings", "body": "{"}
+{"name": "0031-settings-unknown-key-ignored", "method": "PUT", "path": "/api/settings", "body": "{\"other\":\"x\"}"}
+{"name": "0100-accounts-list", "method": "GET", "path": "/api/accounts"}
+{"name": "0101-account-get", "method": "GET", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3"}
+{"name": "0102-account-get-404", "method": "GET", "path": "/api/accounts/nope"}
+{"name": "0103-account-create", "method": "POST", "path": "/api/accounts", "body": "{\"name\":\"  บัญชีใหม่  \"}"}
+{"name": "0104-account-create-bad-json-still-creates", "method": "POST", "path": "/api/accounts", "body": "{"}
+{"name": "0110-account-update", "method": "PUT", "path": "/api/accounts/b8c29d7773722624496c4090", "body": "{\"name\":\"ร้านตั้งชื่อใหม่\",\"title\":\"  ไลฟ์ค่ำ  \",\"encodeMode\":\"encode\",\"targetMode\":\"bogus\"}"}
+{"name": "0111-account-update-bad-rtmp", "method": "PUT", "path": "/api/accounts/b8c29d7773722624496c4090", "body": "{\"rtmpUrl\":\"http://example.invalid/live\"}"}
+{"name": "0112-account-update-autostop-too-short", "method": "PUT", "path": "/api/accounts/b8c29d7773722624496c4090", "body": "{\"autoStopSeconds\":59}"}
+{"name": "0113-account-update-autostop-too-long", "method": "PUT", "path": "/api/accounts/b8c29d7773722624496c4090", "body": "{\"autoStopSeconds\":86401}"}
+{"name": "0114-account-update-autorestart-too-short", "method": "PUT", "path": "/api/accounts/b8c29d7773722624496c4090", "body": "{\"autoRestartSeconds\":29}"}
+{"name": "0115-account-update-bad-json", "method": "PUT", "path": "/api/accounts/b8c29d7773722624496c4090", "body": "{\"name\":"}
+{"name": "0116-account-update-404", "method": "PUT", "path": "/api/accounts/nope", "body": "{\"name\":\"x\"}"}
+{"name": "0117-account-update-limits-ok", "method": "PUT", "path": "/api/accounts/b8c29d7773722624496c4090", "body": "{\"autoStopSeconds\":60,\"autoRestartSeconds\":30,\"rtmpUrl\":\" rtmps://live.example.invalid/app \",\"streamKey\":\" fake-stream-key-0003 \"}"}
+{"name": "0118-account-update-clear", "method": "PUT", "path": "/api/accounts/b8c29d7773722624496c4090", "body": "{\"clearAutoStop\":true,\"clearAutoRestart\":true,\"autoStopSeconds\":5,\"rtmpUrl\":\"\",\"streamKey\":\"\"}"}
+{"name": "0150-options-get", "method": "GET", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/options"}
+{"name": "0151-options-get-unknown-defaults", "method": "GET", "path": "/api/accounts/nope/options"}
+{"name": "0152-options-bad-proxy", "method": "PUT", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/options", "body": "{\"proxyUrl\":\"ftp://127.0.0.1:21\"}"}
+{"name": "0153-options-notes-too-long", "method": "PUT", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/options", "body": "{\"aiNotes\":\"กกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกก\"}"}
+{"name": "0154-options-banned-too-long", "method": "PUT", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/options", "body": "{\"aiBanned\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}"}
+{"name": "0155-options-404", "method": "PUT", "path": "/api/accounts/nope/options", "body": "{\"aiReply\":true}"}
+{"name": "0156-options-bad-json", "method": "PUT", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/options", "body": "{"}
+{"name": "0157-options-wrong-type", "method": "PUT", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/options", "body": "{\"keywordReply\":\"yes\"}"}
+{"name": "0158-options-update", "method": "PUT", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/options", "body": "{\"proxyUrl\":\" http://user:pass@127.0.0.1:8080 \",\"silenceStop\":false,\"aiBanned\":\"การเมือง\",\"overlay\":{\"pos\":\"tl\",\"scale\":200,\"opacity\":50,\"path\":\"/ignored.png\"}}"}
+{"name": "0159-options-reset-proxy", "method": "PUT", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/options", "body": "{\"proxyUrl\":\"\",\"silenceStop\":true}"}
+{"name": "0160-overlay-image-none", "method": "GET", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/overlay/image"}
+{"name": "0161-overlay-bad-ext", "method": "POST", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/overlay", "body": "{\"path\":\"assets/logo.gif\"}"}
+{"name": "0162-overlay-copy-failed", "method": "POST", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/overlay", "body": "{\"path\":\"assets/nope.png\"}"}
+{"name": "0163-overlay-bad-json", "method": "POST", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/overlay", "body": "{"}
+{"name": "0164-overlay-set", "method": "POST", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/overlay", "body": "{\"path\":\"assets/overlay.png\"}"}
+{"name": "0165-overlay-image", "method": "GET", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/overlay/image"}
+{"name": "0166-overlay-clear", "method": "DELETE", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/overlay"}
+{"name": "0167-overlay-image-gone", "method": "GET", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/overlay/image"}
+{"name": "0170-cookie-bad-json", "method": "POST", "path": "/api/accounts/b8c29d7773722624496c4090/cookie", "body": "{"}
+{"name": "0171-cookie-unreadable", "method": "POST", "path": "/api/accounts/b8c29d7773722624496c4090/cookie", "body": "{\"cookie\":\"garbage\"}"}
+{"name": "0172-cookie-not-logged-in", "method": "POST", "path": "/api/accounts/b8c29d7773722624496c4090/cookie", "body": "{\"cookie\":\"tt_csrf_token=abc; ttwid=fake\"}"}
+{"name": "0173-cookie-404", "method": "POST", "path": "/api/accounts/nope/cookie", "body": "{\"cookie\":\"sessionid=x\"}"}
+{"name": "0174-cookie-set-from-curl", "method": "POST", "path": "/api/accounts/b8c29d7773722624496c4090/cookie", "body": "{\"cookie\":\"curl 'https://www.tiktok.com/' -H 'accept: */*' -H 'Cookie: sessionid=fakesess0003; tt_csrf_token=fakecsrf0003'\",\"userAgent\":\"FakeAgent/1.0 (golden)\",\"handle\":\"@third_shop_test\"}"}
+{"name": "0175-cookie-set-and-verify-network-refused", "method": "POST", "path": "/api/accounts/b8c29d7773722624496c4090/cookie", "body": "{\"cookie\":\"Cookie: sessionid=fakesess0004; multi_sids=7000000000000000004%3Afakesess0004\",\"verify\":true}"}
+{"name": "0176-verify-network-refused", "method": "POST", "path": "/api/accounts/b8c29d7773722624496c4090/verify"}
+{"name": "0177-verify-no-cookie", "method": "POST", "path": "/api/accounts/c067b5d5a7914306caf13a9a/verify"}
+{"name": "0178-verify-404", "method": "POST", "path": "/api/accounts/nope/verify"}
+{"name": "0179-cookie-clear", "method": "DELETE", "path": "/api/accounts/b8c29d7773722624496c4090/cookie"}
+{"name": "0180-cookie-clear-404", "method": "DELETE", "path": "/api/accounts/nope/cookie"}
+{"name": "0185-api-call-host-not-allowed", "method": "POST", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/api-call", "body": "{\"url\":\"https://example.com/\"}"}
+{"name": "0186-api-call-no-cookie", "method": "POST", "path": "/api/accounts/c067b5d5a7914306caf13a9a/api-call", "body": "{\"url\":\"https://www.tiktok.com/api/x\"}"}
+{"name": "0187-api-call-network-refused", "method": "POST", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/api-call", "body": "{\"url\":\"https://www.tiktok.com/api/user/detail/?uniqueId=shop_main_test\",\"withCookie\":false}"}
+{"name": "0188-api-call-404", "method": "POST", "path": "/api/accounts/nope/api-call", "body": "{\"url\":\"https://www.tiktok.com/\"}"}
+{"name": "0189-api-call-bad-json", "method": "POST", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/api-call", "body": "{"}
+{"name": "0200-rules-list", "method": "GET", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/keyword-rules"}
+{"name": "0201-rules-list-unknown", "method": "GET", "path": "/api/accounts/nope/keyword-rules"}
+{"name": "0202-rule-create", "method": "POST", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/keyword-rules", "body": "{\"keyword\":\"  ไซส์  \",\"response\":\"ดูไซส์ในตะกร้าค่ะ\",\"matchType\":\"exact\"}"}
+{"name": "0203-rule-create-blank", "method": "POST", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/keyword-rules", "body": "{\"keyword\":\"   \",\"response\":\"x\"}"}
+{"name": "0204-rule-create-keyword-too-long", "method": "POST", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/keyword-rules", "body": "{\"keyword\":\"กกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกกก\",\"response\":\"x\"}"}
+{"name": "0205-rule-create-response-too-long", "method": "POST", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/keyword-rules", "body": "{\"keyword\":\"x\",\"response\":\"ขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขขข\"}"}
+{"name": "0206-rule-create-bad-match-type", "method": "POST", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/keyword-rules", "body": "{\"keyword\":\"x\",\"response\":\"y\",\"matchType\":\"regex\"}"}
+{"name": "0207-rule-create-bad-json", "method": "POST", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/keyword-rules", "body": "{"}
+{"name": "0208-rule-create-unknown-account", "method": "POST", "path": "/api/accounts/nope/keyword-rules", "body": "{\"keyword\":\"x\",\"response\":\"y\"}"}
+{"name": "0210-keyword-test-exact", "method": "POST", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/keyword-test", "body": "{\"message\":\"  COD  \"}"}
+{"name": "0211-keyword-test-contains", "method": "POST", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/keyword-test", "body": "{\"message\":\"ราคาเท่าไหร่คะ\"}"}
+{"name": "0212-keyword-test-echo-ignored", "method": "POST", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/keyword-test", "body": "{\"message\":\"@someone เก็บเงินปลายทางได้ค่ะ\"}"}
+{"name": "0213-keyword-test-bad-json", "method": "POST", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/keyword-test", "body": "{"}
+{"name": "0220-rule-update", "method": "PUT", "path": "/api/keyword-rules/5cd7acaef8dc1072be9791cd", "body": "{\"keyword\":\"ราคา\",\"response\":\"ราคาในตะกร้าค่ะ\",\"matchType\":\"contains\",\"enabled\":false}"}
+{"name": "0221-rule-update-invalid", "method": "PUT", "path": "/api/keyword-rules/5cd7acaef8dc1072be9791cd", "body": "{\"keyword\":\"\",\"response\":\"x\"}"}
+{"name": "0222-rule-update-playlist-rule", "method": "PUT", "path": "/api/keyword-rules/53a109e2563778c563ecdbea", "body": "{\"keyword\":\"ส่งฟรี\",\"response\":\"โค้ดส่งฟรีอยู่ในตะกร้าค่ะ\",\"enabled\":true}"}
+{"name": "0223-rule-update-unknown", "method": "PUT", "path": "/api/keyword-rules/nope", "body": "{\"keyword\":\"a\",\"response\":\"b\"}"}
+{"name": "0224-rule-update-bad-json", "method": "PUT", "path": "/api/keyword-rules/5cd7acaef8dc1072be9791cd", "body": "{"}
+{"name": "0225-keyword-test-disabled-rule", "method": "POST", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/keyword-test", "body": "{\"message\":\"ราคาเท่าไหร่คะ\"}"}
+{"name": "0230-rule-delete", "method": "DELETE", "path": "/api/keyword-rules/0f19344eaf3afa36c26a9b5d"}
+{"name": "0231-rules-list-after", "method": "GET", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/keyword-rules"}
+{"name": "0300-live-none", "method": "GET", "path": "/api/live"}
+{"name": "0301-live-start-404", "method": "POST", "path": "/api/accounts/nope/live"}
+{"name": "0302-live-start-no-target", "method": "POST", "path": "/api/accounts/b8c29d7773722624496c4090/live"}
+{"name": "0303-live-start-no-playlist", "method": "POST", "path": "/api/accounts/c067b5d5a7914306caf13a9a/live"}
+{"name": "0304-account-set-empty-playlist", "method": "PUT", "path": "/api/accounts/c067b5d5a7914306caf13a9a", "body": "{\"playlistId\":\"2355bf9979371da2a1e0ec89\"}"}
+{"name": "0305-live-start-empty-playlist", "method": "POST", "path": "/api/accounts/c067b5d5a7914306caf13a9a/live"}
+{"name": "0306-account-set-missing-clip-playlist", "method": "PUT", "path": "/api/accounts/c067b5d5a7914306caf13a9a", "body": "{\"playlistId\":\"0603715db020b170b9699f1f\"}"}
+{"name": "0307-live-start-clip-missing", "method": "POST", "path": "/api/accounts/c067b5d5a7914306caf13a9a/live"}
+{"name": "0308-account-set-unknown-playlist", "method": "PUT", "path": "/api/accounts/c067b5d5a7914306caf13a9a", "body": "{\"playlistId\":\"nope-playlist\"}"}
+{"name": "0309-live-start-unknown-playlist", "method": "POST", "path": "/api/accounts/c067b5d5a7914306caf13a9a/live"}
+{"name": "0310-live-stop-not-live", "method": "DELETE", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/live"}
+{"name": "0311-settings-fake-ffmpeg", "method": "PUT", "path": "/api/settings", "body": "{\"ffmpeg_path\":\" fake-tools/ffmpeg \"}"}
+{"name": "0312-live-start-ffmpeg-fails", "method": "POST", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/live"}
+{"name": "0313-video-prepare-ffmpeg-fails", "method": "POST", "path": "/api/videos/cde2cde5bbaedc8a8561a7cf/prepare"}
+{"name": "0314-settings-restore-ffmpeg", "method": "PUT", "path": "/api/settings", "body": "{\"ffmpeg_path\":\"\"}"}
+{"name": "0315-live-none-after", "method": "GET", "path": "/api/live"}
+{"name": "0316-account-after-failed-start", "method": "GET", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3"}
+{"name": "0400-sessions", "method": "GET", "path": "/api/sessions"}
+{"name": "0401-sessions-by-account", "method": "GET", "path": "/api/sessions?account=316e3dac6ba29b8bbb8bf5b3"}
+{"name": "0402-sessions-by-unknown-account", "method": "GET", "path": "/api/sessions?account=nobody"}
+{"name": "0403-sessions-summary-7d", "method": "GET", "path": "/api/sessions/summary"}
+{"name": "0404-sessions-summary-30d", "method": "GET", "path": "/api/sessions/summary?days=30"}
+{"name": "0405-session-404", "method": "GET", "path": "/api/sessions/nope"}
+{"name": "0500-videos-list", "method": "GET", "path": "/api/videos"}
+{"name": "0501-videos-import-bad-json", "method": "POST", "path": "/api/videos/import", "body": "{"}
+{"name": "0502-videos-import-none", "method": "POST", "path": "/api/videos/import", "body": "{\"paths\":[]}"}
+{"name": "0503-videos-import-mixed", "method": "POST", "path": "/api/videos/import", "body": "{\"paths\":[\"library/clip-b.mp4\",\"assets/overlay.png\",\"assets/not-video.mp4\",\"library/nope.mp4\",\"library\"],\"copy\":true}"}
+{"name": "0504-videos-list-after-import", "method": "GET", "path": "/api/videos"}
+{"name": "0505-video-thumb", "method": "GET", "path": "/api/videos/cde2cde5bbaedc8a8561a7cf/thumb", "headers": {"Range": "bytes=0-511"}}
+{"name": "0506-video-thumb-404", "method": "GET", "path": "/api/videos/nope/thumb"}
+{"name": "0507-video-file-range", "method": "GET", "path": "/api/videos/cde2cde5bbaedc8a8561a7cf/file", "headers": {"Range": "bytes=0-63"}}
+{"name": "0508-video-file-missing-on-disk", "method": "GET", "path": "/api/videos/ec43391c8aae3603fcf79708/file"}
+{"name": "0509-video-file-404", "method": "GET", "path": "/api/videos/nope/file"}
+{"name": "0510-video-prepare-404", "method": "POST", "path": "/api/videos/nope/prepare"}
+{"name": "0520-video-delete", "method": "DELETE", "path": "/api/videos/ec43391c8aae3603fcf79708"}
+{"name": "0521-video-delete-404", "method": "DELETE", "path": "/api/videos/ec43391c8aae3603fcf79708"}
+{"name": "0600-playlists-list", "method": "GET", "path": "/api/playlists"}
+{"name": "0601-playlist-create", "method": "POST", "path": "/api/playlists", "body": "{\"name\":\"  เพลย์ลิสต์ใหม่  \"}"}
+{"name": "0602-playlist-create-blank", "method": "POST", "path": "/api/playlists", "body": "{\"name\":\"   \"}"}
+{"name": "0603-playlist-create-too-long", "method": "POST", "path": "/api/playlists", "body": "{\"name\":\"ลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลลล\"}"}
+{"name": "0604-playlist-create-bad-json", "method": "POST", "path": "/api/playlists", "body": "{"}
+{"name": "0605-playlist-rename", "method": "PUT", "path": "/api/playlists/2355bf9979371da2a1e0ec89", "body": "{\"name\":\"เพลย์ลิสต์ว่าง (แก้ชื่อ)\"}"}
+{"name": "0606-playlist-rename-blank", "method": "PUT", "path": "/api/playlists/2355bf9979371da2a1e0ec89", "body": "{\"name\":\"\"}"}
+{"name": "0607-playlist-rename-unknown", "method": "PUT", "path": "/api/playlists/nope", "body": "{\"name\":\"x\"}"}
+{"name": "0610-playlist-add-items", "method": "POST", "path": "/api/playlists/2355bf9979371da2a1e0ec89/items", "body": "{\"videoIds\":[\"cde2cde5bbaedc8a8561a7cf\",\"fc160eba4d1e2f37ff4f6218\",\"cde2cde5bbaedc8a8561a7cf\"]}"}
+{"name": "0611-playlist-add-unknown-video", "method": "POST", "path": "/api/playlists/2355bf9979371da2a1e0ec89/items", "body": "{\"videoIds\":[\"nope\"]}"}
+{"name": "0612-playlist-add-bad-json", "method": "POST", "path": "/api/playlists/2355bf9979371da2a1e0ec89/items", "body": "{"}
+{"name": "0613-playlist-reorder", "method": "PUT", "path": "/api/playlists/f75c934c4b4e6df86a5cd670/order", "body": "{\"itemIds\":[\"664d13ba85c8c3dbece1577f\",\"77cc28584a25b416d77c812e\",\"c0164b513b085895014a6a0c\"]}"}
+{"name": "0614-playlist-reorder-bad-json", "method": "PUT", "path": "/api/playlists/f75c934c4b4e6df86a5cd670/order", "body": "{"}
+{"name": "0615-playlists-after-reorder", "method": "GET", "path": "/api/playlists"}
+{"name": "0620-cues-put", "method": "PUT", "path": "/api/playlist-items/664d13ba85c8c3dbece1577f/pin-cues", "body": "{\"cues\":[{\"product\":\" แป้งพัฟ \",\"offsetSeconds\":1,\"durationSeconds\":0,\"productId\":\" 1729000000000000002 \"},{\"product\":\"ลิปสติกสีแดง\",\"offsetSeconds\":0,\"durationSeconds\":1}]}"}
+{"name": "0621-cues-past-clip-end", "method": "PUT", "path": "/api/playlist-items/664d13ba85c8c3dbece1577f/pin-cues", "body": "{\"cues\":[{\"product\":\"แป้งพัฟ\",\"offsetSeconds\":2}]}"}
+{"name": "0622-cues-blank-product", "method": "PUT", "path": "/api/playlist-items/664d13ba85c8c3dbece1577f/pin-cues", "body": "{\"cues\":[{\"product\":\"  \",\"offsetSeconds\":0}]}"}
+{"name": "0623-cues-negative-duration", "method": "PUT", "path": "/api/playlist-items/664d13ba85c8c3dbece1577f/pin-cues", "body": "{\"cues\":[{\"product\":\"a\",\"offsetSeconds\":0,\"durationSeconds\":-1}]}"}
+{"name": "0624-cues-duplicate-product", "method": "PUT", "path": "/api/playlist-items/664d13ba85c8c3dbece1577f/pin-cues", "body": "{\"cues\":[{\"product\":\"Lip\",\"offsetSeconds\":0},{\"product\":\"lip \",\"offsetSeconds\":1}]}"}
+{"name": "0625-cues-bad-json", "method": "PUT", "path": "/api/playlist-items/664d13ba85c8c3dbece1577f/pin-cues", "body": "{"}
+{"name": "0626-cues-unknown-item-over-24h", "method": "PUT", "path": "/api/playlist-items/nope/pin-cues", "body": "{\"cues\":[{\"product\":\"x\",\"offsetSeconds\":86401}]}"}
+{"name": "0627-cues-unknown-item-silently-empty", "method": "PUT", "path": "/api/playlist-items/nope/pin-cues", "body": "{\"cues\":[{\"product\":\"x\",\"offsetSeconds\":5}]}"}
+{"name": "0630-playlist-item-remove", "method": "DELETE", "path": "/api/playlist-items/c0164b513b085895014a6a0c"}
+{"name": "0640-playlist-rules-list", "method": "GET", "path": "/api/playlists/f75c934c4b4e6df86a5cd670/keyword-rules"}
+{"name": "0641-playlist-rule-create", "method": "POST", "path": "/api/playlists/f75c934c4b4e6df86a5cd670/keyword-rules", "body": "{\"keyword\":\"ของแท้\",\"response\":\"ของแท้ 100% ค่ะ\"}"}
+{"name": "0642-playlist-rule-create-invalid", "method": "POST", "path": "/api/playlists/f75c934c4b4e6df86a5cd670/keyword-rules", "body": "{\"keyword\":\"a\",\"response\":\"b\",\"matchType\":\"fuzzy\"}"}
+{"name": "0643-playlist-rule-create-unknown-playlist", "method": "POST", "path": "/api/playlists/nope/keyword-rules", "body": "{\"keyword\":\"a\",\"response\":\"b\"}"}
+{"name": "0644-playlist-rule-create-bad-json", "method": "POST", "path": "/api/playlists/f75c934c4b4e6df86a5cd670/keyword-rules", "body": "{"}
+{"name": "0645-playlist-rules-list-unknown", "method": "GET", "path": "/api/playlists/nope/keyword-rules"}
+{"name": "0650-playlist-rule-delete", "method": "DELETE", "path": "/api/keyword-rules/53a109e2563778c563ecdbea"}
+{"name": "0660-playlist-delete", "method": "DELETE", "path": "/api/playlists/b55ea7865888aa83bb52b588"}
+{"name": "0661-playlists-after-delete", "method": "GET", "path": "/api/playlists"}
+{"name": "0700-products-of-account", "method": "GET", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/products"}
+{"name": "0701-products-all", "method": "GET", "path": "/api/products"}
+{"name": "0702-products-import", "method": "POST", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/products/import", "body": "{\"products\":[{\"productId\":\"1729000000000000003\",\"title\":\"  มาสคาร่า  \",\"price\":\"฿159\",\"image\":\"https://example.invalid/p3.jpg\"},{\"productId\":\"12\",\"title\":\"รหัสสั้นเกินไป\"},{\"productId\":\"1729000000000000001\",\"title\":\"ลิปสติกสีแดง (ใหม่)\",\"price\":\"฿189\"}]}"}
+{"name": "0703-products-import-empty-replace", "method": "POST", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/products/import", "body": "{\"products\":[],\"replace\":true}"}
+{"name": "0704-products-import-bad-json", "method": "POST", "path": "/api/accounts/316e3dac6ba29b8bbb8bf5b3/products/import", "body": "{"}
+{"name": "0705-products-import-replace", "method": "POST", "path": "/api/accounts/b8c29d7773722624496c4090/products/import", "body": "{\"products\":[{\"productId\":\"1729000000000000009\",\"title\":\"สินค้าร้าน A3\",\"price\":\"99999999999999999999999999999999999999999999999999\"}],\"replace\":true}"}
+{"name": "0706-products-import-unknown-account", "method": "POST", "path": "/api/accounts/nope/products/import", "body": "{\"products\":[{\"productId\":\"1729000000000000010\",\"title\":\"x\"}]}"}
+{"name": "0707-products-all-after-import", "method": "GET", "path": "/api/products"}
+{"name": "0708-products-clear", "method": "DELETE", "path": "/api/accounts/b8c29d7773722624496c4090/products"}
+{"name": "0709-products-all-after-clear", "method": "GET", "path": "/api/products"}
+{"name": "0800-telegram-get", "method": "GET", "path": "/api/telegram"}
+{"name": "0801-telegram-bad-json", "method": "PUT", "path": "/api/telegram", "body": "{"}
+{"name": "0802-telegram-token-network-refused", "method": "PUT", "path": "/api/telegram", "body": "{\"token\":\"123456:FAKE-GOLDEN-TOKEN\"}"}
+{"name": "0803-telegram-events-and-title", "method": "PUT", "path": "/api/telegram", "body": "{\"events\":{\"started\":false,\"stopped\":true},\"chatTitle\":\"  กลุ่มแจ้งเตือน  \"}"}
+{"name": "0804-telegram-discover-not-linked", "method": "POST", "path": "/api/telegram/discover"}
+{"name": "0805-telegram-test-not-linked", "method": "POST", "path": "/api/telegram/test"}
+{"name": "0806-telegram-unlink", "method": "PUT", "path": "/api/telegram", "body": "{\"unlink\":true}"}
+{"name": "0807-telegram-get-after", "method": "GET", "path": "/api/telegram"}
+{"name": "0850-ai-get", "method": "GET", "path": "/api/ai"}
+{"name": "0851-ai-put-bad-url", "method": "PUT", "path": "/api/ai", "body": "{\"baseUrl\":\"http://example.invalid/v1\"}"}
+{"name": "0852-ai-put-bad-json", "method": "PUT", "path": "/api/ai", "body": "{"}
+{"name": "0853-ai-try-no-question", "method": "POST", "path": "/api/ai/try", "body": "{\"question\":\"   \"}"}
+{"name": "0854-ai-try-no-key", "method": "POST", "path": "/api/ai/try", "body": "{\"accountId\":\"316e3dac6ba29b8bbb8bf5b3\",\"question\":\"ราคาเท่าไหร่\"}"}
+{"name": "0855-ai-put", "method": "PUT", "path": "/api/ai", "body": "{\"baseUrl\":\"https://api.openai.com/v1/\",\"model\":\" gpt-4.1-mini \",\"key\":\" sk-fake-golden-0000 \"}"}
+{"name": "0856-ai-try-network-refused", "method": "POST", "path": "/api/ai/try", "body": "{\"accountId\":\"316e3dac6ba29b8bbb8bf5b3\",\"question\":\"ราคาเท่าไหร่\"}"}
+{"name": "0857-ai-put-clear", "method": "PUT", "path": "/api/ai", "body": "{\"baseUrl\":\"\",\"key\":\"\"}"}
+{"name": "0900-hub-get", "method": "GET", "path": "/api/reply-hub"}
+{"name": "0901-hub-bad-json", "method": "PUT", "path": "/api/reply-hub", "body": "{"}
+{"name": "0902-hub-gap-too-small", "method": "PUT", "path": "/api/reply-hub", "body": "{\"gapSeconds\":2}"}
+{"name": "0903-hub-gap-too-big", "method": "PUT", "path": "/api/reply-hub", "body": "{\"gapSeconds\":121}"}
+{"name": "0904-hub-promo-every-under-30s", "method": "PUT", "path": "/api/reply-hub", "body": "{\"promo\":{\"everyMin\":29}}"}
+{"name": "0905-hub-promo-every-over-3600s", "method": "PUT", "path": "/api/reply-hub", "body": "{\"promo\":{\"everyMin\":3601,\"everyMax\":3601}}"}
+{"name": "0906-hub-promo-every-max-below-min", "method": "PUT", "path": "/api/reply-hub", "body": "{\"promo\":{\"everyMin\":600,\"everyMax\":300}}"}
+{"name": "0907-hub-promo-fake-buyer-thai", "method": "PUT", "path": "/api/reply-hub", "body": "{\"promo\":{\"lines\":\"ซื้อแล้วค่ะ ดีมาก\"}}"}
+{"name": "0908-hub-promo-fake-buyer-english", "method": "PUT", "path": "/api/reply-hub", "body": "{\"promo\":{\"lines\":\"โปรดีมากค่ะ\\nI bought two, got mine yesterday\"}}"}
+{"name": "0909-hub-promo-line-too-long", "method": "PUT", "path": "/api/reply-hub", "body": "{\"promo\":{\"lines\":\"โโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโโ\"}}"}
+{"name": "0910-hub-script-no-equals", "method": "PUT", "path": "/api/reply-hub", "body": "{\"script\":\"ราคา ไม่มีเครื่องหมาย\"}"}
+{"name": "0911-hub-script-no-keyword", "method": "PUT", "path": "/api/reply-hub", "body": "{\"script\":\"# หมายเหตุ\\n= ตอบลอย\"}"}
+{"name": "0912-hub-script-reply-too-long", "method": "PUT", "path": "/api/reply-hub", "body": "{\"script\":\"ราคา = รรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรรร\"}"}
+{"name": "0913-hub-bad-handle", "method": "PUT", "path": "/api/reply-hub", "body": "{\"handles\":{\"b8c29d7773722624496c4090\":\"bad handle!\"}}"}
+{"name": "0914-hub-unknown-account", "method": "PUT", "path": "/api/reply-hub", "body": "{\"accountId\":\"nope\"}"}
+{"name": "0915-hub-no-channels", "method": "PUT", "path": "/api/reply-hub", "body": "{\"channels\":[]}"}
+{"name": "0916-hub-no-account", "method": "PUT", "path": "/api/reply-hub", "body": "{\"accountId\":\"\"}"}
+{"name": "0917-hub-nothing-to-post", "method": "PUT", "path": "/api/reply-hub", "body": "{\"noReplies\":true}"}
+{"name": "0920-hub-update", "method": "PUT", "path": "/api/reply-hub", "body": "{\"handles\":{\"b8c29d7773722624496c4090\":\"@third_shop_test\",\"nope\":\"ghost_test\"},\"mention\":false,\"channels\":[\"316e3dac6ba29b8bbb8bf5b3\",\"x-a94001c5407491c96c307bb9\",\"b8c29d7773722624496c4090\",\"nope\",\"\",\"316e3dac6ba29b8bbb8bf5b3\"]}"}
+{"name": "0921-hub-get-after", "method": "GET", "path": "/api/reply-hub"}
+{"name": "0930-hub-test-saved-script", "method": "POST", "path": "/api/reply-hub/test", "body": "{\"comments\":\"ราคาเท่าไหร่\\nส่งฟรีไหม\\n\\nสวัสดีค่ะ\\nราคาอยู่ในตะกร้าสีส้มค่ะ ลูกค้า\"}"}
+{"name": "0931-hub-test-own-script", "method": "POST", "path": "/api/reply-hub/test", "body": "{\"script\":\"a, b = ตอบ 1\\nบรรทัดเสีย\",\"comments\":\"A\",\"name\":\"ปุ้ย\",\"promoLines\":\"รีวิวดีมาก\\nโปรดีค่ะ\"}"}
+{"name": "0932-hub-test-bad-json", "method": "POST", "path": "/api/reply-hub/test", "body": "{"}
+{"name": "0940-hub-channel-bad-json", "method": "POST", "path": "/api/reply-hub/channels", "body": "{"}
+{"name": "0941-hub-channel-bad-kind", "method": "POST", "path": "/api/reply-hub/channels", "body": "{\"kind\":\"tv\"}"}
+{"name": "0942-hub-channel-bad-handle", "method": "POST", "path": "/api/reply-hub/channels", "body": "{\"kind\":\"external\",\"handle\":\"bad handle!\"}"}
+{"name": "0943-hub-channel-no-handle", "method": "POST", "path": "/api/reply-hub/channels", "body": "{\"kind\":\"external\"}"}
+{"name": "0944-hub-channel-not-owned", "method": "POST", "path": "/api/reply-hub/channels", "body": "{\"kind\":\"external\",\"handle\":\"new_shop_test\",\"owned\":false}"}
+{"name": "0945-hub-channel-duplicate", "method": "POST", "path": "/api/reply-hub/channels", "body": "{\"kind\":\"external\",\"handle\":\"@Outside_Shop_Test\",\"owned\":true}"}
+{"name": "0946-hub-channel-app-no-name", "method": "POST", "path": "/api/reply-hub/channels", "body": "{\"kind\":\"app\",\"name\":\"   \"}"}
+{"name": "0946a-hub-clear-a3-handle", "method": "PUT", "path": "/api/reply-hub", "body": "{\"handles\":{\"b8c29d7773722624496c4090\":\"  \"}}"}
+{"name": "0947-hub-channel-add-app", "method": "POST", "path": "/api/reply-hub/channels", "body": "{\"kind\":\"app\",\"name\":\"ช่องใหม่จากหน้ารวม\",\"handle\":\"@new_app_shop\"}"}
+{"name": "0948-hub-channels-without-x1", "method": "PUT", "path": "/api/reply-hub", "body": "{\"channels\":[\"316e3dac6ba29b8bbb8bf5b3\",\"b8c29d7773722624496c4090\"]}"}
+{"name": "0949-hub-channel-add-external", "method": "POST", "path": "/api/reply-hub/channels", "body": "{\"kind\":\"external\",\"handle\":\"@another_shop_test\",\"owned\":true}"}
+{"name": "0950-hub-channels-back-to-x1", "method": "PUT", "path": "/api/reply-hub", "body": "{\"channels\":[\"316e3dac6ba29b8bbb8bf5b3\",\"x-a94001c5407491c96c307bb9\",\"b8c29d7773722624496c4090\"]}"}
+{"name": "0951-hub-channel-remove", "method": "DELETE", "path": "/api/reply-hub/channels/x-94f0ebaf7113e9c8f5022839"}
+{"name": "0952-hub-channel-remove-again", "method": "DELETE", "path": "/api/reply-hub/channels/x-94f0ebaf7113e9c8f5022839"}
+{"name": "0953-hub-channel-remove-app-account", "method": "DELETE", "path": "/api/reply-hub/channels/b8c29d7773722624496c4090"}
+{"name": "0960-hub-disable", "method": "PUT", "path": "/api/reply-hub", "body": "{\"enabled\":false}"}
+{"name": "0961-promo-now-hub-off", "method": "POST", "path": "/api/reply-hub/promo/now"}
+{"name": "0962-hub-enable-no-promo-lines", "method": "PUT", "path": "/api/reply-hub", "body": "{\"enabled\":true,\"promo\":{\"lines\":\"\"}}"}
+{"name": "0963-promo-now-no-lines", "method": "POST", "path": "/api/reply-hub/promo/now"}
+{"name": "0964-hub-promo-lines-back", "method": "PUT", "path": "/api/reply-hub", "body": "{\"promo\":{\"enabled\":false,\"lines\":\"🔥 โปรพิเศษเฉพาะในไลฟ์นี้ กดตะกร้าสีส้มได้เลยค่ะ\\n# หมายเหตุ\\nมีโค้ดส่งฟรีในตะกร้านะคะ\",\"everyMin\":60}}"}
+{"name": "0965-promo-now-no-live", "method": "POST", "path": "/api/reply-hub/promo/now"}
+{"name": "1000-keeper-state", "method": "GET", "path": "/api/keeper/state"}
+{"name": "1001-room-state", "method": "GET", "path": "/api/live/x-a94001c5407491c96c307bb9/room"}
+{"name": "1002-room-state-404", "method": "GET", "path": "/api/live/nope/room"}
+{"name": "1003-keeper-chat-bad-json", "method": "POST", "path": "/api/keeper/chat", "body": "{"}
+{"name": "1004-keeper-chat-not-live", "method": "POST", "path": "/api/keeper/chat", "body": "{\"sessionId\":\"nope\",\"messages\":[]}"}
+{"name": "1005-keeper-chat", "method": "POST", "path": "/api/keeper/chat", "body": "{\"sessionId\":\"x-a94001c5407491c96c307bb9\",\"roomId\":\"7300000000000000001\",\"via\":\"hub\",\"viewers\":{\"viewerCount\":42,\"totalUser\":100},\"messages\":[{\"id\":\"m1\",\"user\":\"น้องเอ\",\"uniqueId\":\"viewer_a\",\"text\":\"  สวยมากค่ะ  \"},{\"id\":\"m2\",\"user\":\"บี\",\"uniqueId\":\"viewer_b\",\"text\":\"   \"},{\"id\":\"m1\",\"user\":\"น้องเอ\",\"uniqueId\":\"viewer_a\",\"text\":\"ซ้ำ\"},{\"id\":\"m3\",\"user\":\"ผู้ช่วย\",\"uniqueId\":\"HUB_helper_test\",\"text\":\"ข้อความจากบัญชีกลาง\"},{\"id\":\"m4\",\"user\":\"ซี\",\"uniqueId\":\"viewer_c\",\"text\":\"มีโค้ดส่งฟรีในตะกร้าค่ะ\"},{\"id\":\"\",\"user\":\"ดี\",\"text\":\"ไม่มี id\"}]}"}
+{"name": "1006-keeper-chat-viewers-only", "method": "POST", "path": "/api/keeper/chat", "body": "{\"sessionId\":\"x-a94001c5407491c96c307bb9\",\"viewers\":{\"viewerCount\":12,\"totalUser\":130}}"}
+{"name": "1007-keeper-outbox-empty", "method": "GET", "path": "/api/keeper/outbox?sessionId=x-a94001c5407491c96c307bb9"}
+{"name": "1008-keeper-outbox-unknown", "method": "GET", "path": "/api/keeper/outbox?sessionId=nope"}
+{"name": "1009-room-reply-blank", "method": "POST", "path": "/api/live/x-a94001c5407491c96c307bb9/reply", "body": "{\"text\":\"   \"}"}
+{"name": "1010-room-reply-not-live", "method": "POST", "path": "/api/live/nope/reply", "body": "{\"text\":\"สวัสดีค่ะ\"}"}
+{"name": "1011-room-reply", "method": "POST", "path": "/api/live/x-a94001c5407491c96c307bb9/reply", "body": "{\"text\":\"  ขอบคุณที่แวะมาค่ะ  \"}"}
+{"name": "1012-room-pin-bad-product", "method": "POST", "path": "/api/live/x-a94001c5407491c96c307bb9/pin", "body": "{\"productId\":\"12\",\"op\":\"pin\"}"}
+{"name": "1013-room-pin-bad-op", "method": "POST", "path": "/api/live/x-a94001c5407491c96c307bb9/pin", "body": "{\"productId\":\"1729000000000000001\",\"op\":\"hold\"}"}
+{"name": "1014-room-pin-not-live", "method": "POST", "path": "/api/live/nope/pin", "body": "{\"productId\":\"1729000000000000001\",\"op\":\"pin\"}"}
+{"name": "1015-room-pin", "method": "POST", "path": "/api/live/x-a94001c5407491c96c307bb9/pin", "body": "{\"productId\":\"1729000000000000001\",\"op\":\"pin\"}"}
+{"name": "1016-keeper-outbox-seller-page", "method": "GET", "path": "/api/keeper/outbox?sessionId=x-a94001c5407491c96c307bb9"}
+{"name": "1017-keeper-outbox-hub-takes-turn", "method": "GET", "path": "/api/keeper/outbox?sessionId=x-a94001c5407491c96c307bb9&via=hub"}
+{"name": "1018-room-reply-second", "method": "POST", "path": "/api/live/x-a94001c5407491c96c307bb9/reply", "body": "{\"text\":\"ฝากกดติดตามด้วยนะคะ\"}"}
+{"name": "1019-keeper-outbox-hub-waits-gap", "method": "GET", "path": "/api/keeper/outbox?sessionId=x-a94001c5407491c96c307bb9&via=hub"}
+{"name": "1020-keeper-result-bad-json", "method": "POST", "path": "/api/keeper/result", "body": "{"}
+{"name": "1021-keeper-result-reply-ok", "method": "POST", "path": "/api/keeper/result", "body": "{\"sessionId\":\"x-a94001c5407491c96c307bb9\",\"id\":\"r-unknown-1\",\"kind\":\"reply\",\"ok\":true}"}
+{"name": "1022-keeper-result-reply-failed", "method": "POST", "path": "/api/keeper/result", "body": "{\"sessionId\":\"x-a94001c5407491c96c307bb9\",\"id\":\"r-unknown-2\",\"kind\":\"reply\",\"ok\":false,\"error\":\"พิมพ์ไม่ได้\"}"}
+{"name": "1023-keeper-result-pin-ok", "method": "POST", "path": "/api/keeper/result", "body": "{\"sessionId\":\"x-a94001c5407491c96c307bb9\",\"kind\":\"pin\",\"productId\":\"1729000000000000001\",\"ok\":true}"}
+{"name": "1024-keeper-result-unpin-failed", "method": "POST", "path": "/api/keeper/result", "body": "{\"sessionId\":\"x-a94001c5407491c96c307bb9\",\"kind\":\"unpin\",\"productId\":\"1729000000000000001\",\"ok\":false,\"error\":\"หมดเวลา\"}"}
+{"name": "1025-keeper-result-not-live", "method": "POST", "path": "/api/keeper/result", "body": "{\"sessionId\":\"nope\",\"kind\":\"pin\",\"productId\":\"1729000000000000001\",\"ok\":true}"}
+{"name": "1026-keeper-gmv-bad-json", "method": "POST", "path": "/api/keeper/gmv", "body": "{"}
+{"name": "1027-keeper-gmv", "method": "POST", "path": "/api/keeper/gmv", "body": "{\"sessionId\":\"x-a94001c5407491c96c307bb9\",\"gmv\":1234.5}"}
+{"name": "1028-keeper-gmv-text", "method": "POST", "path": "/api/keeper/gmv", "body": "{\"sessionId\":\"x-a94001c5407491c96c307bb9\",\"gmv\":99,\"text\":\"฿99 (ประมาณ)\"}"}
+{"name": "1029-keeper-gmv-not-live", "method": "POST", "path": "/api/keeper/gmv", "body": "{\"sessionId\":\"nope\",\"gmv\":1}"}
+{"name": "1030-keeper-room", "method": "POST", "path": "/api/keeper/room", "body": "{\"sessionId\":\"x-a94001c5407491c96c307bb9\",\"roomId\":\"7300000000000000002\"}"}
+{"name": "1031-keeper-room-not-digits", "method": "POST", "path": "/api/keeper/room", "body": "{\"sessionId\":\"x-a94001c5407491c96c307bb9\",\"roomId\":\"abc\"}"}
+{"name": "1032-keeper-room-bad-json", "method": "POST", "path": "/api/keeper/room", "body": "{"}
+{"name": "1033-room-state-after", "method": "GET", "path": "/api/live/x-a94001c5407491c96c307bb9/room"}
+{"name": "1034-keeper-state-after", "method": "GET", "path": "/api/keeper/state"}
+{"name": "1039-keeper-chat-hub-heartbeat", "method": "POST", "path": "/api/keeper/chat", "body": "{\"sessionId\":\"x-a94001c5407491c96c307bb9\",\"via\":\"hub\",\"messages\":[]}"}
+{"name": "1040-promo-now", "method": "POST", "path": "/api/reply-hub/promo/now"}
+{"name": "1041-hub-get-with-live-room", "method": "GET", "path": "/api/reply-hub"}
+{"name": "1042-promo-now-waiting", "method": "POST", "path": "/api/reply-hub/promo/now"}
+{"name": "1043-room-state-with-promo", "method": "GET", "path": "/api/live/x-a94001c5407491c96c307bb9/room"}
+{"name": "1044-hub-drop-x1", "method": "PUT", "path": "/api/reply-hub", "body": "{\"channels\":[\"316e3dac6ba29b8bbb8bf5b3\",\"b8c29d7773722624496c4090\"]}"}
+{"name": "1045-room-state-gone", "method": "GET", "path": "/api/live/x-a94001c5407491c96c307bb9/room"}
+{"name": "1100-audit", "method": "GET", "path": "/api/audit"}
+{"name": "1200-account-delete", "method": "DELETE", "path": "/api/accounts/c067b5d5a7914306caf13a9a"}
+{"name": "1201-account-delete-unknown", "method": "DELETE", "path": "/api/accounts/nope"}
+{"name": "1202-accounts-list-final", "method": "GET", "path": "/api/accounts"}
+{"name": "1300-ui-index", "method": "GET", "path": "/"}
+{"name": "1301-ui-asset-missing", "method": "GET", "path": "/assets/app.js"}
+{"name": "1302-api-unknown-route", "method": "GET", "path": "/api/does-not-exist"}
+{"name": "1303-api-wrong-method", "method": "PATCH", "path": "/api/accounts"}
