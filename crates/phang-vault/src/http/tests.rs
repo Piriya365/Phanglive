@@ -134,20 +134,21 @@ fn proxy_text_is_read_like_go_client_for() {
 }
 
 #[test]
-fn proxy_clients_build_and_bad_schemes_fail() {
-    let c = CookieClient::new().unwrap();
+fn proxy_schemes_go_supports_are_accepted_and_others_fail() {
     for ok in [
         "http://127.0.0.1:3128",
         "https://127.0.0.1:3128",
         "socks5://127.0.0.1:1080",
         "socks5h://u:p@127.0.0.1:1080",
     ] {
-        assert!(c.client_for(ok).is_ok(), "{ok}");
+        assert_eq!(
+            CookieClient::proxy_for(ok).unwrap().as_deref(),
+            Some(ok),
+            "{ok}"
+        );
     }
-    assert_eq!(c.proxied.lock().unwrap().len(), 4);
-    c.client_for("http://127.0.0.1:3128").unwrap();
-    assert_eq!(c.proxied.lock().unwrap().len(), 4, "cached per proxy");
-    let err = c.client_for("ftp://127.0.0.1:21").unwrap_err();
+    assert_eq!(CookieClient::proxy_for("").unwrap(), None, "env proxy");
+    let err = CookieClient::proxy_for("ftp://127.0.0.1:21").unwrap_err();
     assert!(matches!(err, CookieGetError::Proxy { .. }), "{err:?}");
 }
 

@@ -1,13 +1,15 @@
 //! Video library, playlists, pin cues and clip preparation (api.go, features.go).
 
+use std::sync::Arc;
+
 use rusqlite::params;
 
-use crate::app::{App, Req, lock};
+use crate::app::{App, Req};
 use crate::gojson::{self, Fields, J};
 use crate::model::{PinCue, load_cues, sql_err};
 use crate::resp::{self, Resp};
 use crate::servefile;
-use crate::text::{normalize_video_filename, rune_count, truncate};
+use crate::text::{normalize_video_filename, rune_count};
 
 const MAX_PLAYLIST_LEN: usize = 200;
 const MAX_CUE_SECONDS: i64 = 86400;
@@ -172,12 +174,9 @@ impl App {
                             break 'one;
                         }
                     }
-                    let ffprobe = self.ffprobe();
-                    let pr = if ffprobe.is_empty() {
-                        Err("ไม่พบ ffprobe".to_string())
-                    } else {
-                        self.media.probe(&ffprobe, &dst)
-                    };
+                    let pr = self
+                        .rt
+                        .block_on(self.media.probe_video(std::path::Path::new(&dst)));
                     let pr = match pr {
                         Ok(pr) if !pr.vcodec.is_empty() => pr,
                         _ => {
@@ -189,12 +188,14 @@ impl App {
                         }
                     };
                     let mut thumb = crate::gopath::join(&[&thumb_dir, &format!("{id}.jpg")]);
-                    let ff = self.ffmpeg();
-                    let made = !ff.is_empty()
-                        && self
-                            .media
-                            .make_thumb(&ff, &dst, &thumb, pr.duration)
-                            .is_ok();
+                    let made = self
+                        .rt
+                        .block_on(self.media.make_thumb(
+                            std::path::Path::new(&dst),
+                            std::path::Path::new(&thumb),
+                            pr.duration,
+                        ))
+                        .is_ok();
                     if !made {
                         thumb.clear();
                     }
@@ -232,7 +233,7 @@ impl App {
         let Some((path, thumb)) = row else {
             return resp::api_err(404, "VIDEO_NOT_FOUND", "ไม่พบวิดีโอ");
         };
-        if self.mgr.video_airing(vid) {
+        if self.media.video_airing(vid) {
             return resp::api_err(409, "VIDEO_AIRING", "คลิปนี้กำลังออกอากาศอยู่ ปิดไลฟ์ก่อนแล้วค่อยลบ");
         }
         let _ = self.conn().execute("DELETE FROM videos WHERE id=?", [vid]);
@@ -271,69 +272,12 @@ impl App {
         }
     }
 
-    pub fn h_prepare_video(&self, vid: &str) -> Resp {
-        let row: Option<(String, String)> = self
-            .conn()
-            .query_row(
-                "SELECT path,prepare_state FROM videos WHERE id=?",
-                [vid],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .ok();
-        let Some((path, state)) = row else {
-            return resp::api_err(404, "VIDEO_NOT_FOUND", "ไม่พบวิดีโอ");
-        };
-        if state == "preparing" {
-            return resp::json(202, &J::map([("state", J::str(state))]));
+    /// Go `hPrepareVideo` (the encode runs in `phang-media`, one at a time).
+    pub async fn h_prepare_video(self: &Arc<Self>, vid: String) -> Resp {
+        match self.media.prepare_video(&vid).await {
+            Ok(state) => resp::json(202, &J::map([("state", J::str(state))])),
+            Err(e) => resp::api_err(e.status, e.code, &e.message),
         }
-        if self.mgr.video_airing(vid) {
-            return resp::api_err(409, "VIDEO_AIRING", "คลิปนี้กำลังออกอากาศ ปิดไลฟ์ก่อนแล้วค่อยเตรียม");
-        }
-        let bin = self.ffmpeg();
-        if bin.is_empty() {
-            return resp::api_err(400, "FFMPEG_MISSING", "ไม่พบ ffmpeg");
-        }
-        let _ = self.conn().execute(
-            "UPDATE videos SET prepare_state='preparing', prepare_error='' WHERE id=?",
-            [vid],
-        );
-        let me = self.arc();
-        let vid = vid.to_string();
-        std::thread::spawn(move || me.prepare_worker(&bin, &vid, &path));
-        resp::json(202, &J::map([("state", J::str("preparing"))]))
-    }
-
-    /// The goroutine of `hPrepareVideo` (one at a time).
-    fn prepare_worker(&self, bin: &str, vid: &str, path: &str) {
-        let _one = lock(&self.prepare_lock);
-        let dst = crate::gopath::join(&[
-            &self.library_dir(),
-            &format!("{vid}-prepared-{}.mp4", chrono::Utc::now().timestamp()),
-        ]);
-        let _ = std::fs::create_dir_all(crate::gopath::dir(&dst));
-        if let Err(out) = self.media.prepare(bin, path, &dst) {
-            let _ = std::fs::remove_file(&dst);
-            let _ = self.conn().execute(
-                "UPDATE videos SET prepare_state='error', prepare_error=? WHERE id=?",
-                params![truncate(out.trim(), 300), vid],
-            );
-            return;
-        }
-        let ffprobe = self.ffprobe();
-        let pr = if ffprobe.is_empty() {
-            Default::default()
-        } else {
-            self.media.probe(&ffprobe, &dst).unwrap_or_default()
-        };
-        let size = std::fs::metadata(&dst).map_or(0, |m| m.len() as i64);
-        let _ = self.conn().execute(
-            "UPDATE videos SET path=?, size_bytes=?, duration_sec=?, width=?, height=?, vcodec=?, acodec=?, prepare_state='done', prepare_error='' WHERE id=?",
-            params![dst, size, pr.duration, pr.width, pr.height, pr.vcodec, pr.acodec, vid],
-        );
-        if path.starts_with(&self.library_dir()) {
-            let _ = std::fs::remove_file(path);
-        }
-        self.audit("video.prepare", "", &crate::gopath::base(&dst));
     }
 
     // ---------------------------------------------------------------- playlists
@@ -434,7 +378,7 @@ impl App {
     }
 
     pub fn h_delete_playlist(&self, pid: &str) -> Resp {
-        if self.playlist_airing(pid) {
+        if self.media.playlist_airing(pid) {
             return resp::api_err(409, "PLAYLIST_IN_USE", "เพลย์ลิสต์นี้กำลังไลฟ์อยู่ ปิดไลฟ์ก่อนแล้วค่อยลบ");
         }
         let _ = self

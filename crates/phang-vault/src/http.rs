@@ -2,23 +2,23 @@
 //! `backend/cookie.go` lines 220–318 and 446–472: `httpClient`, `clientFor`, `allowedHost`,
 //! `cookieGET`, `fetchProfile`).
 //!
-//! Redirects are followed by hand (not by reqwest) so the Go rules can be kept exactly: at most 4
+//! Requests go through [`crate::gohttp`] (Go's transport habits and error texts). Redirects are
+//! followed by hand so the Go rules can be kept exactly: at most 4
 //! redirects (Go's `len(via) >= 5` refuses the 5th), the Cookie header is dropped once a hop
 //! leaves the first host's domain, and the 15 s limit covers the whole call. One rule is new:
 //! every redirect target must itself pass the host allow-list, otherwise the call fails.
 
-use std::collections::HashMap;
 use std::fmt;
 use std::io::Write as _;
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use reqwest::header::{self, HeaderMap, HeaderName, HeaderValue};
+use ::http::header::{self, HeaderMap, HeaderName, HeaderValue};
 use serde::Serialize;
 use tokio::time::Instant as TokioInstant;
 use url::Url;
 
 use crate::gocompat;
+use crate::gohttp::{self, GoResponse, ProxyMode};
 use crate::profile::{self, ProfileInfo, Verdict};
 
 /// The User-Agent Go sends when the account has none of its own (`browserUA`).
@@ -92,8 +92,8 @@ pub enum CookieGetError {
     InvalidHeader { url: String, name: &'static str },
     /// Go: `Get "<url>": context deadline exceeded (Client.Timeout exceeded while awaiting headers)`.
     Timeout { url: String },
-    /// Connection, TLS, proxy or protocol failure: `Get "<url>": <reason>` (reason text differs
-    /// from Go's).
+    /// Connection, TLS, proxy or protocol failure: `Get "<url>": <reason>` with Go's reason
+    /// text for dial, DNS, CONNECT (`Bad Gateway`) and SOCKS failures.
     Network { url: String, reason: String },
     /// The account's proxy uses a scheme other than http / https / socks5 / socks5h, or could
     /// not be set up.
@@ -312,52 +312,9 @@ fn parse_proxy(proxy: &str) -> ProxyChoice {
     ProxyChoice::Via(format!("{}:{}", scheme.to_ascii_lowercase(), rest))
 }
 
-fn build_client(proxy: Option<&str>, policy: HostPolicy) -> Result<reqwest::Client, String> {
-    let mut b = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        // Go sets Accept-Encoding itself and therefore decodes gzip by hand; reqwest must not.
-        .no_gzip()
-        .no_brotli()
-        .no_deflate()
-        .no_zstd();
-    #[cfg(test)]
-    if policy == HostPolicy::Loopback && proxy.is_none() {
-        // Go never sends loopback requests to an environment proxy; keep tests hermetic too.
-        b = b.no_proxy();
-    }
-    let _ = policy;
-    if let Some(p) = proxy {
-        let scheme = p.split(':').next().unwrap_or("");
-        if !matches!(scheme, "http" | "https" | "socks5" | "socks5h") {
-            return Err(format!(
-                "ไม่รองรับ proxy แบบ {scheme}:// (ใช้ได้ http, https, socks5)"
-            ));
-        }
-        let px = reqwest::Proxy::all(p).map_err(|e| e.to_string())?;
-        b = b.proxy(px);
-    }
-    b.build().map_err(|e| error_chain(&e))
-}
-
-fn error_chain(e: &dyn std::error::Error) -> String {
-    let mut s = e.to_string();
-    let mut cur = e.source();
-    while let Some(c) = cur {
-        let t = c.to_string();
-        if !s.contains(&t) {
-            s.push_str(": ");
-            s.push_str(&t);
-        }
-        cur = c.source();
-    }
-    s
-}
-
-/// The HTTP side of the vault crate: one shared client plus one per account proxy (cached).
+/// The HTTP side of the vault crate (Go's `httpClient` / `clientFor` over [`gohttp`]).
 pub struct CookieClient {
     policy: HostPolicy,
-    direct: reqwest::Client,
-    proxied: Mutex<HashMap<String, reqwest::Client>>,
     profile_url: String,
     account_info_url: String,
     timeout: Duration,
@@ -382,12 +339,8 @@ impl CookieClient {
         profile_url: &str,
         account_info_url: &str,
     ) -> Result<CookieClient, CookieGetError> {
-        let direct =
-            build_client(None, policy).map_err(|reason| CookieGetError::Proxy { reason })?;
         Ok(CookieClient {
             policy,
-            direct,
-            proxied: Mutex::new(HashMap::new()),
             profile_url: profile_url.to_owned(),
             account_info_url: account_info_url.to_owned(),
             timeout: TIMEOUT,
@@ -405,21 +358,19 @@ impl CookieClient {
         .expect("test client")
     }
 
-    fn client_for(&self, proxy: &str) -> Result<reqwest::Client, CookieGetError> {
+    /// Go `clientFor(proxy)`: the account's proxy, or the environment's when it has none (or
+    /// Go could not read it). Schemes other than http / https / socks5 / socks5h are refused.
+    fn proxy_for(proxy: &str) -> Result<Option<String>, CookieGetError> {
         let ProxyChoice::Via(p) = parse_proxy(proxy) else {
-            return Ok(self.direct.clone());
+            return Ok(None);
         };
-        let mut cache = self
-            .proxied
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(c) = cache.get(&p) {
-            return Ok(c.clone());
+        let scheme = p.split(':').next().unwrap_or("");
+        if !gohttp::proxy_scheme_supported(scheme) {
+            return Err(CookieGetError::Proxy {
+                reason: format!("ไม่รองรับ proxy แบบ {scheme}:// (ใช้ได้ http, https, socks5)"),
+            });
         }
-        let c = build_client(Some(&p), self.policy)
-            .map_err(|reason| CookieGetError::Proxy { reason })?;
-        cache.insert(p, c.clone());
-        Ok(c)
+        Ok(Some(p))
     }
 
     /// Go `cookieGET`: GET `raw_url` with the cookie (omitted when empty), `user_agent` (or
@@ -441,7 +392,10 @@ impl CookieClient {
         if !self.policy.url_ok(&first) {
             return Err(CookieGetError::HostNotAllowed);
         }
-        let client = self.client_for(proxy)?;
+        let fixed = Self::proxy_for(proxy)?;
+        let mode = fixed
+            .as_deref()
+            .map_or(ProxyMode::Environment, ProxyMode::Fixed);
         let ua = if user_agent.is_empty() {
             BROWSER_UA
         } else {
@@ -466,23 +420,23 @@ impl CookieClient {
                         name,
                     }
                 })?;
-            let send = client.get(url.clone()).headers(headers).send();
+            let send = gohttp::send("GET", &url, &headers, Vec::new(), mode);
             let resp = match tokio::time::timeout_at(deadline, send).await {
                 Err(_) => return Err(CookieGetError::Timeout { url: err_url() }),
-                Ok(Err(e)) => {
+                Ok(Err(reason)) => {
                     return Err(CookieGetError::Network {
                         url: err_url(),
-                        reason: error_chain(&e.without_url()),
+                        reason,
                     });
                 }
                 Ok(Ok(r)) => r,
             };
             via += 1;
-            if !matches!(resp.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+            if !matches!(resp.status, 301 | 302 | 303 | 307 | 308) {
                 break resp;
             }
             // Go: a 3xx without Location is returned as the answer.
-            let Some(loc) = resp.headers().get(header::LOCATION) else {
+            let Some(loc) = resp.headers.get(header::LOCATION) else {
                 break resp;
             };
             let loc = gocompat::lossy_per_byte(loc.as_bytes());
@@ -515,16 +469,16 @@ impl CookieClient {
         };
 
         let gzip = resp
-            .headers()
+            .headers
             .get(header::CONTENT_ENCODING)
             .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"gzip"));
         let body = read_body(&mut resp, gzip, deadline).await;
-        let final_url = resp.url().clone();
+        let final_url = url;
         let mut res = ApiResult {
-            status: resp.status().as_u16(),
+            status: resp.status,
             final_url: final_url.to_string(),
             content_type: resp
-                .headers()
+                .headers
                 .get(header::CONTENT_TYPE)
                 .map(|v| gocompat::lossy_per_byte(v.as_bytes()))
                 .unwrap_or_default(),
@@ -656,7 +610,7 @@ fn request_headers(ua: &str, cookie: &str) -> Result<HeaderMap, &'static str> {
 /// Reads at most [`READ_LIMIT`] bytes of body, gunzipping when `gzip` and the data starts with a
 /// valid gzip header. Like Go's `io.ReadAll` with the error ignored, a read error or the deadline
 /// ends the body early without failing the call.
-async fn read_body(resp: &mut reqwest::Response, gzip: bool, deadline: TokioInstant) -> Vec<u8> {
+async fn read_body(resp: &mut GoResponse, gzip: bool, deadline: TokioInstant) -> Vec<u8> {
     let mut raw: Vec<u8> = Vec::new();
     let mut ended = false;
 
@@ -683,9 +637,9 @@ async fn read_body(resp: &mut reqwest::Response, gzip: bool, deadline: TokioInst
     raw
 }
 
-async fn next_chunk(resp: &mut reqwest::Response, deadline: TokioInstant) -> Option<Vec<u8>> {
+async fn next_chunk(resp: &mut GoResponse, deadline: TokioInstant) -> Option<Vec<u8>> {
     match tokio::time::timeout_at(deadline, resp.chunk()).await {
-        Ok(Ok(Some(b))) => Some(b.to_vec()),
+        Ok(Some(b)) => Some(b.to_vec()),
         _ => None,
     }
 }
@@ -696,7 +650,7 @@ fn gzip_header_ok(b: &[u8]) -> bool {
 }
 
 async fn gunzip_stream(
-    resp: &mut reqwest::Response,
+    resp: &mut GoResponse,
     first: Vec<u8>,
     mut ended: bool,
     deadline: TokioInstant,

@@ -18,8 +18,7 @@ use phang_vault::{CookieClient, Vault};
 use rusqlite::Connection;
 
 use crate::gojson::{self, J};
-use crate::live::Manager;
-use crate::media::MediaBackend;
+use crate::media::ServerHooks;
 use crate::model::{self, Account};
 use crate::resp::{self, Resp};
 use crate::rooms::Room;
@@ -68,19 +67,18 @@ impl Req {
 
 /// Go `server` + the package-level state of the Go engine (rooms, pacer, script cache).
 pub struct App {
-    pub db: Db,
+    pub db: Arc<Db>,
     /// `-data` as given (Go keeps it relative: `/api/system` shows it, stored paths use it).
     pub data_dir: String,
     /// `-web` ("" = no UI routes).
     pub web_dir: String,
-    pub vault: Vault,
+    pub vault: Arc<Vault>,
     pub cookie: CookieClient,
-    pub media: Arc<dyn MediaBackend>,
-    pub mgr: Manager,
+    /// ffmpeg/ffprobe and every live (the one owner of `sessions` rows).
+    pub media: phang_media::Media,
     pub rooms: Mutex<HashMap<String, Arc<Room>>>,
     pub pacer: Mutex<HubPacer>,
     pub hub_cache: Mutex<Option<(String, Vec<HubLine>)>>,
-    pub prepare_lock: Mutex<()>,
     pub rng: Mutex<fastrand::Rng>,
     pub rt: tokio::runtime::Handle,
     pub mux: Mux,
@@ -99,22 +97,28 @@ impl App {
         web_dir: String,
         vault: Vault,
         cookie: CookieClient,
-        media: Arc<dyn MediaBackend>,
+        tunables: phang_media::Tunables,
         rt: tokio::runtime::Handle,
     ) -> Arc<App> {
         let with_ui = !web_dir.is_empty();
-        Arc::new_cyclic(|me| App {
+        let db = Arc::new(db);
+        let vault = Arc::new(vault);
+        Arc::new_cyclic(|me: &Weak<App>| App {
+            media: phang_media::Media::new(
+                Arc::clone(&db),
+                Arc::clone(&vault),
+                &data_dir,
+                Arc::new(ServerHooks { app: me.clone() }),
+                tunables,
+            ),
             db,
             data_dir,
             web_dir,
             vault,
             cookie,
-            media,
-            mgr: Manager::default(),
             rooms: Mutex::new(HashMap::new()),
             pacer: Mutex::new(HubPacer::default()),
             hub_cache: Mutex::new(None),
-            prepare_lock: Mutex::new(()),
             rng: Mutex::new(fastrand::Rng::new()),
             rt,
             mux: Mux::new(with_ui),
@@ -167,19 +171,14 @@ impl App {
         let _ = self.db.audit(action, &d);
     }
 
-    /// Go `ffmpeg()`.
+    /// Go `ffmpeg()` ("" when not found).
     pub fn ffmpeg(&self) -> String {
-        self.media
-            .find_tool("ffmpeg", &self.get_setting("ffmpeg_path"))
+        phang_media::tools::display(&phang_media::tools::ffmpeg_path(&self.db))
     }
 
     /// Go `ffprobe()`: next to the ffmpeg override when there is one.
     pub fn ffprobe(&self) -> String {
-        let mut ov = self.get_setting("ffmpeg_path");
-        if !ov.is_empty() {
-            ov = crate::gopath::join(&[&crate::gopath::dir(&ov), "ffprobe"]);
-        }
-        self.media.find_tool("ffprobe", &ov)
+        phang_media::tools::display(&phang_media::tools::ffprobe_path(&self.db))
     }
 
     /// `filepath.Join(s.dataDir, parts...)`.
@@ -281,6 +280,8 @@ async fn dispatch(app: Arc<App>, h: H, req: Req) -> Resp {
         H::DiscoverTelegram => app.h_discover_telegram().await,
         H::TestTelegram => app.h_test_telegram().await,
         H::TryAi => app.h_try_ai(req).await,
+        H::StartLive => app.h_start_live(req.p(0).to_string()).await,
+        H::PrepareVideo => app.h_prepare_video(req.p(0).to_string()).await,
         _ => app.run(move |a| a.sync_handler(h, &req)).await,
     }
 }
@@ -308,7 +309,6 @@ impl App {
             H::UpdateRule => self.h_update_rule(r),
             H::DeleteRule => self.h_delete_rule(r.p(0)),
             H::TestRules => self.h_test_rules(r),
-            H::StartLive => self.h_start_live(r.p(0)),
             H::StopLive => self.h_stop_live(r.p(0)),
             H::LiveAll => self.h_live_all(),
             H::Sessions => self.h_sessions(r),
@@ -343,7 +343,6 @@ impl App {
             H::GetAi => self.h_get_ai(),
             H::PutAi => self.h_put_ai(r),
             H::Diagnostics => self.h_diagnostics(),
-            H::PrepareVideo => self.h_prepare_video(r.p(0)),
             H::RoomState => self.h_room_state(r.p(0)),
             H::RoomReply => self.h_room_reply(r),
             H::RoomPin => self.h_room_pin(r),
@@ -367,7 +366,9 @@ impl App {
             | H::PutTelegram
             | H::DiscoverTelegram
             | H::TestTelegram
-            | H::TryAi => resp::not_found(),
+            | H::TryAi
+            | H::StartLive
+            | H::PrepareVideo => resp::not_found(),
         }
     }
 }

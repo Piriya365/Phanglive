@@ -5,11 +5,13 @@
 //! * [`cookie`]: reading a Cookie header out of what the person pasted, and what it says.
 //! * [`profile`]: deciding whether a TikTok answer means "logged in", "expired" or "unknown".
 //! * [`http`]: `cookieGET`, a GET that carries the seller's cookie to `https://*.tiktok.com` only.
+//! * [`gohttp`]: the HTTP client underneath, with Go's transport habits (proxies, error texts).
 //!
 //! Behaviour differences from Go are listed in this crate's `README.md`.
 
 pub mod cookie;
 mod gocompat;
+pub mod gohttp;
 pub mod http;
 pub mod profile;
 pub mod vault;

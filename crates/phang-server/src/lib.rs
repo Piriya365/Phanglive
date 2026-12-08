@@ -3,7 +3,7 @@
 //! The request path is [`app::handle`]: Host guard → Go 1.22 `ServeMux` rules ([`router`]) →
 //! handler. JSON is written with Go's `encoding/json` rules ([`gojson`]); files are served the way
 //! `http.ServeFile` serves them ([`servefile`]). ffmpeg/ffprobe and the stream supervisor sit
-//! behind [`media::MediaBackend`].
+//! are [`phang_media::Media`] (`App::media`), with the callbacks in [`media`].
 
 pub mod api;
 pub mod app;

@@ -241,7 +241,7 @@ impl App {
                 if handle.is_empty() {
                     handle = c.handles.get(id).cloned().unwrap_or_default();
                 }
-                if self.mgr.is_live(id) {
+                if self.media.is_live(id) {
                     live_set.insert(id.clone());
                 }
             }

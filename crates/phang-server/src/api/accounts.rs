@@ -9,9 +9,9 @@ use rusqlite::params;
 
 use crate::app::{App, Req};
 use crate::gojson::{self, Fields, J, from_serde};
-use crate::live::{AUTO_MAX_SECONDS, AUTO_RESTART_MIN_SECONDS, AUTO_STOP_MIN_SECONDS};
 use crate::model::{ACCOUNT_COLS, Account, sql_err};
 use crate::resp::{self, Resp};
+use phang_media::consts::{AUTO_MAX_SECONDS, AUTO_RESTART_MIN_SECONDS, AUTO_STOP_MIN_SECONDS};
 
 const MSG_NOT_FOUND: &str = "ไม่พบบัญชีนี้";
 
@@ -55,7 +55,7 @@ impl App {
                 ("ffmpeg", J::str(ff)),
                 ("ffprobe", J::str(self.ffprobe())),
                 ("ffmpegPath", J::str(self.get_setting("ffmpeg_path"))),
-                ("liveCount", J::uint(self.mgr.active_count())),
+                ("liveCount", J::uint(self.media.active_count())),
             ]),
         )
     }
@@ -249,7 +249,7 @@ impl App {
     }
 
     pub fn h_delete_account(&self, id: &str) -> Resp {
-        self.mgr_stop(id);
+        let _ = self.media.stop(id);
         self.audit("account.delete", id, "");
         let _ = self.conn().execute("DELETE FROM accounts WHERE id=?", [id]);
         resp::empty(204)

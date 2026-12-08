@@ -1,10 +1,7 @@
 //! End-to-end checks against a real server on 127.0.0.1 with a temporary data folder (no
 //! network beyond loopback, never the user's real data).
 
-use std::sync::Arc;
-
 use phang_server::app::App;
-use phang_server::media::GoCompatMedia;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -27,7 +24,7 @@ async fn start() -> Server {
         String::new(),
         vault,
         cookie,
-        Arc::new(GoCompatMedia),
+        phang_media::Tunables::default(),
         tokio::runtime::Handle::current(),
     );
     let ln = TcpListener::bind("127.0.0.1:0").await.unwrap();

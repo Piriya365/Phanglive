@@ -26,7 +26,8 @@ port ของ `backend/cookie.go` เป็น Rust: vault เข้ารห�
 | `uidFromCookie` | `uid_from_cookie` |
 | `inspectCookie` / `cookieCheck` | `inspect_cookie` / `CookieCheck` (`missing` เป็น `null` เมื่อไม่ขาด เหมือน nil slice) |
 | `allowedHost` | `allowed_host(&Url)` |
-| `httpClient` / `clientFor` | `CookieClient` (client กลาง + cache client ต่อ proxy) |
+| `httpClient` / `clientFor` | `CookieClient` + `gohttp` (proxy ของบัญชี หรือของ env) |
+| `http.Transport` (proxy, CONNECT, SOCKS5, ข้อความ error) | `gohttp::send` (ใช้ร่วมกับ AI/Telegram ของ phang-server) |
 | `cookieGET` / `apiResult` | `CookieClient::cookie_get(url, cookie, ua, max_body, proxy).await` → `(ApiResult, Vec<u8>)` |
 | `fetchProfile` | `CookieClient::fetch_profile(cookie, ua, proxy).await` → `ProfileCheck { profile, http, verdict }` |
 | `judgeProfile` / `profileInfo` | `judge_profile` / `ProfileInfo` · verdict เป็น `Verdict::{Ok,Expired,Unknown}` (JSON = `"ok"`/`"expired"`/`"unknown"`) |
@@ -44,8 +45,8 @@ JSON ของ `ApiResult`, `ProfileInfo`, `CookieCheck` ใช้ชื่อ f
 3. **สุ่ม nonce ไม่ได้ → panic** Go เพิกเฉย error แล้วใช้ nonce ศูนย์
 4. **การ parse URL ใช้สองชั้น** อ่าน host แบบ `url.Parse` ของ Go จากข้อความดิบ และตรวจ host ที่ parse ด้วย crate `url` (host ที่ต่อจริง) ต้องผ่านทั้งคู่ จึงไม่รับสิ่งที่ Go ปฏิเสธ (เช่น `https:www.tiktok.com`, `\`, `%2e`, tab, จุดเต็มความกว้าง) · host แปลกที่ Go รับแต่ WHATWG ไม่รับ (เช่นมี `<`) Rust ปฏิเสธ (Go ก็จะ DNS ไม่ผ่านอยู่ดี)
 5. **`finalUrl`** มาจาก crate `url` (normalize ตาม WHATWG เช่น `https://www.tiktok.com` → `https://www.tiktok.com/`, ตัดพอร์ต 443) ส่วน Go ใช้ `url.URL.String()` · การเทียบ "redirect หรือไม่" ใช้รูปแบบเดียวกันทั้งสองฝั่งจึงได้ผลเหมือนเดิม
-6. **ข้อความ error ของเครือข่าย** รูปแบบ `Get "<url>": <เหตุผล>` เหมือน Go แต่เหตุผลเป็นข้อความของ reqwest/hyper · ข้อความที่ตรงกับ Go ทุกตัวอักษร: host ไม่อนุญาต, `too many redirects`, timeout, `failed to parse Location header`, `invalid header field value`
-7. **proxy**: scheme อื่นนอกจาก http/https/socks5/socks5h → `CookieGetError::Proxy` (Go จะพยายามใช้เป็น HTTP proxy แล้วมักต่อไม่ได้) · ข้อความ proxy ที่ Go อ่านไม่ได้หรือไม่มี host → ต่อตรงเงียบๆ **เหมือน Go** · ไม่มี proxy ของบัญชี → reqwest อ่าน env `HTTP(S)_PROXY`/`NO_PROXY` เหมือน Go และอ่าน `ALL_PROXY` เพิ่ม (ปิด feature `system-proxy` ไว้ จึงไม่อ่านค่า proxy ของ macOS เหมือน Go — ถ้า crate อื่นใน workspace เปิด default features ของ reqwest จะกลับมาอ่าน)
+6. **ข้อความ error ของเครือข่าย** รูปแบบ `Get "<url>": <เหตุผล>` เหมือน Go และเหตุผลเป็นข้อความแบบ Go: proxy ปฏิเสธ CONNECT → ข้อความสถานะของ proxy (`Bad Gateway`), `dial tcp <addr>: connect: connection refused`, `dial tcp: lookup <host>: no such host`, `proxyconnect tcp: …`, `socks connect tcp <proxy>-><target>: …` · ที่ยังต่าง: ข้อความ TLS (rustls) · ข้อความที่ตรงอยู่แล้ว: host ไม่อนุญาต, `too many redirects`, timeout, `failed to parse Location header`, `invalid header field value`
+7. **proxy / transport** (`gohttp`, เขียนเองแทน reqwest): scheme อื่นนอกจาก http/https/socks5/socks5h → `CookieGetError::Proxy` (Go จะพยายามใช้เป็น HTTP proxy แล้วมักต่อไม่ได้) · ข้อความ proxy ที่ Go อ่านไม่ได้หรือไม่มี host → ใช้ proxy ของ env **เหมือน Go** · ไม่มี proxy ของบัญชี → อ่าน `HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY` เหมือน Go (ไม่อ่าน `ALL_PROXY` และไม่อ่านค่า proxy ของ macOS) · SOCKS5 ส่งชื่อ host ให้ proxy resolve (ไม่ใช้ DNS ในเครื่อง) ทั้ง `socks5` และ `socks5h` และใช้ user/password เมื่อมีใน URL · HTTP/1.1 เท่านั้น เปิด connection ใหม่ทุกคำขอ (Go มี keep-alive และอาจใช้ h2)
 8. **body ที่บอกว่า gzip แต่ header gzip ไม่ถูก** Go เสียไบต์ที่ bufio อ่านไปแล้ว (ผลไม่แน่นอน มักได้ body ว่าง) · Rust คืน body ดิบทั้งก้อน
 9. **ข้อจำกัด JSON ของ serde_json** (ขอบมาก): ซ้อนลึกเกิน 128 ชั้น หรือ `\ud800` เดี่ยว → Rust parse ไม่ผ่าน (ได้ `unknown`) ขณะที่ Go รับได้ · plaintext ที่ถอดแล้วไม่ใช่ UTF-8 → `open` คืน `""` (Go ไม่เคยเขียนแบบนั้น)
 
@@ -64,5 +65,6 @@ cargo test -p phang-vault
 - `tests/go_vectors.rs` Go เข้ารหัส → Rust ถอด, Rust เข้ารหัส → Go ถอด, Go อ่าน vault.key ที่ Rust สร้าง, base64 แบบผ่อนปรน (CRLF, trailing bits) และ fixture ที่ Go สร้างไว้ (`tests/fixtures/go_vectors_key00-1f.json`, key ทดสอบ 00..1f)
 - `tests/cookie_tables.rs` 80 แถวใน `tests/fixtures/cookie_cases.json` (ค่าปลอมทั้งหมด) Rust ต้องได้ `want` และ Go ต้องได้ `want` เช่นกัน
 - `tests/vault_keyfile.rs` key หาย → สร้าง 32 ไบต์ 0600 · ขนาดผิด/อ่านไม่ได้ → error ไฟล์ไม่เปลี่ยน
+- `src/gohttp/tests.rs` (127.0.0.1 เท่านั้น): CONNECT ที่ถูกปฏิเสธ → `Bad Gateway` + หัว CONNECT ตรงตัวอักษรกับ Go, Proxy-Authorization, `proxyconnect`, dial error, absolute form ผ่าน HTTP proxy, SOCKS5 server จำลอง (ไม่มี auth / user+password / ปฏิเสธ / รหัสผิด)
 - `src/http/tests.rs` `cookie_get` กับ mock (wiremock) บน 127.0.0.1 เท่านั้น: allow-list, redirect 4/5 ครั้ง, redirect ออกนอกโดเมน, login bounce, gzip, จำกัด 4 MiB/`max_body`, timeout, proxy HTTP จริงผ่าน mock และการอ่านข้อความ proxy · นโยบาย host แบบ loopback มีเฉพาะใน `#[cfg(test)]` ไม่มีใน API สาธารณะ
 - ทุกเทสต์ใช้ temp dir ไม่แตะ data dir จริง และไม่ต่อเครือข่ายภายนอก

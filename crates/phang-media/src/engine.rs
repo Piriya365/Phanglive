@@ -81,7 +81,7 @@ impl Media {
             inner: Arc::new(Inner {
                 db,
                 vault,
-                data_dir: data_dir.into(),
+                data_dir: strip_cur_dir(data_dir.into()),
                 hooks,
                 tun: tunables,
                 mgr: Mutex::new(MgrState::default()),
@@ -303,6 +303,14 @@ impl Media {
             error: String::new(),
         });
     }
+}
+
+/// Drop `.` components like Go's `filepath.Join` does (`-data .` → `library/…`, not
+/// `./library/…`), so paths written to the database match Go's.
+fn strip_cur_dir(p: PathBuf) -> PathBuf {
+    p.components()
+        .filter(|c| !matches!(c, std::path::Component::CurDir))
+        .collect()
 }
 
 pub(crate) fn lossy(p: &Path) -> String {

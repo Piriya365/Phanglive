@@ -202,6 +202,51 @@ pub fn exit_text(st: &ExitStatus) -> Option<String> {
     Some(st.to_string())
 }
 
+/// Go's `syscall.Errno.Error()` text for an OS error (the errnos exec and file writes produce;
+/// others: the OS message, lower-cased first letter, without Rust's ` (os error N)`).
+pub fn errno_text(e: &io::Error) -> String {
+    #[cfg(unix)]
+    let known = match e.raw_os_error() {
+        Some(1) => Some("operation not permitted"),
+        Some(2) => Some("no such file or directory"),
+        Some(7) => Some("argument list too long"),
+        Some(8) => Some("exec format error"),
+        Some(12) => Some("cannot allocate memory"),
+        Some(13) => Some("permission denied"),
+        Some(20) => Some("not a directory"),
+        Some(21) => Some("is a directory"),
+        Some(26) => Some("text file busy"),
+        Some(28) => Some("no space left on device"),
+        Some(30) => Some("read-only file system"),
+        Some(62) if cfg!(target_os = "macos") => Some("too many levels of symbolic links"),
+        Some(63) if cfg!(target_os = "macos") => Some("file name too long"),
+        _ => None,
+    };
+    #[cfg(not(unix))]
+    let known: Option<&str> = None;
+    if let Some(k) = known {
+        return k.to_owned();
+    }
+    let s = e.to_string();
+    let s = s.split(" (os error").next().unwrap_or(&s).to_owned();
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_lowercase().collect::<String>() + c.as_str(),
+        None => s,
+    }
+}
+
+/// Go's `exec.Cmd.Start` error text: `fork/exec <bin>: <errno>` (what Go writes into
+/// `session_logs` when ffmpeg cannot be started).
+pub fn start_error_text(bin: &OsStr, e: &io::Error) -> String {
+    format!("fork/exec {}: {}", bin.to_string_lossy(), errno_text(e))
+}
+
+/// Go's `*fs.PathError` text: `<op> <path>: <errno>`.
+pub fn path_error_text(op: &str, path: &std::path::Path, e: &io::Error) -> String {
+    format!("{op} {}: {}", path.to_string_lossy(), errno_text(e))
+}
+
 /// Go's `syscall.Signal.String()` names for the signals that end ffmpeg.
 #[cfg(unix)]
 pub fn signal_name(sig: i32) -> String {

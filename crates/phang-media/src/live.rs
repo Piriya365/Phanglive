@@ -222,7 +222,10 @@ impl Media {
         let first = match self.spawn_push(&ls, &args) {
             Ok(p) => p,
             Err(e) => {
-                let detail = format!("เปิด ffmpeg ไม่ได้: {e}");
+                let detail = format!(
+                    "เปิด ffmpeg ไม่ได้: {}",
+                    proc::start_error_text(ls.bin.as_os_str(), &e)
+                );
                 self.finish(&ls, "error", &detail).await;
                 return Err(StartError::bad("FFMPEG_START_FAILED", "เปิด ffmpeg ไม่ได้"));
             }
@@ -532,6 +535,7 @@ impl Media {
             proc = match self.spawn_push(&ls, &args) {
                 Ok(p) => p,
                 Err(e) => {
+                    let e = proc::start_error_text(ls.bin.as_os_str(), &e);
                     self.finish(&ls, "error", &format!("เปิด ffmpeg ใหม่ไม่ได้: {e}"))
                         .await;
                     return;
@@ -1075,7 +1079,7 @@ fn prepare_start(i: &Inner, account_id: &str) -> Result<Prepared, StartError> {
         &list_path,
         concat_list(clips.iter().map(|c| c.path.as_str())),
     )
-    .map_err(StartError::internal)?;
+    .map_err(|e| StartError::internal(proc::path_error_text("open", &list_path, &e)))?;
     let opts = store::load_options(db, account_id);
     let mut encode_mode = a.encode_mode.clone();
     let mut overlay = None;

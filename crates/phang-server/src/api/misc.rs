@@ -468,7 +468,7 @@ impl App {
         let ver = if ff.is_empty() {
             String::new()
         } else {
-            self.media.ffmpeg_version(&ff)
+            crate::media::ffmpeg_version(&ff)
         };
         zip.add(
             "system.json",
@@ -480,7 +480,7 @@ impl App {
                 ("at", J::str(phang_core::now_iso())),
                 ("ffmpeg", J::str(&ff)),
                 ("ffmpegVersion", J::str(ver)),
-                ("liveCount", J::uint(self.mgr.active_count())),
+                ("liveCount", J::uint(self.media.active_count())),
             ]))
             .as_bytes(),
         );

@@ -72,6 +72,8 @@ media.stop_all().await;
 | `loadAccount`, `loadClips`, `loadCues`, `clipFormatWarning`, `options` | `store::*` | |
 | `thaiDuration`, `truncate` | `text::thai_duration`, `phang_core::text::truncate_runes` | |
 | `exec.ExitError.Error()` | `proc::exit_text` | `exit status N`, `signal: killed` |
+| `exec.Cmd.Start` error, `syscall.Errno` | `proc::start_error_text`, `proc::errno_text` | |
+| `filepath.Join(dataDir, …)` | `Media::new` ตัด `.` ออกจาก data dir | `-data .` → `library/…` เหมือน Go |
 
 ## พฤติกรรมที่ต่างจาก Go (ตั้งใจ)
 
@@ -84,7 +86,7 @@ media.stop_all().await;
 4. **ปิดบังรหัสสตรีม** Go เก็บ stderr ของ ffmpeg (มี URL พร้อม key) ลง `session_logs`/`audit` ตรงๆ · Rust แทน key ด้วยรูปแบบเดียวกับ `maskKey` ของ Electron (`abc•••xyz`, ≤6 ตัว → `••••`) ทุกข้อความก่อนเขียน · ไม่มีที่ไหน log args · key ยังเห็นได้จาก `ps` เพราะ ffmpeg รับทาง argv (ข้อจำกัดเดิม)
 5. **กด stop ระหว่างรอต่อใหม่** Go รอให้ครบเวลา backoff ก่อนจบ · Rust จบทันที
 6. **start ซ้อนกัน** Go มี race (กดเริ่มพร้อมกันสองครั้งอาจได้ ffmpeg สองตัว) · Rust ทำ `start` ทีละครั้ง · หลัง `stop_all` จะตอบ `SHUTTING_DOWN` "แอปกำลังปิด" และไม่ตั้งเปิดรอบใหม่
-7. **ข้อความ error ของ OS** เช่น "เปิด ffmpeg ไม่ได้: …" ใช้ข้อความของ `std::io::Error` (`No such file or directory (os error 2)`) แทนของ Go (`fork/exec …: no such file or directory`)
+7. ~~ข้อความ error ของ OS~~ ตอนนี้เหมือน Go แล้ว: เปิด ffmpeg ไม่ได้ → `fork/exec <bin>: permission denied` (`proc::start_error_text`), เขียนรายการคลิปไม่ได้ → `open <path>: …` (golden ต้องใช้ข้อความนี้)
 8. `list()` เรียงตามเวลาเริ่ม (Go สุ่มตามลำดับ map) · `LiveEvent` เป็นของใหม่
 9. options JSON: จับ key แบบไม่สนตัวพิมพ์เฉพาะ ASCII (Go ใช้ Unicode fold) ค่าชนิดผิดถูกข้ามรายช่องเหมือน Go
 

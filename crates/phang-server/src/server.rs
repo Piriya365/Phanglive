@@ -1,6 +1,6 @@
 //! Process start-up and the HTTP server (Go main.go): flags, data folder, database, vault, the
 //! listening socket on 127.0.0.1, the `LISTEN <port>` line, graceful shutdown on SIGINT/SIGTERM
-//! (stop every live, give requests 3 s, then checkpoint the database).
+//! (stop every live and wait for ffmpeg, give requests 3 s, then checkpoint the database).
 
 use std::io::Write;
 use std::path::Path;
@@ -15,7 +15,6 @@ use phang_core::cli;
 use tokio::net::TcpListener;
 
 use crate::app::{self, App};
-use crate::media::MediaBackend;
 
 /// Everything `main` needs to run the engine.
 pub struct Config {
@@ -61,7 +60,7 @@ fn fatal(msg: &str) -> ! {
 }
 
 /// Open everything and serve until SIGINT/SIGTERM.
-pub async fn run(cfg: Config, media: Arc<dyn MediaBackend>) {
+pub async fn run(cfg: Config) {
     let dir = Path::new(&cfg.data_dir);
     if let Err(e) = cli::ensure_data_dir(dir) {
         fatal(&format!(
@@ -89,9 +88,11 @@ pub async fn run(cfg: Config, media: Arc<dyn MediaBackend>) {
         cfg.web_dir.clone(),
         vault,
         cookie,
-        media,
+        phang_media::Tunables::default(),
         tokio::runtime::Handle::current(),
     );
+    // Rows a crash left in 'preparing' can be prepared again.
+    app.media.recover_interrupted_prepares().await;
     app.start_promo_loop();
 
     let ln = match TcpListener::bind(cli::listen_addr(i64::from(cfg.port))).await {
@@ -165,8 +166,9 @@ pub async fn serve(ln: TcpListener, app: Arc<App>, stop: impl std::future::Futur
         }
     }
     drop(ln);
-    let a = Arc::clone(&app);
-    let _ = tokio::task::spawn_blocking(move || a.stop_all()).await;
+    // Go `StopAll`, but waits until every ffmpeg (lives, silence watchers, preparations) is
+    // gone and every session row is closed.
+    app.media.stop_all().await;
     let _ = tokio::time::timeout(
         Duration::from_secs(cli::SHUTDOWN_TIMEOUT_SECS),
         graceful.shutdown(),
