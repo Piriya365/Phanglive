@@ -1,7 +1,8 @@
-//! Tauri commands. `phang_*` (except ingest) back `window.phang` in the main window (preload.js);
-//! each checks it is called from the main window, on top of the ACL (capability `main-ui`, added
-//! for the engine's own origin only). `phang_ingest_frame` is the one command TikTok pages in hub
-//! windows may call.
+//! Tauri commands. `phang_*` (except ingest) back `window.phang` in the main UI webview
+//! (preload.js); each checks it is called from that webview (label `main`; the monitor panel's
+//! webviews in the same window have other labels), on top of the ACL (capability `main-ui`, added
+//! for that webview and the engine's own origin only). `phang_ingest_frame` is the one command
+//! TikTok pages in hub windows may call.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -81,7 +82,7 @@ pub async fn phang_pick_videos(app: AppHandle, webview: Webview) -> Result<Value
         .file()
         .set_title("เลือกวิดีโอ")
         .add_filter("วิดีโอ", &["mp4"]);
-    if let Some(w) = app.get_webview_window(MAIN_LABEL) {
+    if let Some(w) = app.get_window(MAIN_LABEL) {
         d = d.set_parent(&w);
     }
     d.pick_files(move |r| {
@@ -108,7 +109,7 @@ pub async fn phang_pick_image(app: AppHandle, webview: Webview) -> Result<Value,
         .file()
         .set_title("เลือกรูปภาพซ้อน")
         .add_filter("รูปภาพ", &["png", "jpg", "jpeg", "webp"]);
-    if let Some(w) = app.get_webview_window(MAIN_LABEL) {
+    if let Some(w) = app.get_window(MAIN_LABEL) {
         d = d.set_parent(&w);
     }
     d.pick_file(move |r| {

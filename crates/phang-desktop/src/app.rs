@@ -8,15 +8,20 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use phang_server::server::{Config, Engine};
 use serde_json::Value;
 use tauri::ipc::CapabilityBuilder;
-use tauri::webview::NewWindowResponse;
-use tauri::window::Color;
-use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::webview::{NewWindowResponse, WebviewBuilder};
+use tauri::window::{Color, WindowBuilder};
+use tauri::{
+    AppHandle, LogicalPosition, LogicalSize, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder,
+    Window, WindowEvent,
+};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use url::Url;
 
 use crate::engine::EngineApi;
 use crate::{commands, hub, ids, ingest, monitor, paths, scripts, selftest};
 
+/// The main window, and the UI webview inside it (left part; the monitor panel's webviews sit on
+/// the right, see `monitor.rs`). Window and webview labels are separate namespaces in Tauri.
 pub const MAIN_LABEL: &str = "main";
 
 /// The commands behind `window.phang` (the main UI may call these and nothing else).
@@ -43,7 +48,10 @@ pub struct Shell {
     /// Hub windows by session id.
     pub hubs: Mutex<HashMap<String, hub::HubEntry>>,
     pub gate: Mutex<ingest::FrameGate>,
-    pub wall: Mutex<Option<monitor::Wall>>,
+    /// The live monitor panel docked in the main window, if open.
+    pub panel: Mutex<Option<monitor::Panel>>,
+    /// Self-test only: the local page the panel shows instead of TikTok (see `selftest.rs`).
+    pub panel_test_page: Option<Url>,
     /// Accounts with a login window open.
     pub logins: Mutex<HashSet<String>>,
     /// Makes window labels unique (a destroyed window's label may still be taken for a moment).
@@ -133,7 +141,11 @@ fn setup(app: &mut tauri::App, selftest: Option<String>) -> Result<(), Box<dyn s
         data_dir,
         hubs: Mutex::new(HashMap::new()),
         gate: Mutex::new(ingest::FrameGate::default()),
-        wall: Mutex::new(None),
+        panel: Mutex::new(None),
+        panel_test_page: selftest
+            .as_deref()
+            .and_then(|u| Url::parse(u).ok())
+            .and_then(|u| u.join(selftest::PANEL_PAGE).ok()),
         logins: Mutex::new(HashSet::new()),
         next_label: AtomicU64::new(1),
         quitting: AtomicBool::new(false),
@@ -144,10 +156,11 @@ fn setup(app: &mut tauri::App, selftest: Option<String>) -> Result<(), Box<dyn s
     app.manage(Arc::clone(&shell));
 
     let origin = engine_origin(port);
+    // By webview label, not window label: the monitor panel's webviews live in the same window.
     let mut cap = CapabilityBuilder::new("main-ui")
         .remote(origin.clone())
         .local(false)
-        .window(MAIN_LABEL);
+        .webview(MAIN_LABEL);
     for c in MAIN_COMMANDS {
         cap = cap.permission(permission_for(c));
     }
@@ -157,15 +170,34 @@ fn setup(app: &mut tauri::App, selftest: Option<String>) -> Result<(), Box<dyn s
     {
         let app = handle.clone();
         let shell = Arc::clone(&shell);
-        main.on_window_event(move |ev| {
-            if let WindowEvent::CloseRequested { api, .. } = ev
-                && !shell.exit_started.load(Ordering::SeqCst)
+        main.on_window_event(move |ev| match ev {
+            WindowEvent::CloseRequested { api, .. }
+                if !shell.exit_started.load(Ordering::SeqCst) =>
             {
                 api.prevent_close();
                 let app = app.clone();
                 let shell = Arc::clone(&shell);
                 tauri::async_runtime::spawn(async move { confirm_close(&app, &shell).await });
             }
+            // The UI webview no longer fills the window by itself: lay it (and the panel) out.
+            WindowEvent::Resized(size) => {
+                if let Some(scale) = app
+                    .get_window(MAIN_LABEL)
+                    .and_then(|w| w.scale_factor().ok())
+                {
+                    let l = size.to_logical::<f64>(scale);
+                    monitor::place(&app, &shell, l.width, l.height);
+                }
+            }
+            WindowEvent::ScaleFactorChanged {
+                scale_factor,
+                new_inner_size,
+                ..
+            } => {
+                let l = new_inner_size.to_logical::<f64>(*scale_factor);
+                monitor::place(&app, &shell, l.width, l.height);
+            }
+            _ => {}
         });
     }
     match selftest {
@@ -195,7 +227,9 @@ pub fn is_engine_url(url: &Url, origin: &str) -> bool {
     url.origin().ascii_serialization() == origin
 }
 
-fn main_window(app: &AppHandle, origin: &str, hidden: bool) -> tauri::Result<tauri::WebviewWindow> {
+/// The main window: a plain window holding the UI webview (label [`MAIN_LABEL`] too), which
+/// `monitor::place` keeps at the window's size, or at its left part while the panel is open.
+fn main_window(app: &AppHandle, origin: &str, hidden: bool) -> tauri::Result<Window> {
     let mut url = format!("{origin}/");
     if let Ok(route) = std::env::var("PHANGLIVE_ROUTE")
         && !route.is_empty()
@@ -205,12 +239,16 @@ fn main_window(app: &AppHandle, origin: &str, hidden: bool) -> tauri::Result<tau
     }
     let url = Url::parse(&url).map_err(|e| tauri::Error::Anyhow(e.into()))?;
     let nav_origin = origin.to_string();
-    WebviewWindowBuilder::new(app, MAIN_LABEL, WebviewUrl::External(url))
+    let window = WindowBuilder::new(app, MAIN_LABEL)
         .title("ผังไลฟ์")
         .inner_size(1360.0, 860.0)
         .min_inner_size(900.0, 600.0)
         .background_color(Color(0xf6, 0xf7, 0xfb, 0xff))
         .visible(!hidden)
+        .build()?;
+    let (w, h) = monitor::logical_size(&window).unwrap_or((1360.0, 860.0));
+    let ui = WebviewBuilder::new(MAIN_LABEL, WebviewUrl::External(url))
+        .background_color(Color(0xf6, 0xf7, 0xfb, 0xff))
         // The self-test keeps nothing on disk.
         .incognito(hidden)
         .initialization_script(scripts::phang_shim(origin))
@@ -228,8 +266,9 @@ fn main_window(app: &AppHandle, origin: &str, hidden: bool) -> tauri::Result<tau
                 let _ = tauri_plugin_opener::open_url(url.as_str(), None::<&str>);
             }
             false
-        })
-        .build()
+        });
+    window.add_child(ui, LogicalPosition::new(0.0, 0.0), LogicalSize::new(w, h))?;
+    Ok(window)
 }
 
 /// main.js shows the start-up error in the window.
@@ -273,7 +312,7 @@ async fn confirm_close(app: &AppHandle, shell: &Shell) {
             "ปิดแอปและหยุดไลฟ์ทั้งหมด".into(),
             "ยกเลิก".into(),
         ));
-    if let Some(w) = app.get_webview_window(MAIN_LABEL) {
+    if let Some(w) = app.get_window(MAIN_LABEL) {
         d = d.parent(&w);
     }
     d.show(move |close| {

@@ -4,7 +4,8 @@
 //! - [`app`]: start-up (engine in-process on 127.0.0.1, main window with `window.phang`), exit.
 //! - [`hub`]: the shared reply account's hidden windows (read chat, type replies).
 //! - [`ingest`]: the one command TikTok pages may call (chat frames, size/rate limited).
-//! - [`monitor`]: single-channel and wall views of the lives.
+//! - [`monitor`]: the live monitor panel docked on the right of the main window (one channel or
+//!   the wall).
 //! - [`login`]: TikTok login/logout per account (per-account browser profile).
 //! - typing itself is `phang_native::type_comment`.
 

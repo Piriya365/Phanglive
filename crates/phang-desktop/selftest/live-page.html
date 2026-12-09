@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>ผังไลฟ์ panel self-test</title>
+<!-- Local stand-in for a TikTok live page in the monitor panel (no TikTok, no network): shows the
+     channel from ?h=, and has a <video> so the panel's mute can be checked. -->
+<body style="margin:0;background:#1f2937;color:#e5e7eb;font:14px sans-serif">
+<p id="h"></p>
+<video id="v" width="160" height="90"></video>
+<script>
+  document.getElementById('h').textContent = new URLSearchParams(location.search).get('h') || '';
+</script>
+</body>

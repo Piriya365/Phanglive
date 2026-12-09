@@ -8,7 +8,7 @@ use uuid::Uuid;
 const PROFILE_NAMESPACE: Uuid = Uuid::from_u128(0x6f1c_2a9e_4b7d_5c3a_9e21_d4f0_8a6b_17c5);
 
 /// The browser profile for an Electron partition key: `persist:tt-<key>` → UUIDv5("tt-<key>").
-/// Keys are account ids, or `monitor` (the wall when there is no shared account).
+/// Keys are account ids, or `monitor` (the monitor panel when there is no shared account).
 pub fn profile_id(key: &str) -> [u8; 16] {
     Uuid::new_v5(&PROFILE_NAMESPACE, format!("tt-{key}").as_bytes()).into_bytes()
 }
@@ -41,11 +41,6 @@ pub const HUB_PREFIX: &str = "hub-";
 /// its replacement.
 pub fn hub_label(session_id: &str, n: u64) -> Option<String> {
     is_session_id(session_id).then(|| format!("{HUB_PREFIX}{n}-{session_id}"))
-}
-
-/// Single-channel monitor window label. Labels can't hold '.', handles can't hold '-'.
-pub fn monitor_label(handle: &str) -> Option<String> {
-    is_handle(handle).then(|| format!("mon-{}", handle.to_ascii_lowercase().replace('.', "-")))
 }
 
 /// JavaScript `encodeURIComponent`.
@@ -141,8 +136,6 @@ mod tests {
     fn labels() {
         assert_eq!(hub_label("abc-1", 7).as_deref(), Some("hub-7-abc-1"));
         assert_eq!(hub_label("a b", 1), None);
-        assert_eq!(monitor_label("Shop.TH").as_deref(), Some("mon-shop-th"));
-        assert_eq!(monitor_label("x"), None);
     }
 
     #[test]

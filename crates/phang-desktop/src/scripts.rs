@@ -135,7 +135,10 @@ pub const USER_AGENT_JS: &str = "navigator.userAgent";
 /// Height of a wall tile's header (monitor.js `HEAD`).
 pub const TILE_HEAD: f64 = 30.0;
 
-/// Host the tile header's links point at; the navigation is caught and cancelled.
+/// Height of the monitor panel's own header strip (title, close button).
+pub const PANEL_BAR: f64 = 32.0;
+
+/// Host the header strips' links point at; the navigation is caught and cancelled.
 pub const TILE_CMD_HOST: &str = "tile.invalid";
 
 fn esc(s: &str) -> String {
@@ -150,33 +153,85 @@ fn esc(s: &str) -> String {
         .collect()
 }
 
-/// monitor.js `headHtml` as a `data:` URL. Its two links go to `https://tile.invalid/<cmd>?i=<n>`
-/// (Electron used `#sound`/`#reload`; hash changes don't reach Tauri's navigation hook).
-pub fn tile_head_url(index: usize, name: &str, handle: &str, sound: bool) -> String {
-    let title = if name.is_empty() {
-        format!("@{handle}")
-    } else {
-        name.to_string()
-    };
+/// A header strip as a `data:` URL: a title, a grey sub-title, then on the right the tile's
+/// sound/reload links (`tile = Some((index, sound on))`) and/or the panel's close link. The links
+/// go to `https://tile.invalid/<cmd>[?i=<n>]` (Electron used `#sound`/`#reload`; hash changes
+/// don't reach Tauri's navigation hook), which the app catches and cancels.
+fn strip_url(
+    height: f64,
+    title: &str,
+    sub: &str,
+    tile: Option<(usize, bool)>,
+    close: bool,
+) -> String {
+    let mut links = String::new();
+    if let Some((index, sound)) = tile {
+        links.push_str(&format!(
+            r#"<a href="https://{TILE_CMD_HOST}/sound?i={index}">{}</a><a href="https://{TILE_CMD_HOST}/reload?i={index}">↻ รีเฟรช</a>"#,
+            if sound {
+                "🔊 ปิดเสียง"
+            } else {
+                "🔇 ฟังเสียง"
+            },
+        ));
+    }
+    if close {
+        links.push_str(&format!(
+            r#"<a class="close" href="https://{TILE_CMD_HOST}/close">✕ ปิดแผง</a>"#
+        ));
+    }
     let html = format!(
         r#"<!doctype html><meta charset="utf-8"><style>
-      body{{margin:0;height:{h}px;display:flex;align-items:center;gap:10px;padding:0 10px;background:#111827;color:#e5e7eb;font:13px -apple-system,'IBM Plex Sans Thai',sans-serif;overflow:hidden}}
-      b{{color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}span{{color:#9ca3af}}a{{margin-left:auto;color:#fdba74;text-decoration:none;white-space:nowrap}}a+a{{margin-left:12px}}
-    </style><b>{title}</b><span>@{handle}</span>
-    <a href="https://{host}/sound?i={index}">{snd}</a><a href="https://{host}/reload?i={index}">↻ รีเฟรช</a>"#,
-        h = TILE_HEAD,
-        title = esc(&title),
-        handle = esc(handle),
-        host = TILE_CMD_HOST,
-        snd = if sound {
-            "🔊 ปิดเสียง"
-        } else {
-            "🔇 ฟังเสียง"
-        },
+      body{{margin:0;height:{height}px;display:flex;align-items:center;gap:10px;padding:0 10px;background:#111827;color:#e5e7eb;font:13px -apple-system,'IBM Plex Sans Thai',sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none}}
+      b{{color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}span{{color:#9ca3af;white-space:nowrap}}a{{color:#fdba74;text-decoration:none;white-space:nowrap}}a:first-of-type{{margin-left:auto}}a+a{{margin-left:12px}}a.close{{color:#fca5a5}}
+    </style><b>{title}</b><span>{sub}</span>{links}"#,
+        title = esc(title),
+        sub = esc(sub),
     );
     format!(
         "data:text/html;charset=utf-8,{}",
         crate::ids::encode_uri_component(&html)
+    )
+}
+
+fn channel_title(name: &str, handle: &str) -> String {
+    if name.is_empty() {
+        format!("@{handle}")
+    } else {
+        name.to_string()
+    }
+}
+
+/// monitor.js `headHtml`: a wall tile's header (name, @handle, sound, reload).
+pub fn tile_head_url(index: usize, name: &str, handle: &str, sound: bool) -> String {
+    strip_url(
+        TILE_HEAD,
+        &channel_title(name, handle),
+        &format!("@{handle}"),
+        Some((index, sound)),
+        false,
+    )
+}
+
+/// The panel's header strip for one channel: like a tile header, plus the close link.
+pub fn panel_bar_single_url(name: &str, handle: &str, sound: bool) -> String {
+    strip_url(
+        PANEL_BAR,
+        &channel_title(name, handle),
+        &format!("@{handle}"),
+        Some((0, sound)),
+        true,
+    )
+}
+
+/// The panel's header strip for the wall: its title and the close link.
+pub fn panel_bar_wall_url(count: usize) -> String {
+    strip_url(
+        PANEL_BAR,
+        &format!("จอไลฟ์รวม — {count} ช่อง"),
+        "",
+        None,
+        true,
     )
 }
 
@@ -215,5 +270,23 @@ mod tests {
             tile_head_url(0, "", "a_b", true)
                 .contains(&crate::ids::encode_uri_component("@a_b</b>"))
         );
+        assert!(!u.contains(&crate::ids::encode_uri_component("tile.invalid/close")));
+    }
+
+    #[test]
+    fn panel_bars() {
+        let enc = crate::ids::encode_uri_component;
+        let one = panel_bar_single_url("ร้าน", "shop", true);
+        assert!(one.contains(&enc("https://tile.invalid/sound?i=0")));
+        assert!(one.contains(&enc("https://tile.invalid/reload?i=0")));
+        assert!(one.contains(&enc("https://tile.invalid/close")));
+        assert!(one.contains(&enc("ปิดแผง")));
+        assert!(one.contains(&enc("🔊 ปิดเสียง")));
+        assert!(one.contains(&enc("height:32px")));
+        let wall = panel_bar_wall_url(3);
+        assert!(wall.contains(&enc("จอไลฟ์รวม — 3 ช่อง")));
+        assert!(wall.contains(&enc("https://tile.invalid/close")));
+        assert!(!wall.contains("sound"));
+        assert!(url::Url::parse(&wall).is_ok());
     }
 }

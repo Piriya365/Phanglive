@@ -11,18 +11,27 @@
 //! 3. [`phang_native::type_comment`] types a Thai + emoji comment into the page's comment box in a
 //!    hidden window: the page sees the text, trusted input events and a trusted Enter;
 //! 4. a box that keeps its text gives keeper.js's "not taken" error, and a page without a box
-//!    gives keeper.js's "no box" error.
+//!    gives keeper.js's "no box" error;
+//! 5. the monitor panel, showing `selftest/live-page.html` (same server) instead of TikTok: one
+//!    channel, then the wall, then "✕ ปิดแผง". The UI webview shrinks to the left part, the panel's
+//!    header strip and pages sit on the right without overlapping it, the panel follows a window
+//!    resize, its sound link mutes the page, its pages can't reach any command, and closing gives
+//!    the UI the whole window back.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, LogicalSize, Manager, Webview, WebviewUrl, WebviewWindowBuilder};
 use url::Url;
 
-use crate::app::{MAIN_LABEL, Shell};
+use crate::app::{MAIN_LABEL, Shell, lock};
+use crate::monitor::{self, Area, Channel, Mode, Profile};
 use crate::scripts;
+
+/// The panel's stand-in for a TikTok live page, next to the self-test's URL.
+pub const PANEL_PAGE: &str = "live-page.html";
 
 pub const TEXT: &str = "ราคาเท่าไหร่คะ 🔥 ส่งฟรี ok";
 
@@ -41,12 +50,12 @@ pub async fn run(app: AppHandle, shell: Arc<Shell>, url: String) {
     app.exit(code);
 }
 
-async fn eval(w: &WebviewWindow, js: &str) -> Result<Value, String> {
-    phang_native::eval_json(w.as_ref(), js).await
+async fn eval(w: &Webview, js: &str) -> Result<Value, String> {
+    phang_native::eval_json(w, js).await
 }
 
 /// Polls `js` until it is truthy (not null/false) and returns it.
-async fn wait_for(w: &WebviewWindow, js: &str, limit: Duration) -> Result<Value, String> {
+async fn wait_for(w: &Webview, js: &str, limit: Duration) -> Result<Value, String> {
     let start = Instant::now();
     loop {
         if let Ok(v) = eval(w, js).await
@@ -74,7 +83,7 @@ fn check(ok: bool, what: &str) -> Result<(), String> {
     if ok { Ok(()) } else { Err(what.to_string()) }
 }
 
-async fn checks(app: &AppHandle, shell: &Shell, url: &str) -> Result<(), String> {
+async fn checks(app: &AppHandle, shell: &Arc<Shell>, url: &str) -> Result<(), String> {
     println!(
         "SELFTEST engine in-process on 127.0.0.1:{} data={}",
         shell.port,
@@ -82,7 +91,7 @@ async fn checks(app: &AppHandle, shell: &Shell, url: &str) -> Result<(), String>
     );
 
     // 1. main window shim + ACL for the engine origin.
-    let main = app.get_webview_window(MAIN_LABEL).ok_or("no main window")?;
+    let main = app.get_webview(MAIN_LABEL).ok_or("no main webview")?;
     wait_for(
         &main,
         "document.readyState==='complete'&&!!window.phang",
@@ -118,13 +127,13 @@ async fn checks(app: &AppHandle, shell: &Shell, url: &str) -> Result<(), String>
         .build()
         .map_err(|e| e.to_string())?;
     wait_for(
-        &w,
+        w.as_ref(),
         "document.readyState==='complete'&&!!document.getElementById('box')",
         Duration::from_secs(20),
     )
     .await?;
     eval(
-        &w,
+        w.as_ref(),
         r#"(()=>{window.__acl={};const T=window.__TAURI_INTERNALS__;
           const t=(k,p)=>p.then(r=>window.__acl[k]='allowed '+JSON.stringify(r),e=>window.__acl[k]='rejected: '+String(e));
           if(!T){window.__acl={main:'no ipc',ingest:'no ipc'};return true;}
@@ -134,7 +143,7 @@ async fn checks(app: &AppHandle, shell: &Shell, url: &str) -> Result<(), String>
     )
     .await?;
     let acl = wait_for(
-        &w,
+        w.as_ref(),
         "window.__acl.main&&window.__acl.ingest&&window.__acl",
         Duration::from_secs(10),
     )
@@ -152,10 +161,10 @@ async fn checks(app: &AppHandle, shell: &Shell, url: &str) -> Result<(), String>
 
     // 2b. what the page sees while hidden: visibility and timer rate (TikTok may pause when hidden).
     let probe = |label: &'static str, w: tauri::WebviewWindow| async move {
-        let _ = eval(&w, "(window.__ticks=0,clearInterval(window.__iv),window.__iv=setInterval(()=>window.__ticks++,100),true)").await;
+        let _ = eval(w.as_ref(), "(window.__ticks=0,clearInterval(window.__iv),window.__iv=setInterval(()=>window.__ticks++,100),true)").await;
         tokio::time::sleep(Duration::from_secs(3)).await;
         let v = eval(
-            &w,
+            w.as_ref(),
             "({vis:document.visibilityState,hidden:document.hidden,ticks:window.__ticks})",
         )
         .await;
@@ -173,7 +182,7 @@ async fn checks(app: &AppHandle, shell: &Shell, url: &str) -> Result<(), String>
         // Hub windows type as ghosts: check that path too.
         let r = phang_native::type_comment(w.as_ref(), "ghost ✓").await;
         let sent = eval(
-            &w,
+            w.as_ref(),
             "(()=>{const s=window.__sent;window.__sent=[];return s;})()",
         )
         .await?;
@@ -202,7 +211,7 @@ async fn checks(app: &AppHandle, shell: &Shell, url: &str) -> Result<(), String>
         show(&r),
         t0.elapsed().as_millis()
     );
-    let sent = eval(&w, "window.__sent").await?;
+    let sent = eval(w.as_ref(), "window.__sent").await?;
     println!("SELFTEST page received = {sent}");
     check(r.is_ok(), "type_comment failed")?;
     check(
@@ -211,7 +220,7 @@ async fn checks(app: &AppHandle, shell: &Shell, url: &str) -> Result<(), String>
     )?;
 
     // 4. keeper.js's two error paths.
-    eval(&w, "(window.__noClear=true,true)").await?;
+    eval(w.as_ref(), "(window.__noClear=true,true)").await?;
     let r = phang_native::type_comment(w.as_ref(), "ค้าง").await;
     println!("SELFTEST box keeps text -> {}", show(&r));
     check(
@@ -219,7 +228,7 @@ async fn checks(app: &AppHandle, shell: &Shell, url: &str) -> Result<(), String>
         "expected the not-taken error",
     )?;
     eval(
-        &w,
+        w.as_ref(),
         "(document.getElementById('box').parentElement.remove(),true)",
     )
     .await?;
@@ -234,5 +243,377 @@ async fn checks(app: &AppHandle, shell: &Shell, url: &str) -> Result<(), String>
         !w.is_visible().unwrap_or(true)
     );
     let _ = w.destroy();
+
+    // 5. the monitor panel.
+    panel_checks(app, shell).await
+}
+
+/// A webview's bounds in logical px.
+fn bounds(w: &Webview, scale: f64) -> Result<Area, String> {
+    let r = w.bounds().map_err(|e| e.to_string())?;
+    let p = r.position.to_logical::<f64>(scale);
+    let s = r.size.to_logical::<f64>(scale);
+    Ok(Area {
+        x: p.x,
+        y: p.y,
+        width: s.width,
+        height: s.height,
+    })
+}
+
+fn near(a: &Area, b: &Area) -> bool {
+    (a.x - b.x).abs() <= 1.0
+        && (a.y - b.y).abs() <= 1.0
+        && (a.width - b.width).abs() <= 1.0
+        && (a.height - b.height).abs() <= 1.0
+}
+
+fn fmt(a: &Area) -> String {
+    format!("x={} y={} w={} h={}", a.x, a.y, a.width, a.height)
+}
+
+/// Polls until every webview has its expected bounds (they are set through the event loop).
+async fn wait_bounds(views: &[(&Webview, Area)], scale: f64) -> Result<(), String> {
+    let start = Instant::now();
+    loop {
+        let mut wrong = None;
+        for (v, want) in views {
+            let got = bounds(v, scale)?;
+            if !near(&got, want) {
+                wrong = Some(format!(
+                    "{}: got {} want {}",
+                    v.label(),
+                    fmt(&got),
+                    fmt(want)
+                ));
+                break;
+            }
+        }
+        let Some(wrong) = wrong else {
+            return Ok(());
+        };
+        if start.elapsed() > Duration::from_secs(5) {
+            return Err(format!("wrong bounds: {wrong}"));
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// Nothing in `areas` overlaps anything else.
+fn disjoint(areas: &[Area]) -> bool {
+    areas
+        .iter()
+        .enumerate()
+        .all(|(i, a)| areas[i + 1..].iter().all(|b| !a.overlaps(b)))
+}
+
+type PanelViews = (u64, Webview, Vec<(Option<Webview>, Webview)>);
+
+fn panel_views(shell: &Shell) -> Option<PanelViews> {
+    lock(&shell.panel).as_ref().map(|p| {
+        (
+            p.id,
+            p.bar.clone(),
+            p.tiles
+                .iter()
+                .map(|t| (t.head.clone(), t.page.clone()))
+                .collect(),
+        )
+    })
+}
+
+/// Checks the panel's webviews are where `monitor::layout` puts them, and loaded.
+async fn check_panel(
+    app: &AppHandle,
+    shell: &Shell,
+    mode: Mode,
+    handles: &[&str],
+    scale: f64,
+) -> Result<PanelViews, String> {
+    let window = app.get_window(MAIN_LABEL).ok_or("no main window")?;
+    let ui = app.get_webview(MAIN_LABEL).ok_or("no main webview")?;
+    let (w, h) = monitor::logical_size(&window).ok_or("no window size")?;
+    let views = panel_views(shell).ok_or("panel not open")?;
+    let (_, bar, tiles) = &views;
+    check(tiles.len() == handles.len(), "wrong number of panel pages")?;
+    let lay = monitor::layout(w, h, mode, tiles.len());
+    let mut want: Vec<(&Webview, Area)> = vec![(&ui, lay.ui), (bar, lay.bar)];
+    for ((head, page), r) in tiles.iter().zip(&lay.tiles) {
+        if let (Some(head), Some(hr)) = (head, r.head) {
+            want.push((head, hr));
+        }
+        want.push((page, r.page));
+    }
+    wait_bounds(&want, scale).await?;
+    let got: Vec<Area> = want
+        .iter()
+        .map(|(v, _)| bounds(v, scale))
+        .collect::<Result<_, _>>()?;
+    let ui_b = got[0];
+    let bar_b = got[1];
+    println!(
+        "SELFTEST panel {mode:?} in {w}x{h}: ui {} | bar {}",
+        fmt(&ui_b),
+        fmt(&bar_b)
+    );
+    for ((v, _), b) in want.iter().zip(&got).skip(2) {
+        println!("SELFTEST panel {mode:?}   {} {}", v.label(), fmt(b));
+    }
+    check(
+        ui_b.x == 0.0 && ui_b.width < w - 1.0 && (ui_b.height - h).abs() <= 1.0,
+        "the UI did not shrink to the left part",
+    )?;
+    check(
+        got[1..].iter().all(|a| a.x >= ui_b.right() - 0.5),
+        "a panel webview is not right of the UI",
+    )?;
+    check(
+        bar_b.y == 0.0 && (bar_b.right() - w).abs() <= 1.0,
+        "the header strip is not at the top of the panel",
+    )?;
+    check(
+        got[1..]
+            .iter()
+            .all(|a| a.y >= bar_b.bottom() - 0.5 || a == &bar_b),
+        "a page overlaps the header strip",
+    )?;
+    check(disjoint(&got), "panel webviews overlap")?;
+
+    let text = wait_for(
+        bar,
+        "(document.readyState==='complete'&&document.body&&document.body.textContent.trim())||null",
+        Duration::from_secs(10),
+    )
+    .await?;
+    let text = text.as_str().unwrap_or("").replace('\n', " ");
+    println!("SELFTEST panel {mode:?} header strip: {text}");
+    check(
+        text.contains("ปิดแผง"),
+        "no close button in the header strip",
+    )?;
+    for ((head, page), want_h) in tiles.iter().zip(handles) {
+        let got_h = wait_for(
+            page,
+            "document.readyState==='complete'&&document.getElementById('h')&&document.getElementById('h').textContent",
+            Duration::from_secs(10),
+        )
+        .await?;
+        check(
+            got_h.as_str() == Some(want_h),
+            "a panel page shows the wrong channel",
+        )?;
+        if let Some(head) = head {
+            let t = wait_for(
+                head,
+                "(document.readyState==='complete'&&document.body&&document.body.textContent.trim())||null",
+                Duration::from_secs(10),
+            )
+            .await?;
+            check(
+                t.as_str()
+                    .is_some_and(|t| t.contains(&format!("@{want_h}")) && t.contains("รีเฟรช")),
+                "a tile header is missing",
+            )?;
+        }
+    }
+    Ok(views)
+}
+
+async fn panel_checks(app: &AppHandle, shell: &Arc<Shell>) -> Result<(), String> {
+    let window = app.get_window(MAIN_LABEL).ok_or("no main window")?;
+    let ui = app.get_webview(MAIN_LABEL).ok_or("no main webview")?;
+    let scale = window.scale_factor().map_err(|e| e.to_string())?;
+    let (w, h) = monitor::logical_size(&window).ok_or("no window size")?;
+    wait_bounds(&[(&ui, monitor::full(w, h))], scale).await?;
+    println!(
+        "SELFTEST panel closed: window {w}x{h}, ui {}",
+        fmt(&bounds(&ui, scale)?)
+    );
+    // Through window.phang (fresh data: no channels, so nothing opens): the answers keep their shape.
+    eval(
+        &ui,
+        "(window.__mon=null,Promise.all([window.phang.monitorLive('nobody'),window.phang.monitorWall()]).then(r=>window.__mon=r,e=>window.__mon=String(e)),true)",
+    )
+    .await?;
+    let mon = wait_for(&ui, "window.__mon", Duration::from_secs(10)).await?;
+    println!("SELFTEST panel via window.phang (no channels) -> {mon}");
+    check(
+        mon == json!([
+            {"ok": false, "error": "ช่องนี้ไม่ได้อยู่ในรายการที่บัญชีกลางตอบ"},
+            {"ok": false, "error": "ยังไม่มีช่องที่รู้ชื่อ @ บน TikTok ให้ดู"}
+        ]),
+        "monitorLive/monitorWall answers changed",
+    )?;
+    check(
+        lock(&shell.panel).is_none(),
+        "a panel opened without channels",
+    )?;
+    let ch = |name: &str, handle: &str| Channel {
+        name: name.to_string(),
+        handle: handle.to_string(),
+    };
+    // Ignored while the self-test runs (incognito, no proxy).
+    let profile = Profile {
+        key: "monitor".to_string(),
+        proxy: None,
+    };
+
+    // One channel.
+    let n = monitor::show(
+        app,
+        shell,
+        Mode::Single,
+        &[ch("ร้านทดสอบ", "shop.one")],
+        &profile,
+    )?;
+    check(n == 1, "single panel should show one page")?;
+    let (single_id, bar, tiles) =
+        check_panel(app, shell, Mode::Single, &["shop.one"], scale).await?;
+    let page = tiles[0].1.clone();
+    // Asking for the same channel again keeps the page (no reload).
+    monitor::show(
+        app,
+        shell,
+        Mode::Single,
+        &[ch("ร้านทดสอบ", "SHOP.one")],
+        &profile,
+    )?;
+    let again = panel_views(shell).map(|v| v.0);
+    println!("SELFTEST panel same channel again: panel {single_id} -> {again:?}");
+    check(again == Some(single_id), "the same channel was reopened")?;
+
+    // Its pages are as cut off from IPC as the monitor windows were.
+    eval(
+        &page,
+        r#"(()=>{window.__acl={};const T=window.__TAURI_INTERNALS__;
+          const t=(k,p)=>p.then(r=>window.__acl[k]='allowed '+JSON.stringify(r),e=>window.__acl[k]='rejected: '+String(e));
+          if(!T){window.__acl={main:'no ipc',ingest:'no ipc'};return true;}
+          t('main',T.invoke('phang_monitor_wall',{}));
+          t('ingest',T.invoke('phang_ingest_frame',new Uint8Array([1,2,3]),{headers:{'Phang-Kind':'ws'}}));
+          return true;})()"#,
+    )
+    .await?;
+    let acl = wait_for(
+        &page,
+        "window.__acl.main&&window.__acl.ingest&&window.__acl",
+        Duration::from_secs(10),
+    )
+    .await?;
+    println!(
+        "SELFTEST panel page: main command {} / ingest command {}",
+        acl["main"], acl["ingest"]
+    );
+    let blocked = |k: &str| acl[k].as_str().is_some_and(|s| !s.starts_with("allowed"));
+    check(
+        blocked("main") && blocked("ingest"),
+        "a panel page reached a command",
+    )?;
+
+    // The sound link in the header strip mutes the page.
+    let before = eval(&page, "document.getElementById('v').muted").await?;
+    eval(
+        &bar,
+        "(document.querySelector('a[href*=\"/sound\"]').click(),true)",
+    )
+    .await?;
+    let after = wait_for(
+        &page,
+        "document.getElementById('v').muted===true",
+        Duration::from_secs(5),
+    )
+    .await;
+    let label = wait_for(
+        &bar,
+        "document.readyState==='complete'&&document.body.textContent.includes('ฟังเสียง')&&document.body.textContent.trim()",
+        Duration::from_secs(5),
+    )
+    .await;
+    println!(
+        "SELFTEST panel sound link: video muted {before} -> {}, header now {}",
+        after
+            .as_ref()
+            .map(|v| v.to_string())
+            .unwrap_or_else(|e| e.clone()),
+        label
+            .as_ref()
+            .map(|v| v.to_string().replace("\\n", " "))
+            .unwrap_or_else(|e| e.clone())
+    );
+    check(
+        before == json!(false) && after.is_ok() && label.is_ok(),
+        "the sound link did not mute the page",
+    )?;
+
+    // The panel follows the window.
+    window
+        .set_size(LogicalSize::new(1000.0, 700.0))
+        .map_err(|e| e.to_string())?;
+    check_panel(app, shell, Mode::Single, &["shop.one"], scale).await?;
+
+    // The wall replaces the single channel (narrow panel: one column).
+    let wall = [
+        ch("ร้านทดสอบ", "shop.one"),
+        ch("", "shop_two"),
+        ch("ร้านสาม", "shop.three"),
+    ];
+    let n = monitor::show(app, shell, Mode::Wall, &wall, &profile)?;
+    check(n == 3, "wall should show three pages")?;
+    let handles = ["shop.one", "shop_two", "shop.three"];
+    let (wall_id, bar, _) = check_panel(app, shell, Mode::Wall, &handles, scale).await?;
+    let start = Instant::now();
+    while app
+        .get_webview(&format!("panel-{single_id}-page-0"))
+        .is_some()
+    {
+        check(
+            start.elapsed() < Duration::from_secs(5),
+            "the single channel's page was not closed",
+        )?;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    println!("SELFTEST panel replaced: single channel's webviews closed");
+    // Wider window: two columns.
+    window
+        .set_size(LogicalSize::new(1360.0, 860.0))
+        .map_err(|e| e.to_string())?;
+    let (_, _, tiles) = check_panel(app, shell, Mode::Wall, &handles, scale).await?;
+    let x0 = bounds(&tiles[0].1, scale)?.x;
+    let x1 = bounds(&tiles[1].1, scale)?.x;
+    check(x1 > x0, "a wide panel should use two columns")?;
+
+    // "✕ ปิดแผง".
+    eval(
+        &bar,
+        "(document.querySelector('a[href*=\"/close\"]').click(),true)",
+    )
+    .await?;
+    let start = Instant::now();
+    while lock(&shell.panel).is_some() || app.get_webview(&format!("panel-{wall_id}-bar")).is_some()
+    {
+        check(
+            start.elapsed() < Duration::from_secs(5),
+            "the close button did not close the panel",
+        )?;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let (w, h) = monitor::logical_size(&window).ok_or("no window size")?;
+    wait_bounds(&[(&ui, monitor::full(w, h))], scale).await?;
+    let left: Vec<String> = app
+        .webviews()
+        .keys()
+        .filter(|l| l.starts_with("panel-"))
+        .cloned()
+        .collect();
+    println!(
+        "SELFTEST panel closed again: ui {}, panel webviews left = {left:?}",
+        fmt(&bounds(&ui, scale)?)
+    );
+    check(left.is_empty(), "panel webviews left after closing")?;
+    // The UI still works after all that.
+    let keys = eval(&ui, "Object.keys(window.phang).length").await?;
+    check(
+        keys == json!(scripts::SHIM_FUNCTIONS.len()),
+        "window.phang gone",
+    )?;
     Ok(())
 }
