@@ -193,7 +193,7 @@ fn strip_url(
     }
     if close {
         links.push_str(&format!(
-            r#"<a class="close" href="https://{TILE_CMD_HOST}/close">✕ ปิดแผง</a>"#
+            r#"<a href="https://{TILE_CMD_HOST}/zoomout" title="ย่อหน้าไลฟ์">−</a><a href="https://{TILE_CMD_HOST}/zoomin" title="ขยายหน้าไลฟ์">+</a><a href="https://{TILE_CMD_HOST}/wide" title="แผงกว้าง/แคบ">⇔</a><a class="close" href="https://{TILE_CMD_HOST}/close">✕ ปิดแผง</a>"#
         ));
     }
     let html = format!(

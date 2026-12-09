@@ -336,7 +336,7 @@ async fn check_panel(
     let views = panel_views(shell).ok_or("panel not open")?;
     let (_, bar, tiles) = &views;
     check(tiles.len() == handles.len(), "wrong number of panel pages")?;
-    let lay = monitor::layout(w, h, mode, tiles.len());
+    let lay = monitor::layout_with(w, h, mode, tiles.len(), monitor::view());
     let mut want: Vec<(&Webview, Area)> = vec![(&ui, lay.ui), (bar, lay.bar)];
     for ((head, page), r) in tiles.iter().zip(&lay.tiles) {
         if let (Some(head), Some(hr)) = (head, r.head) {

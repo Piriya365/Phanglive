@@ -27,6 +27,12 @@ use crate::scripts::{self, PANEL_BAR, TILE_CMD_HOST, TILE_HEAD};
 pub const MAX_TILES: usize = 16;
 /// Default panel width: this share of the window…
 pub const PANEL_FRACTION: f64 = 0.4;
+/// Share of the window the panel gets after "⇔" (the UI still keeps [`UI_MIN`]).
+pub const PANEL_WIDE_FRACTION: f64 = 0.6;
+/// Zoom limits for the "−"/"+" links, and their step.
+pub const ZOOM_MIN: f64 = 0.3;
+pub const ZOOM_MAX: f64 = 1.5;
+pub const ZOOM_STEP: f64 = 0.1;
 /// …but at least this wide (logical px)…
 pub const PANEL_MIN: f64 = 360.0;
 /// …while the UI keeps at least this much.
@@ -110,18 +116,57 @@ impl Area {
 /// [`PANEL_MIN`], while the UI keeps at least [`UI_MIN`]. A window too narrow for both shares the
 /// width in proportion to the two minimums.
 pub fn split(width: f64) -> (f64, f64) {
+    split_frac(width, PANEL_FRACTION)
+}
+
+/// [`split`] with the panel taking `frac` of the window instead of 40 %.
+pub fn split_frac(width: f64, frac: f64) -> (f64, f64) {
     let w = width.max(0.0).floor();
     let panel = if w >= PANEL_MIN + UI_MIN {
-        (w * PANEL_FRACTION).floor().clamp(PANEL_MIN, w - UI_MIN)
+        (w * frac).floor().clamp(PANEL_MIN, w - UI_MIN)
     } else {
         (w * PANEL_MIN / (PANEL_MIN + UI_MIN)).floor()
     };
     (w - panel, panel)
 }
 
-/// monitor.js zooms small pages out so TikTok still lays them out like a desktop page.
+/// Base zoom of a wall tile `width` wide: small tiles are zoomed out a little so TikTok's page
+/// still fits, but far less than Electron's `width/1100` (which made the panel unreadable). A
+/// single channel uses 1.0 and lets TikTok's own narrow layout fit the panel.
 pub fn zoom_for(width: f64) -> f64 {
-    (width / 1100.0).clamp(0.4, 1.0)
+    (width / 800.0).clamp(0.5, 1.0)
+}
+
+/// The seller's panel settings for this run: wide panel ("⇔") and the "−"/"+" zoom factor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct View {
+    pub wide: bool,
+    pub zoom: f64,
+}
+
+impl View {
+    pub const DEFAULT: View = View {
+        wide: false,
+        zoom: 1.0,
+    };
+
+    /// Apply a header link (`zoomin`, `zoomout`, `wide`); false if `cmd` isn't one of them.
+    pub fn apply(&mut self, cmd: &str) -> bool {
+        match cmd {
+            "zoomin" => self.zoom = ((self.zoom + ZOOM_STEP) * 10.0).round() / 10.0,
+            "zoomout" => self.zoom = ((self.zoom - ZOOM_STEP) * 10.0).round() / 10.0,
+            "wide" => self.wide = !self.wide,
+            _ => return false,
+        }
+        self.zoom = self.zoom.clamp(ZOOM_MIN, ZOOM_MAX);
+        true
+    }
+}
+
+static VIEW: std::sync::Mutex<View> = std::sync::Mutex::new(View::DEFAULT);
+
+pub fn view() -> View {
+    *VIEW.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// What the panel shows.
@@ -160,8 +205,18 @@ pub fn full(width: f64, height: f64) -> Area {
 }
 
 pub fn layout(width: f64, height: f64, mode: Mode, n: usize) -> Layout {
+    layout_with(width, height, mode, n, View::DEFAULT)
+}
+
+/// [`layout`] with the seller's panel settings.
+pub fn layout_with(width: f64, height: f64, mode: Mode, n: usize, v: View) -> Layout {
     let h = height.max(0.0).floor();
-    let (ui_w, panel_w) = split(width);
+    let frac = if v.wide {
+        PANEL_WIDE_FRACTION
+    } else {
+        PANEL_FRACTION
+    };
+    let (ui_w, panel_w) = split_frac(width, frac);
     let bar_h = PANEL_BAR.min(h);
     let body = Area {
         x: ui_w,
@@ -177,10 +232,17 @@ pub fn layout(width: f64, height: f64, mode: Mode, n: usize) -> Layout {
                 height: body.height.max(1.0),
                 ..body
             },
-            zoom: zoom_for(body.width),
+            zoom: 1.0,
         }],
         Mode::Wall => grid(body, n),
     };
+    let tiles = tiles
+        .into_iter()
+        .map(|t| TileArea {
+            zoom: (t.zoom * v.zoom).clamp(ZOOM_MIN, ZOOM_MAX),
+            ..t
+        })
+        .collect();
     Layout {
         ui: Area {
             x: 0.0,
@@ -412,7 +474,7 @@ pub fn show(
         return Ok(1);
     }
     let id = shell.next_label.fetch_add(1, Ordering::SeqCst);
-    let lay = layout(w, h, mode, list.len());
+    let lay = layout_with(w, h, mode, list.len(), view());
     let test_page = shell.panel_test_page.clone();
     // One channel plays with sound (like its own window did); the wall starts muted.
     let sound = mode == Mode::Single;
@@ -587,7 +649,7 @@ pub fn place(app: &AppHandle, shell: &Shell, w: f64, h: f64) {
         }
         return;
     };
-    let lay = layout(w, h, mode, tiles.len());
+    let lay = layout_with(w, h, mode, tiles.len(), view());
     if let Some(ui) = ui {
         let _ = ui.set_bounds(lay.ui.rect());
     }
@@ -612,6 +674,10 @@ async fn panel_command(
 ) {
     if cmd == "close" {
         close_panel(app, shell, panel_id);
+        return;
+    }
+    if VIEW.lock().unwrap_or_else(|e| e.into_inner()).apply(cmd) {
+        relayout(app, shell);
         return;
     }
     let Some(idx) = idx else {
@@ -732,7 +798,8 @@ mod tests {
                 height: 860.0 - PANEL_BAR
             }
         );
-        assert!((t.zoom - 544.0 / 1100.0).abs() < 1e-9);
+        // A single channel isn't zoomed: TikTok's own narrow layout fits the panel.
+        assert_eq!(t.zoom, 1.0);
         no_overlap(&[l.ui, l.bar, t.page]);
         assert_eq!(t.page.right(), 1360.0);
         assert_eq!(t.page.bottom(), 860.0);
@@ -751,7 +818,8 @@ mod tests {
         assert_eq!(t[2].head.unwrap().y, PANEL_BAR + 414.0);
         assert_eq!(t[0].page.width, 270.0);
         assert_eq!(t[0].page.y, PANEL_BAR + TILE_HEAD);
-        assert_eq!(t[0].zoom, 0.4);
+        // 270 px tiles: 270/800 is below the floor, so 0.5.
+        assert_eq!(t[0].zoom, 0.5);
         // Narrow panel: one column.
         let l = layout(1000.0, 700.0, Mode::Wall, 3);
         let xs: Vec<f64> = l.tiles.iter().map(|t| t.page.x).collect();
@@ -762,6 +830,61 @@ mod tests {
         assert_eq!(l.tiles[0].page.width, 1200.0);
         assert_eq!(l.tiles[0].zoom, 1.0);
         assert!(layout(1360.0, 860.0, Mode::Wall, 0).tiles.is_empty());
+    }
+
+    #[test]
+    fn view_links_zoom_and_widen() {
+        let mut v = View::DEFAULT;
+        assert!(v.apply("zoomout"));
+        assert_eq!(v.zoom, 0.9);
+        for _ in 0..20 {
+            v.apply("zoomout");
+        }
+        assert_eq!(v.zoom, ZOOM_MIN);
+        for _ in 0..30 {
+            v.apply("zoomin");
+        }
+        assert_eq!(v.zoom, ZOOM_MAX);
+        assert!(!v.wide);
+        assert!(v.apply("wide"));
+        assert!(v.wide);
+        assert!(!v.apply("sound"));
+        // Wide: 60 % of 1360 is 816, the UI keeps its 560 minimum: 800 for the panel.
+        let l = layout_with(
+            1360.0,
+            860.0,
+            Mode::Single,
+            1,
+            View {
+                wide: true,
+                zoom: 0.8,
+            },
+        );
+        assert_eq!((l.ui.width, l.bar.width), (560.0, 800.0));
+        assert!((l.tiles[0].zoom - 0.8).abs() < 1e-9);
+        let l = layout_with(
+            2000.0,
+            900.0,
+            Mode::Single,
+            1,
+            View {
+                wide: true,
+                zoom: 1.0,
+            },
+        );
+        assert_eq!((l.ui.width, l.bar.width), (800.0, 1200.0));
+        // The wall's base zoom is scaled too, within the limits.
+        let l = layout_with(
+            1360.0,
+            860.0,
+            Mode::Wall,
+            3,
+            View {
+                wide: false,
+                zoom: 0.5,
+            },
+        );
+        assert!((l.tiles[0].zoom - ZOOM_MIN).abs() < 1e-9);
     }
 
     #[test]
@@ -783,7 +906,7 @@ mod tests {
                     assert!(head.x >= l.bar.x && t.page.right() <= l.bar.right() + 1e-9);
                     assert!(t.page.bottom() <= h.floor().max(PANEL_BAR + TILE_HEAD + 1.0));
                     assert!(t.page.width >= 1.0 && t.page.height >= 1.0);
-                    assert!((0.4..=1.0).contains(&t.zoom));
+                    assert!((0.5..=1.0).contains(&t.zoom));
                     all.push(head);
                     all.push(t.page);
                 }
