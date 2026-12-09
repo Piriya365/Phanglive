@@ -191,3 +191,20 @@ pub async fn set_ghost<R: Runtime>(webview: &Webview<R>, on: bool) -> Result<boo
     })
     .await
 }
+
+/// How much of the window's top the title bar covers in the coordinates child webviews are
+/// placed in (frame height minus `contentLayoutRect` height). Tauri lays child webviews out from
+/// the top of the frame on macOS, so without this the title bar hides their top ~28 px.
+pub async fn content_top_inset<R: Runtime>(webview: &Webview<R>) -> Result<f64, String> {
+    on_main(webview, move |pw, tx: Reply<f64>| {
+        let r = parts(&pw).map(|(_, win)| {
+            win.map_or(0.0, |w| {
+                let frame = w.frame();
+                let content = w.contentLayoutRect();
+                (frame.size.height - content.size.height).max(0.0)
+            })
+        });
+        let _ = tx.send(r);
+    })
+    .await
+}

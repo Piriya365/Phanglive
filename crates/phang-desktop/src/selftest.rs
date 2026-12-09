@@ -336,7 +336,7 @@ async fn check_panel(
     let views = panel_views(shell).ok_or("panel not open")?;
     let (_, bar, tiles) = &views;
     check(tiles.len() == handles.len(), "wrong number of panel pages")?;
-    let lay = monitor::layout_with(w, h, mode, tiles.len(), monitor::view());
+    let lay = monitor::placed(w, h, mode, tiles.len());
     let mut want: Vec<(&Webview, Area)> = vec![(&ui, lay.ui), (bar, lay.bar)];
     for ((head, page), r) in tiles.iter().zip(&lay.tiles) {
         if let (Some(head), Some(hr)) = (head, r.head) {
@@ -360,7 +360,7 @@ async fn check_panel(
         println!("SELFTEST panel {mode:?}   {} {}", v.label(), fmt(b));
     }
     check(
-        ui_b.x == 0.0 && ui_b.width < w - 1.0 && (ui_b.height - h).abs() <= 1.0,
+        ui_b.x == 0.0 && ui_b.width < w - 1.0 && (ui_b.bottom() - h).abs() <= 1.0,
         "the UI did not shrink to the left part",
     )?;
     check(
@@ -368,7 +368,7 @@ async fn check_panel(
         "a panel webview is not right of the UI",
     )?;
     check(
-        bar_b.y == 0.0 && (bar_b.right() - w).abs() <= 1.0,
+        (bar_b.y - monitor::top_inset()).abs() <= 1.0 && (bar_b.right() - w).abs() <= 1.0,
         "the header strip is not at the top of the panel",
     )?;
     check(
@@ -424,7 +424,7 @@ async fn panel_checks(app: &AppHandle, shell: &Arc<Shell>) -> Result<(), String>
     let ui = app.get_webview(MAIN_LABEL).ok_or("no main webview")?;
     let scale = window.scale_factor().map_err(|e| e.to_string())?;
     let (w, h) = monitor::logical_size(&window).ok_or("no window size")?;
-    wait_bounds(&[(&ui, monitor::full(w, h))], scale).await?;
+    wait_bounds(&[(&ui, monitor::placed_full(w, h))], scale).await?;
     println!(
         "SELFTEST panel closed: window {w}x{h}, ui {}",
         fmt(&bounds(&ui, scale)?)
@@ -597,7 +597,7 @@ async fn panel_checks(app: &AppHandle, shell: &Arc<Shell>) -> Result<(), String>
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     let (w, h) = monitor::logical_size(&window).ok_or("no window size")?;
-    wait_bounds(&[(&ui, monitor::full(w, h))], scale).await?;
+    wait_bounds(&[(&ui, monitor::placed_full(w, h))], scale).await?;
     let left: Vec<String> = app
         .webviews()
         .keys()

@@ -148,6 +148,12 @@ pub async fn set_ghost<R: Runtime>(webview: &Webview<R>, on: bool) -> Result<boo
     native::set_ghost(webview, on).await
 }
 
+/// Height of the window top that the title bar covers in child-webview coordinates (macOS);
+/// 0 where child webviews already start below it.
+pub async fn content_top_inset<R: Runtime>(webview: &Webview<R>) -> Result<f64, String> {
+    native::content_top_inset(webview).await
+}
+
 pub async fn set_muted<R: Runtime>(webview: &Webview<R>, muted: bool) -> Result<bool, String> {
     native::set_muted(webview, muted).await
 }

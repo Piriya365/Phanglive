@@ -188,6 +188,12 @@ fn setup(app: &mut tauri::App, selftest: Option<String>) -> Result<(), Box<dyn s
                     let l = size.to_logical::<f64>(scale);
                     monitor::place(&app, &shell, l.width, l.height);
                 }
+                // Full screen hides the title bar: measure its inset again.
+                let app = app.clone();
+                let shell = Arc::clone(&shell);
+                tauri::async_runtime::spawn(async move {
+                    monitor::measure_top_inset(&app, &shell).await
+                });
             }
             WindowEvent::ScaleFactorChanged {
                 scale_factor,
@@ -199,6 +205,11 @@ fn setup(app: &mut tauri::App, selftest: Option<String>) -> Result<(), Box<dyn s
             }
             _ => {}
         });
+    }
+    {
+        let app = handle.clone();
+        let shell = Arc::clone(&shell);
+        tauri::async_runtime::spawn(async move { monitor::measure_top_inset(&app, &shell).await });
     }
     match selftest {
         Some(url) => {

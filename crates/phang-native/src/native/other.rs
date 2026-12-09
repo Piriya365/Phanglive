@@ -28,3 +28,8 @@ pub async fn set_muted<R: Runtime>(_webview: &Webview<R>, _muted: bool) -> Resul
 pub async fn set_ghost<R: Runtime>(_webview: &Webview<R>, _on: bool) -> Result<bool, String> {
     Ok(false)
 }
+
+/// Child webviews start below the title bar here: nothing to add.
+pub async fn content_top_inset<R: Runtime>(_webview: &Webview<R>) -> Result<f64, String> {
+    Ok(0.0)
+}

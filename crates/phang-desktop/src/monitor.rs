@@ -165,6 +165,51 @@ impl View {
 
 static VIEW: std::sync::Mutex<View> = std::sync::Mutex::new(View::DEFAULT);
 
+/// Title bar height to keep clear at the top (macOS lays child webviews out from the top of the
+/// frame), as f64 bits; measured by [`measure_top_inset`].
+static TOP_INSET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn top_inset() -> f64 {
+    f64::from_bits(TOP_INSET.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Measure the title bar inset through the UI webview and lay out again if it changed (at start,
+/// and after resizes such as entering or leaving full screen, where it changes).
+pub async fn measure_top_inset(app: &AppHandle, shell: &Shell) {
+    let Some(ui) = app.get_webview(MAIN_LABEL) else {
+        return;
+    };
+    if let Ok(v) = phang_native::content_top_inset(&ui).await {
+        let old = TOP_INSET.swap(v.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        if f64::from_bits(old) != v {
+            relayout(app, shell);
+        }
+    }
+}
+
+/// The UI alone, below the title bar inset.
+pub fn placed_full(width: f64, height: f64) -> Area {
+    let dy = top_inset();
+    let mut a = full(width, (height - dy).max(1.0));
+    a.y = dy;
+    a
+}
+
+/// [`layout_with`] for the window's usable area: below the title bar inset.
+pub fn placed(width: f64, height: f64, mode: Mode, n: usize) -> Layout {
+    let dy = top_inset();
+    let mut l = layout_with(width, (height - dy).max(1.0), mode, n, view());
+    l.ui.y += dy;
+    l.bar.y += dy;
+    for t in &mut l.tiles {
+        if let Some(h) = t.head.as_mut() {
+            h.y += dy;
+        }
+        t.page.y += dy;
+    }
+    l
+}
+
 pub fn view() -> View {
     *VIEW.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -474,7 +519,7 @@ pub fn show(
         return Ok(1);
     }
     let id = shell.next_label.fetch_add(1, Ordering::SeqCst);
-    let lay = layout_with(w, h, mode, list.len(), view());
+    let lay = placed(w, h, mode, list.len());
     let test_page = shell.panel_test_page.clone();
     // One channel plays with sound (like its own window did); the wall starts muted.
     let sound = mode == Mode::Single;
@@ -645,11 +690,11 @@ pub fn place(app: &AppHandle, shell: &Shell, w: f64, h: f64) {
     let ui = app.get_webview(MAIN_LABEL);
     let Some((mode, bar, tiles)) = views else {
         if let Some(ui) = ui {
-            let _ = ui.set_bounds(full(w, h).rect());
+            let _ = ui.set_bounds(placed_full(w, h).rect());
         }
         return;
     };
-    let lay = layout_with(w, h, mode, tiles.len(), view());
+    let lay = placed(w, h, mode, tiles.len());
     if let Some(ui) = ui {
         let _ = ui.set_bounds(lay.ui.rect());
     }
