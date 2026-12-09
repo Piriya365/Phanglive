@@ -4,7 +4,9 @@
 //!
 //! Compatibility rules (rollback to the Go binary must keep working):
 //! - [`SCHEMA`] and [`MIGRATIONS`] are Go's SQL byte for byte, run in the same order.
-//! - No `PRAGMA user_version` and no other schema change.
+//! - No `PRAGMA user_version` and no other schema change, except
+//!   [`LEGACY_TABLE_CHECKS`]: old-layout tables are renamed `legacy_*` so the current ones
+//!   get created (Go then works on the same file too).
 //! - One connection, like Go's `db.SetMaxOpenConns(1)`: every query is serialised.
 
 use std::path::{Path, PathBuf};
@@ -152,6 +154,73 @@ pub struct Db {
     conn: Mutex<Connection>,
     path: PathBuf,
     migration_errors: Vec<String>,
+    legacy_renamed: Vec<(String, String)>,
+}
+
+/// Tables the app before 2026-11 created under the same names with a different layout,
+/// with a column the current layout has and the old one lacks. `CREATE TABLE IF NOT EXISTS`
+/// skips them, so every query on them fails (Go has the same problem).
+pub const LEGACY_TABLE_CHECKS: [(&str, &str); 2] = [
+    ("playlist_items", "playlist_id"),
+    ("sessions", "account_id"),
+];
+
+/// Move old-layout tables aside as `legacy_<name>` (keeping their rows) so [`SCHEMA`]
+/// creates the current ones. `legacy_alter_table` stops SQLite from rewriting other tables'
+/// `REFERENCES <name>` to the renamed table (only when `foreign_keys` is off, so it is
+/// switched off for the rename), so they point at the new one. Go runs the same
+/// `CREATE TABLE IF NOT EXISTS`, so rolling back to the Go binary sees the fixed layout.
+fn repair_legacy_tables(conn: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
+    let mut stale = Vec::new();
+    for (table, column) in LEGACY_TABLE_CHECKS {
+        let exists: bool = conn.query_row(
+            "SELECT COUNT(*) > 0 FROM sqlite_master WHERE type='table' AND name=?1",
+            [table],
+            |r| r.get(0),
+        )?;
+        if !exists {
+            continue;
+        }
+        let has_column: bool = conn.query_row(
+            "SELECT COUNT(*) > 0 FROM pragma_table_info(?1) WHERE name=?2",
+            [table, column],
+            |r| r.get(0),
+        )?;
+        if !has_column {
+            stale.push(table);
+        }
+    }
+    if stale.is_empty() {
+        return Ok(Vec::new());
+    }
+    const RESTORE: &str = "{end}; PRAGMA legacy_alter_table=OFF; PRAGMA foreign_keys(1)";
+    let mut renamed = Vec::new();
+    conn.execute_batch("PRAGMA foreign_keys=OFF; PRAGMA legacy_alter_table=ON; BEGIN IMMEDIATE")?;
+    let result = (|| {
+        for table in stale {
+            let mut target = format!("legacy_{table}");
+            let mut n = 2;
+            while conn.query_row(
+                "SELECT COUNT(*) > 0 FROM sqlite_master WHERE name=?1",
+                [&target],
+                |r| r.get::<_, bool>(0),
+            )? {
+                target = format!("legacy_{table}_{n}");
+                n += 1;
+            }
+            conn.execute_batch(&format!("ALTER TABLE \"{table}\" RENAME TO \"{target}\""))?;
+            renamed.push((table.to_string(), target));
+        }
+        Ok(())
+    })();
+    match result {
+        Ok(()) => conn.execute_batch(RESTORE.replace("{end}", "COMMIT").as_str())?,
+        Err(e) => {
+            let _ = conn.execute_batch(RESTORE.replace("{end}", "ROLLBACK").as_str());
+            return Err(e);
+        }
+    }
+    Ok(renamed)
 }
 
 impl Db {
@@ -163,6 +232,7 @@ impl Db {
         for p in PRAGMAS {
             run_pragma(&conn, p)?;
         }
+        let legacy_renamed = repair_legacy_tables(&conn)?;
         conn.execute_batch(SCHEMA)?;
         let mut migration_errors = Vec::new();
         for stmt in MIGRATIONS {
@@ -179,7 +249,14 @@ impl Db {
             conn: Mutex::new(conn),
             path,
             migration_errors,
+            legacy_renamed,
         })
+    }
+
+    /// Tables [`Db::open`] moved aside because they had a pre-2026-11 layout, as
+    /// `(old name, new name)`. Empty on a healthy database.
+    pub fn legacy_renamed(&self) -> &[(String, String)] {
+        &self.legacy_renamed
     }
 
     /// The file this database was opened from.
@@ -471,5 +548,90 @@ mod tests {
         db.set_setting("k", "v").unwrap();
         db.checkpoint_truncate().unwrap();
         assert_eq!(db.get_setting("k"), "v");
+    }
+
+    fn columns(c: &Connection, table: &str) -> Vec<String> {
+        let mut st = c.prepare("SELECT name FROM pragma_table_info(?1)").unwrap();
+        st.query_map([table], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    #[test]
+    fn legacy_tables_renamed_and_rows_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("phanglive.db");
+        {
+            // The pre-2026-11 app's layout for these two names, plus a current pin_cues
+            // that references playlist_items.
+            let c = Connection::open(&p).unwrap();
+            c.execute_batch(
+                "CREATE TABLE clips (id TEXT PRIMARY KEY);
+                 INSERT INTO clips VALUES ('c1');
+                 CREATE TABLE playlist_items (position INTEGER PRIMARY KEY, clip_id TEXT NOT NULL REFERENCES clips(id) ON DELETE CASCADE);
+                 INSERT INTO playlist_items VALUES (1,'c1');
+                 CREATE TABLE sessions (id TEXT PRIMARY KEY, started_at TEXT, ended_at TEXT, end_reason TEXT);
+                 INSERT INTO sessions VALUES ('s1','a','b','c'),('s2','a','b','c');
+                 CREATE TABLE legacy_sessions (x);
+                 CREATE TABLE pin_cues (id TEXT PRIMARY KEY, item_id TEXT NOT NULL REFERENCES playlist_items(id) ON DELETE CASCADE, product TEXT NOT NULL, offset_seconds INTEGER NOT NULL, duration_seconds INTEGER NOT NULL DEFAULT 0);",
+            )
+            .unwrap();
+        }
+        let db = Db::open(&p).unwrap();
+        assert_eq!(
+            db.legacy_renamed(),
+            &[
+                (
+                    "playlist_items".to_string(),
+                    "legacy_playlist_items".to_string()
+                ),
+                ("sessions".to_string(), "legacy_sessions_2".to_string()),
+            ]
+        );
+        let c = db.conn();
+        assert_eq!(
+            columns(&c, "playlist_items"),
+            ["id", "playlist_id", "video_id", "position"]
+        );
+        assert!(columns(&c, "sessions").contains(&"account_id".to_string()));
+        assert!(columns(&c, "sessions").contains(&"gmv".to_string()));
+        let n: i64 = c
+            .query_row("SELECT COUNT(*) FROM legacy_playlist_items", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        let m: i64 = c
+            .query_row("SELECT COUNT(*) FROM legacy_sessions_2", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!((n, m), (1, 2));
+        let pin_sql: String = c
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE name='pin_cues'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(
+            pin_sql.contains("REFERENCES playlist_items(id)"),
+            "{pin_sql}"
+        );
+        let legacy_alter: i64 = c
+            .query_row("PRAGMA legacy_alter_table", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(legacy_alter, 0);
+        let fk: i64 = c
+            .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(fk, 1);
+        // The new tables work: the query behind GET /api/videos runs.
+        c.execute_batch(
+            "SELECT (SELECT COUNT(DISTINCT playlist_id) FROM playlist_items i WHERE i.video_id=v.id) FROM videos v",
+        )
+        .unwrap();
+        drop(c);
+        drop(db);
+        // Second open: nothing left to rename.
+        assert!(Db::open(&p).unwrap().legacy_renamed().is_empty());
     }
 }

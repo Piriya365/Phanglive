@@ -81,6 +81,10 @@ pub async fn run(cfg: Config) {
         Ok(c) => c,
         Err(e) => fatal(&e.to_string()),
     };
+    for (from, to) in db.legacy_renamed() {
+        eprintln!("db: old-layout table {from} renamed to {to}");
+        let _ = db.audit("db.legacy_table", &format!("{from} -> {to}"));
+    }
     let _ = db.close_stale_sessions();
     let app = App::new(
         db,
