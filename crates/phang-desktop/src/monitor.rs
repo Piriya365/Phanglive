@@ -169,6 +169,15 @@ static VIEW: std::sync::Mutex<View> = std::sync::Mutex::new(View::DEFAULT);
 /// frame), as f64 bits; measured by [`measure_top_inset`].
 static TOP_INSET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// The panel strip's controls as the seller last set them.
+fn controls() -> scripts::PanelControls {
+    let v = view();
+    scripts::PanelControls {
+        zoom_percent: (v.zoom * 100.0).round() as u32,
+        wide: v.wide,
+    }
+}
+
 pub fn top_inset() -> f64 {
     f64::from_bits(TOP_INSET.load(std::sync::atomic::Ordering::Relaxed))
 }
@@ -452,8 +461,10 @@ pub fn logical_size(w: &Window) -> Option<(f64, f64)> {
 
 fn bar_url(mode: Mode, tiles: &[Tile]) -> String {
     match (mode, tiles.first()) {
-        (Mode::Single, Some(t)) => scripts::panel_bar_single_url(&t.name, &t.handle, t.sound),
-        _ => scripts::panel_bar_wall_url(tiles.len()),
+        (Mode::Single, Some(t)) => {
+            scripts::panel_bar_single_url(&t.name, &t.handle, t.sound, controls())
+        }
+        _ => scripts::panel_bar_wall_url(tiles.len(), controls()),
     }
 }
 
@@ -723,6 +734,15 @@ async fn panel_command(
     }
     if VIEW.lock().unwrap_or_else(|e| e.into_inner()).apply(cmd) {
         relayout(app, shell);
+        let bar = lock(&shell.panel)
+            .as_ref()
+            .filter(|p| p.id == panel_id)
+            .map(|p| (p.bar.clone(), bar_url(p.mode, &p.tiles)));
+        if let Some((bar, u)) = bar
+            && let Ok(u) = Url::parse(&u)
+        {
+            let _ = bar.navigate(u);
+        }
         return;
     }
     let Some(idx) = idx else {

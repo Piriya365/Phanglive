@@ -169,40 +169,109 @@ fn esc(s: &str) -> String {
         .collect()
 }
 
-/// A header strip as a `data:` URL: a title, a grey sub-title, then on the right the tile's
-/// sound/reload links (`tile = Some((index, sound on))`) and/or the panel's close link. The links
-/// go to `https://tile.invalid/<cmd>[?i=<n>]` (Electron used `#sound`/`#reload`; hash changes
-/// don't reach Tauri's navigation hook), which the app catches and cancels.
+/// Line icons (Lucide, ISC licence) for the header strips: 16 px, drawn in the text colour.
+fn icon(paths: &str) -> String {
+    format!(
+        r#"<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{paths}</svg>"#
+    )
+}
+
+const ICON_SOUND_ON: &str = r#"<path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>"#;
+const ICON_SOUND_OFF: &str =
+    r#"<path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="m22 9-6 6"/><path d="m16 9 6 6"/>"#;
+const ICON_RELOAD: &str =
+    r#"<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>"#;
+const ICON_MINUS: &str = r#"<path d="M5 12h14"/>"#;
+const ICON_PLUS: &str = r#"<path d="M5 12h14"/><path d="M12 5v14"/>"#;
+const ICON_WIDEN: &str =
+    r#"<path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/>"#;
+const ICON_NARROW: &str =
+    r#"<path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="M14 10l7-7"/><path d="M3 21l7-7"/>"#;
+const ICON_CLOSE: &str = r#"<path d="M18 6 6 18"/><path d="m6 6 12 12"/>"#;
+
+/// One toolbar button: an icon link to `https://tile.invalid/<cmd>`, with a tooltip and a
+/// hidden text label (screen readers, and the self-test reads the strip's text).
+fn tool(cmd: &str, label: &str, icon_paths: &str, class: &str) -> String {
+    format!(
+        r#"<a class="{class}" href="https://{TILE_CMD_HOST}/{cmd}" title="{label}">{}<span class="sr">{label}</span></a>"#,
+        icon(icon_paths)
+    )
+}
+
+/// The panel-level controls in its own strip: zoom percentage and whether the panel is wide.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PanelControls {
+    pub zoom_percent: u32,
+    pub wide: bool,
+}
+
+/// A header strip as a `data:` URL: a title and a grey sub-title on the left, a toolbar on the
+/// right: the tile's sound/reload buttons (`tile = Some((index, sound on))`) and, for the panel's
+/// own strip, zoom −/%/+, wide/narrow and close. The links go to `https://tile.invalid/<cmd>[?i=n]`
+/// (hash changes don't reach Tauri's navigation hook), which the app catches and cancels.
 fn strip_url(
     height: f64,
     title: &str,
     sub: &str,
     tile: Option<(usize, bool)>,
-    close: bool,
+    panel: Option<PanelControls>,
 ) -> String {
-    let mut links = String::new();
+    let mut tools = String::new();
     if let Some((index, sound)) = tile {
-        links.push_str(&format!(
-            r#"<a href="https://{TILE_CMD_HOST}/sound?i={index}">{}</a><a href="https://{TILE_CMD_HOST}/reload?i={index}">↻ รีเฟรช</a>"#,
-            if sound {
-                "🔊 ปิดเสียง"
-            } else {
-                "🔇 ฟังเสียง"
-            },
+        tools.push_str(&if sound {
+            tool(&format!("sound?i={index}"), "ปิดเสียง", ICON_SOUND_ON, "on")
+        } else {
+            tool(&format!("sound?i={index}"), "ฟังเสียง", ICON_SOUND_OFF, "")
+        });
+        tools.push_str(&tool(
+            &format!("reload?i={index}"),
+            "รีเฟรช",
+            ICON_RELOAD,
+            "",
         ));
     }
-    if close {
-        links.push_str(&format!(
-            r#"<a href="https://{TILE_CMD_HOST}/zoomout" title="ย่อหน้าไลฟ์">−</a><a href="https://{TILE_CMD_HOST}/zoomin" title="ขยายหน้าไลฟ์">+</a><a href="https://{TILE_CMD_HOST}/wide" title="แผงกว้าง/แคบ">⇔</a><a class="close" href="https://{TILE_CMD_HOST}/close">✕ ปิดแผง</a>"#
+    if let Some(p) = panel {
+        if !tools.is_empty() {
+            tools.push_str(r#"<span class="sep"></span>"#);
+        }
+        tools.push_str(&format!(
+            r#"<span class="seg">{}<span class="pct" title="ขนาดหน้าไลฟ์">{}%</span>{}</span>"#,
+            tool("zoomout", "ย่อ", ICON_MINUS, ""),
+            p.zoom_percent,
+            tool("zoomin", "ขยาย", ICON_PLUS, ""),
         ));
+        tools.push_str(&if p.wide {
+            tool("wide", "แผงแคบลง", ICON_NARROW, "")
+        } else {
+            tool("wide", "แผงกว้างขึ้น", ICON_WIDEN, "")
+        });
+        tools.push_str(r#"<span class="sep"></span>"#);
+        tools.push_str(&tool("close", "ปิดแผง", ICON_CLOSE, "close"));
     }
+    let sub = if sub.is_empty() {
+        String::new()
+    } else {
+        format!(r#"<span class="sub">{}</span>"#, esc(sub))
+    };
     let html = format!(
         r#"<!doctype html><meta charset="utf-8"><style>
-      body{{margin:0;height:{height}px;display:flex;align-items:center;gap:10px;padding:0 10px;background:#111827;color:#e5e7eb;font:13px -apple-system,'IBM Plex Sans Thai',sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none}}
-      b{{color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}span{{color:#9ca3af;white-space:nowrap}}a{{color:#fdba74;text-decoration:none;white-space:nowrap}}a:first-of-type{{margin-left:auto}}a+a{{margin-left:12px}}a.close{{color:#fca5a5}}
-    </style><b>{title}</b><span>{sub}</span>{links}"#,
+      *{{box-sizing:border-box}}
+      body{{margin:0;height:{height}px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 6px 0 12px;background:#fff;border-bottom:1px solid #e3e8f0;color:#0f172a;font:500 13px -apple-system,BlinkMacSystemFont,"Segoe UI","IBM Plex Sans Thai",Thonburi,sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none;cursor:default}}
+      .t{{display:flex;align-items:baseline;gap:6px;min-width:0}}
+      b{{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
+      .sub{{color:#64748b;font-weight:400;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
+      .tools{{display:flex;align-items:center;gap:2px;flex:none}}
+      a{{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:6px;color:#64748b;text-decoration:none;cursor:pointer}}
+      a:hover{{background:#f1f5f9;color:#0f172a}}
+      a.on{{color:#e5571a}}
+      a.close:hover{{background:#fdecec;color:#dc2626}}
+      .sep{{width:1px;height:16px;background:#e3e8f0;margin:0 6px}}
+      .seg{{display:inline-flex;align-items:center;height:26px;border:1px solid #e3e8f0;border-radius:7px;margin-right:2px}}
+      .seg a{{width:24px;height:24px;border-radius:5px}}
+      .pct{{min-width:40px;text-align:center;font-size:12px;color:#334155;font-variant-numeric:tabular-nums}}
+      .sr{{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}}
+    </style><div class="t"><b>{title}</b>{sub}</div><div class="tools">{tools}</div>"#,
         title = esc(title),
-        sub = esc(sub),
     );
     format!(
         "data:text/html;charset=utf-8,{}",
@@ -225,29 +294,29 @@ pub fn tile_head_url(index: usize, name: &str, handle: &str, sound: bool) -> Str
         &channel_title(name, handle),
         &format!("@{handle}"),
         Some((index, sound)),
-        false,
+        None,
     )
 }
 
-/// The panel's header strip for one channel: like a tile header, plus the close link.
-pub fn panel_bar_single_url(name: &str, handle: &str, sound: bool) -> String {
+/// The panel's header strip for one channel: like a tile header, plus the panel controls.
+pub fn panel_bar_single_url(name: &str, handle: &str, sound: bool, c: PanelControls) -> String {
     strip_url(
         PANEL_BAR,
         &channel_title(name, handle),
         &format!("@{handle}"),
         Some((0, sound)),
-        true,
+        Some(c),
     )
 }
 
-/// The panel's header strip for the wall: its title and the close link.
-pub fn panel_bar_wall_url(count: usize) -> String {
+/// The panel's header strip for the wall: its title and the panel controls.
+pub fn panel_bar_wall_url(count: usize, c: PanelControls) -> String {
     strip_url(
         PANEL_BAR,
-        &format!("จอไลฟ์รวม — {count} ช่อง"),
-        "",
+        "จอไลฟ์รวม",
+        &format!("{count} ช่อง"),
         None,
-        true,
+        Some(c),
     )
 }
 
@@ -292,15 +361,39 @@ mod tests {
     #[test]
     fn panel_bars() {
         let enc = crate::ids::encode_uri_component;
-        let one = panel_bar_single_url("ร้าน", "shop", true);
+        let c = PanelControls {
+            zoom_percent: 100,
+            wide: false,
+        };
+        let one = panel_bar_single_url("ร้าน", "shop", true, c);
         assert!(one.contains(&enc("https://tile.invalid/sound?i=0")));
         assert!(one.contains(&enc("https://tile.invalid/reload?i=0")));
         assert!(one.contains(&enc("https://tile.invalid/close")));
         assert!(one.contains(&enc("ปิดแผง")));
-        assert!(one.contains(&enc("🔊 ปิดเสียง")));
+        assert!(one.contains(&enc("ปิดเสียง")));
         assert!(one.contains(&enc("height:32px")));
-        let wall = panel_bar_wall_url(3);
-        assert!(wall.contains(&enc("จอไลฟ์รวม — 3 ช่อง")));
+        assert!(one.contains(&enc("100%")));
+        assert!(one.contains(&enc("https://tile.invalid/zoomin")));
+        assert!(one.contains(&enc("https://tile.invalid/zoomout")));
+        assert!(one.contains(&enc("แผงกว้างขึ้น")));
+        // No emoji in the strips any more: line icons only.
+        assert!(!one.contains(&enc("🔊")) && !one.contains(&enc("✕")));
+        let wide = panel_bar_single_url(
+            "ร้าน",
+            "shop",
+            false,
+            PanelControls {
+                zoom_percent: 80,
+                wide: true,
+            },
+        );
+        assert!(
+            wide.contains(&enc("80%"))
+                && wide.contains(&enc("แผงแคบลง"))
+                && wide.contains(&enc("ฟังเสียง"))
+        );
+        let wall = panel_bar_wall_url(3, c);
+        assert!(wall.contains(&enc("จอไลฟ์รวม")) && wall.contains(&enc("3 ช่อง")));
         assert!(wall.contains(&enc("https://tile.invalid/close")));
         assert!(!wall.contains("sound"));
         assert!(url::Url::parse(&wall).is_ok());
