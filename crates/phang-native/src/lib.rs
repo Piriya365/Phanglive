@@ -142,6 +142,12 @@ pub async fn type_comment<R: Runtime>(webview: &Webview<R>, text: &str) -> Resul
 
 /// Mutes the page's audio natively where the OS allows it (WebView2 `IsMuted`). Returns
 /// `Ok(false)` where there is no native switch (WKWebView): use a page script there.
+/// Hide a window from the seller without the page counting as hidden (macOS). Returns whether
+/// this platform did it; elsewhere the caller parks the window off-screen.
+pub async fn set_ghost<R: Runtime>(webview: &Webview<R>, on: bool) -> Result<bool, String> {
+    native::set_ghost(webview, on).await
+}
+
 pub async fn set_muted<R: Runtime>(webview: &Webview<R>, muted: bool) -> Result<bool, String> {
     native::set_muted(webview, muted).await
 }

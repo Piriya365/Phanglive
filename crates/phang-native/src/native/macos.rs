@@ -162,3 +162,32 @@ pub async fn press_enter<R: Runtime>(webview: &Webview<R>) -> Result<(), String>
 pub async fn set_muted<R: Runtime>(_webview: &Webview<R>, _muted: bool) -> Result<bool, String> {
     Ok(false)
 }
+
+/// Make the window invisible to the seller but still "on screen" for WebKit: fully transparent,
+/// clicks pass through, behind other windows, left out of window cycling. A hidden (ordered-out)
+/// window's page is `document.hidden` and throttled; a ghost window's page is not.
+pub async fn set_ghost<R: Runtime>(webview: &Webview<R>, on: bool) -> Result<bool, String> {
+    on_main(webview, move |pw, tx: Reply<bool>| {
+        let r = parts(&pw).map(|(_, win)| {
+            let Some(win) = win else {
+                return false;
+            };
+            let alpha: f64 = if on { 0.0 } else { 1.0 };
+            // NSWindowCollectionBehaviorIgnoresCycle (1 << 6) | Transient (1 << 3).
+            let behavior: usize = if on { (1 << 6) | (1 << 3) } else { 0 };
+            // SAFETY: valid NSWindow on the main thread (see `parts`); these setters take plain
+            // values and return void.
+            unsafe {
+                let _: () = msg_send![win, setAlphaValue: alpha];
+                let _: () = msg_send![win, setIgnoresMouseEvents: Bool::new(on)];
+                let _: () = msg_send![win, setCollectionBehavior: behavior];
+                if on {
+                    let _: () = msg_send![win, orderBack: std::ptr::null::<AnyObject>()];
+                }
+            }
+            true
+        });
+        let _ = tx.send(r);
+    })
+    .await
+}

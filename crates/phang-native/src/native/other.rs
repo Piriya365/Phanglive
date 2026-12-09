@@ -23,3 +23,8 @@ pub async fn press_enter<R: Runtime>(_webview: &Webview<R>) -> Result<(), String
 pub async fn set_muted<R: Runtime>(_webview: &Webview<R>, _muted: bool) -> Result<bool, String> {
     Ok(false)
 }
+
+/// macOS-only trick (see macos.rs); here hub windows are parked off-screen instead.
+pub async fn set_ghost<R: Runtime>(_webview: &Webview<R>, _on: bool) -> Result<bool, String> {
+    Ok(false)
+}

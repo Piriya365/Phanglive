@@ -34,7 +34,11 @@ pub async fn phang_ingest_frame(
     shell: Shared<'_>,
 ) -> Result<(), String> {
     let label = webview.label().to_string();
+    let n = INGEST_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let Some(sid) = hub::session_for_label(&shell, &label) else {
+        if n < 5 {
+            eprintln!("ingest: forbidden for {label}");
+        }
         return Err("forbidden".into());
     };
     let kind = ingest::frame_kind(
@@ -51,11 +55,22 @@ pub async fn phang_ingest_frame(
     let body = tauri::async_runtime::spawn_blocking(move || ingest::chat_body(&sid, &bytes, kind))
         .await
         .map_err(|e| e.to_string())?;
+    let chats = body
+        .as_ref()
+        .and_then(|b| b.get("messages"))
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    if n < 5 || n.is_multiple_of(100) {
+        eprintln!("ingest: call #{n} {kind:?} from {label}, chats={chats}");
+    }
     if let Some(body) = body {
         let _ = shell.api.post("/api/keeper/chat", &body).await;
     }
     Ok(())
 }
+
+/// Frames received so far (diagnostic log lines only).
+static INGEST_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[tauri::command]
 pub async fn phang_pick_videos(app: AppHandle, webview: Webview) -> Result<Value, String> {

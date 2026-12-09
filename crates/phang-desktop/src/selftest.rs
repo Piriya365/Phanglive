@@ -150,6 +150,46 @@ async fn checks(app: &AppHandle, shell: &Shell, url: &str) -> Result<(), String>
         "a page on another origin reached a command",
     )?;
 
+    // 2b. what the page sees while hidden: visibility and timer rate (TikTok may pause when hidden).
+    let probe = |label: &'static str, w: tauri::WebviewWindow| async move {
+        let _ = eval(&w, "(window.__ticks=0,clearInterval(window.__iv),window.__iv=setInterval(()=>window.__ticks++,100),true)").await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let v = eval(
+            &w,
+            "({vis:document.visibilityState,hidden:document.hidden,ticks:window.__ticks})",
+        )
+        .await;
+        println!(
+            "SELFTEST probe {label}: {}",
+            v.map(|v| v.to_string()).unwrap_or_else(|e| e)
+        );
+    };
+    probe("hidden", w.clone()).await;
+    if cfg!(target_os = "macos") {
+        let _ = w.show();
+        let ghost = phang_native::set_ghost(w.as_ref(), true).await;
+        println!("SELFTEST ghost = {ghost:?}");
+        probe("ghost-shown", w.clone()).await;
+        // Hub windows type as ghosts: check that path too.
+        let r = phang_native::type_comment(w.as_ref(), "ghost ✓").await;
+        let sent = eval(
+            &w,
+            "(()=>{const s=window.__sent;window.__sent=[];return s;})()",
+        )
+        .await?;
+        println!(
+            "SELFTEST ghost type_comment -> {} page received = {sent}",
+            show(&r)
+        );
+        check(
+            r.is_ok()
+                && sent == json!([{"text": "ghost ✓", "trusted": true, "inputTrusted": true}]),
+            "typing into a ghost window failed",
+        )?;
+        let _ = phang_native::set_ghost(w.as_ref(), false).await;
+        let _ = w.hide();
+    }
+
     // 3. type a comment in the hidden window.
     println!(
         "SELFTEST window visible = {}",

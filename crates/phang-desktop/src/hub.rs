@@ -131,6 +131,8 @@ pub struct HubEntry {
     pub handle: String,
     pub window: WebviewWindow,
     pub busy: Arc<AtomicBool>,
+    /// The seller asked to see it (showHub); otherwise it is stowed.
+    pub shown: Arc<AtomicBool>,
 }
 
 /// The loop keeper.js runs with `setInterval(tick, POLL_MS)`.
@@ -187,8 +189,14 @@ fn ensure_hub(app: &AppHandle, shell: &Arc<Shell>, it: &HubItem) -> Result<(), S
     let mut b = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
         .title(format!("บัญชีตอบกลาง — @{}", it.handle))
         .inner_size(1100.0, 820.0)
-        .visible(false)
+        // Never a plain hidden window: its page is `document.hidden` and its timers are
+        // throttled even with background throttling off (self-test probe: 8 of 30 ticks hidden,
+        // 29 of 30 as a ghost), and TikTok then doesn't send the comment until it's shown.
+        // macOS: built hidden, then `stow` makes it a ghost (ordered in, transparent, click-
+        // through) without activating it. Windows: shown off-screen, never activated.
+        .visible(!cfg!(target_os = "macos"))
         .focused(false)
+        .skip_taskbar(true)
         .profile_identifier(ids::profile_id(&it.hub_account_id))
         .background_throttling(BackgroundThrottlingPolicy::Disabled)
         .initialization_script(scripts::MUTE_JS)
@@ -197,7 +205,14 @@ fn ensure_hub(app: &AppHandle, shell: &Arc<Shell>, it: &HubItem) -> Result<(), S
     if let Some(p) = ids::webview_proxy(&it.proxy_url) {
         b = b.proxy_url(p);
     }
+    if !cfg!(target_os = "macos") {
+        b = b.position(PARK_X, PARK_Y);
+    }
     let window = b.build().map_err(|e| e.to_string())?;
+    {
+        let w = window.clone();
+        tauri::async_runtime::spawn(async move { stow(&w).await });
+    }
     // Closing the window the seller opened to look only hides it; the live keeps being answered.
     {
         let shell = Arc::clone(shell);
@@ -209,8 +224,11 @@ fn ensure_hub(app: &AppHandle, shell: &Arc<Shell>, it: &HubItem) -> Result<(), S
                 && lock(&shell.hubs).values().any(|e| e.label == label)
             {
                 api.prevent_close();
+                if let Some(e) = lock(&shell.hubs).values().find(|e| e.label == label) {
+                    e.shown.store(false, Ordering::SeqCst);
+                }
                 if let Some(w) = app.get_webview_window(&label) {
-                    let _ = w.hide();
+                    tauri::async_runtime::spawn(async move { stow(&w).await });
                 }
             }
         });
@@ -230,6 +248,7 @@ fn ensure_hub(app: &AppHandle, shell: &Arc<Shell>, it: &HubItem) -> Result<(), S
             handle: it.handle.clone(),
             window,
             busy: Arc::new(AtomicBool::new(false)),
+            shown: Arc::new(AtomicBool::new(false)),
         },
     );
     Ok(())
@@ -273,18 +292,45 @@ async fn drain_hub(shell: &Shell, e: &HubEntry) {
 
 /// keeper.js showHub: show (or hide) the shared account's page for one live.
 pub fn show_hub(shell: &Shell, session_id: &str) -> Value {
-    let w = lock(&shell.hubs).get(session_id).map(|e| e.window.clone());
-    let Some(w) = w else {
+    let e = lock(&shell.hubs)
+        .get(session_id)
+        .map(|e| (e.window.clone(), Arc::clone(&e.shown)));
+    let Some((w, shown)) = e else {
         return json!({"ok": false, "error": "ยังไม่ได้เปิดหน้าของบัญชีตอบกลางสำหรับไลฟ์นี้"});
     };
-    let visible = w.is_visible().unwrap_or(false);
-    if visible {
-        let _ = w.hide();
-    } else {
-        let _ = w.show();
-        let _ = w.set_focus();
+    let show = !shown.load(Ordering::SeqCst);
+    shown.store(show, Ordering::SeqCst);
+    tauri::async_runtime::spawn(async move {
+        if show {
+            reveal(&w).await;
+        } else {
+            stow(&w).await;
+        }
+    });
+    json!({"ok": true, "visible": show})
+}
+
+/// Where hub windows wait off-screen on Windows (logical px). macOS won't keep a window there
+/// (it pulls it back until a strip shows), so there it becomes a ghost instead.
+const PARK_X: f64 = -30000.0;
+const PARK_Y: f64 = -30000.0;
+
+/// Out of the seller's sight but still a visible page for the browser engine.
+async fn stow(w: &WebviewWindow) {
+    if !phang_native::set_ghost(w.as_ref(), true)
+        .await
+        .unwrap_or(false)
+    {
+        let _ = w.set_position(tauri::LogicalPosition::new(PARK_X, PARK_Y));
     }
-    json!({"ok": true, "visible": !visible})
+}
+
+/// Bring it in front of the seller.
+async fn reveal(w: &WebviewWindow) {
+    let _ = phang_native::set_ghost(w.as_ref(), false).await;
+    let _ = w.show();
+    let _ = w.center();
+    let _ = w.set_focus();
 }
 
 /// The live a hub window label belongs to (for the frame ingest command).
