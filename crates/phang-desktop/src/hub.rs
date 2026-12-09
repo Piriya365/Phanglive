@@ -213,6 +213,24 @@ fn ensure_hub(app: &AppHandle, shell: &Arc<Shell>, it: &HubItem) -> Result<(), S
         let w = window.clone();
         tauri::async_runtime::spawn(async move { stow(&w).await });
     }
+    // Diagnostics while chat reading is being debugged: what the TikTok page connected to.
+    {
+        let w = window.clone();
+        let label = label.clone();
+        tauri::async_runtime::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+                match phang_native::eval_json(w.as_ref(), "window.__phangDiag||null").await {
+                    Ok(v) => eprintln!("hubdiag {label}: {v}"),
+                    Err(e) if e == "webview closed" => break,
+                    Err(e) => eprintln!("hubdiag {label}: error {e}"),
+                }
+                if w.is_visible().is_err() {
+                    break;
+                }
+            }
+        });
+    }
     // Closing the window the seller opened to look only hides it; the live keeps being answered.
     {
         let shell = Arc::clone(shell);

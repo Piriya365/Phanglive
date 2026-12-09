@@ -57,13 +57,18 @@ pub const HUB_WEBCAST_JS: &str = r#"(() => {
   const invoke = T.invoke.bind(T);
   const WS_RE = /webcast|im-ws|\/im\//i;
   const MAX = 8 * 1024 * 1024;
+  // Diagnostics only (read by the app's hub loop, never sent anywhere): which sockets and
+  // requests the page made, and how forwarding went.
+  const diag = (window.__phangDiag = { ws: [], wsMsgs: 0, fetchHits: 0, xhr: [], sent: 0, err: '' });
+  const short = (u) => { try { const x = new URL(String(u), location.href); return x.host + x.pathname.slice(0, 60); } catch (_) { return String(u).slice(0, 80); } };
 
   function forward(kind, buf) {
     try {
       if (buf && buf.byteLength > 0 && buf.byteLength <= MAX) {
-        invoke('phang_ingest_frame', new Uint8Array(buf), { headers: { 'Phang-Kind': kind } }).catch(() => {});
+        invoke('phang_ingest_frame', new Uint8Array(buf), { headers: { 'Phang-Kind': kind } })
+          .then(() => { diag.sent++; }, (e) => { diag.err = String(e).slice(0, 160); });
       }
-    } catch (_) {}
+    } catch (e) { diag.err = String(e).slice(0, 160); }
   }
 
   try {
@@ -71,8 +76,10 @@ pub const HUB_WEBCAST_JS: &str = r#"(() => {
     window.WebSocket = new Proxy(NativeWS, {
       construct(target, args) {
         const ws = Reflect.construct(target, args);
+        if (diag.ws.length < 8) diag.ws.push(short(args[0]));
         if (WS_RE.test(String(args[0] || ''))) {
           ws.addEventListener('message', (ev) => {
+            diag.wsMsgs++;
             const d = ev.data;
             if (d instanceof ArrayBuffer) forward('ws', d);
             else if (d instanceof Blob) d.arrayBuffer().then((b) => forward('ws', b)).catch(() => {});
@@ -90,10 +97,19 @@ pub const HUB_WEBCAST_JS: &str = r#"(() => {
       try {
         const u = String((a[0] && a[0].url) || a[0] || '');
         if (/\/webcast\/im\/fetch\//i.test(u)) {
+          diag.fetchHits++;
           p.then((res) => res.clone().arrayBuffer().then((b) => forward('fetch', b))).catch(() => {});
         }
       } catch (_) {}
       return p;
+    };
+  } catch (_) {}
+
+  try {
+    const open = XMLHttpRequest.prototype.open;
+    XMLHttpRequest.prototype.open = function (m, u, ...rest) {
+      try { if (/webcast/i.test(String(u)) && diag.xhr.length < 8) diag.xhr.push(short(u)); } catch (_) {}
+      return open.call(this, m, u, ...rest);
     };
   } catch (_) {}
 })();"#;
