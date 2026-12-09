@@ -33,16 +33,22 @@ pub const FOCUS_COMMENT_JS: &str = r#"(()=>{try{
   const list=[...document.querySelectorAll(sel)].filter(vis);
   const el=list[list.length-1];
   if(!el){const login=/login|เข้าสู่ระบบ|log in/i.test(document.body?document.body.innerText.slice(0,4000):'');return{ok:false,msg:login?'บัญชีตอบกลางยังไม่ได้เข้าสู่ระบบ TikTok ในหน้านี้':'ไม่พบช่องพิมพ์คอมเมนต์ (ไลฟ์อาจยังไม่ขึ้น หรือช่องนี้ปิดคอมเมนต์)'};}
+  window.__phangBox=el;
   el.focus();
   if(el.tagName==='TEXTAREA'){el.select();}else{const r=document.createRange();r.selectNodeContents(el);const s=getSelection();s.removeAllRanges();s.addRange(r);}
   document.execCommand('delete');
-  return{ok:true};
+  const a=(n)=>String(el.getAttribute(n)||'').slice(0,40);
+  return{ok:true,box:el.tagName.toLowerCase()+' e2e='+a('data-e2e')+' placeholder='+(a('placeholder')||a('aria-label'))+' of '+list.length};
 }catch(e){return{ok:false,msg:String(e&&e.message||e)};}})()"#;
 
 /// What is left in the focused box after Enter. Verbatim from `electron/keeper.js`.
 pub const COMMENT_LEFT_JS: &str = r#"(()=>{const el=document.activeElement;if(!el)return'';return String(el.tagName==='TEXTAREA'?el.value:el.innerText||'').trim();})()"#;
 
 /// keeper.js: `(f && f.msg) || 'ไม่พบช่องพิมพ์คอมเมนต์'`.
+/// Text of the box FOCUS_COMMENT_JS picked (falls back to the focused element).
+pub const BOX_TEXT_JS: &str = r#"(()=>{const el=(window.__phangBox&&window.__phangBox.isConnected)?window.__phangBox:document.activeElement;if(!el)return'';return String(el.tagName==='TEXTAREA'?el.value:el.innerText||'').trim();})()"#;
+
+pub const MSG_NOT_TYPED: &str = "พิมพ์ข้อความไม่เข้าในช่องคอมเมนต์";
 pub const MSG_NO_BOX: &str = "ไม่พบช่องพิมพ์คอมเมนต์";
 /// keeper.js: the box still holds text after Enter.
 pub const MSG_NOT_TAKEN: &str = "พิมพ์แล้วแต่ TikTok ไม่รับคอมเมนต์ (ช่องยังค้างข้อความ)";
@@ -88,6 +94,15 @@ pub fn focus_outcome(v: &Value) -> Result<(), String> {
 }
 
 /// The answer of [`COMMENT_LEFT_JS`] → `Ok(())` when the box is empty.
+/// After typing, the box must hold something (else the text never arrived and an empty box
+/// after Enter would look like success).
+pub fn typed_outcome(v: &Value) -> Result<(), String> {
+    match v.as_str() {
+        Some(s) if !s.is_empty() => Ok(()),
+        _ => Err(MSG_NOT_TYPED.to_string()),
+    }
+}
+
 pub fn left_outcome(v: &Value) -> Result<(), String> {
     match v.as_str() {
         Some(s) if !s.is_empty() => Err(MSG_NOT_TAKEN.to_string()),
@@ -106,13 +121,23 @@ pub fn think_pause() -> Duration {
 /// Works with the window hidden. Must not be called on the main thread (it waits for it).
 pub async fn type_comment<R: Runtime>(webview: &Webview<R>, text: &str) -> Result<(), String> {
     native::prepare_focus(webview).await?;
-    focus_outcome(&eval_json(webview, FOCUS_COMMENT_JS).await?)?;
+    let focus = eval_json(webview, FOCUS_COMMENT_JS).await?;
+    focus_outcome(&focus)?;
+    eprintln!(
+        "type_comment: box {}",
+        focus.get("box").and_then(Value::as_str).unwrap_or("?")
+    );
     tokio::time::sleep(Duration::from_millis(250)).await;
     native::insert_text(webview, text).await?;
     tokio::time::sleep(think_pause()).await;
+    let typed = typed_outcome(&eval_json(webview, BOX_TEXT_JS).await?);
+    eprintln!("type_comment: typed {typed:?}");
+    typed?;
     native::press_enter(webview).await?;
     tokio::time::sleep(Duration::from_millis(1500)).await;
-    left_outcome(&eval_json(webview, COMMENT_LEFT_JS).await?)
+    let left = left_outcome(&eval_json(webview, BOX_TEXT_JS).await?);
+    eprintln!("type_comment: after Enter {left:?}");
+    left
 }
 
 /// Mutes the page's audio natively where the OS allows it (WebView2 `IsMuted`). Returns
@@ -169,6 +194,13 @@ mod tests {
             Err(MSG_NO_BOX.to_string())
         );
         assert_eq!(focus_outcome(&Value::Null), Err(MSG_NO_BOX.to_string()));
+    }
+
+    #[test]
+    fn typed_outcome_needs_text() {
+        assert_eq!(typed_outcome(&json!("สวัสดี")), Ok(()));
+        assert_eq!(typed_outcome(&json!("")), Err(MSG_NOT_TYPED.to_string()));
+        assert_eq!(typed_outcome(&Value::Null), Err(MSG_NOT_TYPED.to_string()));
     }
 
     #[test]
