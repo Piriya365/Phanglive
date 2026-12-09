@@ -1,0 +1,36 @@
+[package]
+name = "phang-desktop"
+description = "ผังไลฟ์ desktop shell (Tauri 2.13): in-process engine, main window + window.phang, shared reply hub (reads chat, types comments), live monitor"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "phanglive"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "~2.8", features = [] }
+
+[dependencies]
+phang-server = { path = "../phang-server" }
+phang-webcast = { path = "../phang-webcast" }
+phang-native = { path = "../phang-native" }
+# Pinned to the 2.13 line (research.md): profile_identifier is new in 2.13.0.
+# unstable: several webviews in one window (monitor wall). macos-proxy: per-account proxy (macOS 14+).
+tauri = { version = "~2.13", features = ["unstable", "macos-proxy"] }
+tauri-plugin-dialog = "2.9.0"
+tauri-plugin-opener = "2.7.3"
+tokio = { version = "1.54.1", features = ["sync", "time", "macros", "rt"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+uuid = { version = "1.29.3", features = ["v5"] }
+url = "2.5.9"
+fastrand = "2.5.0"
+
+[dev-dependencies]
+prost = { version = "0.14", default-features = false, features = ["derive", "std"] }

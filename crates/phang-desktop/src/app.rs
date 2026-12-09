@@ -1,0 +1,350 @@
+//! App start-up and exit (the parts of electron/main.js this build ports).
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use phang_server::server::{Config, Engine};
+use serde_json::Value;
+use tauri::ipc::CapabilityBuilder;
+use tauri::webview::NewWindowResponse;
+use tauri::window::Color;
+use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use url::Url;
+
+use crate::engine::EngineApi;
+use crate::{commands, hub, ids, ingest, monitor, paths, scripts, selftest};
+
+pub const MAIN_LABEL: &str = "main";
+
+/// The commands behind `window.phang` (the main UI may call these and nothing else).
+pub const MAIN_COMMANDS: &[&str] = &[
+    "phang_pick_videos",
+    "phang_login_tiktok",
+    "phang_logout_tiktok",
+    "phang_fetch_stream_key",
+    "phang_import_products",
+    "phang_pick_image",
+    "phang_show_reply_hub",
+    "phang_monitor_live",
+    "phang_monitor_wall",
+    "phang_open_data_folder",
+    "phang_open_external",
+];
+
+/// Everything the windows and commands share.
+pub struct Shell {
+    pub engine: Arc<Engine>,
+    pub api: EngineApi,
+    pub port: u16,
+    pub data_dir: PathBuf,
+    /// Hub windows by session id.
+    pub hubs: Mutex<HashMap<String, hub::HubEntry>>,
+    pub gate: Mutex<ingest::FrameGate>,
+    pub wall: Mutex<Option<monitor::Wall>>,
+    /// Accounts with a login window open.
+    pub logins: Mutex<HashSet<String>>,
+    /// Makes window labels unique (a destroyed window's label may still be taken for a moment).
+    pub next_label: AtomicU64,
+    /// Set once the app is closing: hub windows close instead of hiding, loops stop.
+    pub quitting: AtomicBool,
+    exit_started: AtomicBool,
+    exit_ready: AtomicBool,
+    pub exit_code: AtomicI32,
+}
+
+/// Lock a std mutex, ignoring poisoning.
+pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// `PHANGLIVE_TYPING_SELFTEST=<url>`: hidden test hook, see `selftest.rs`.
+pub const SELFTEST_ENV: &str = "PHANGLIVE_TYPING_SELFTEST";
+
+pub fn run() {
+    let selftest = std::env::var(SELFTEST_ENV).ok().filter(|s| !s.is_empty());
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![
+            commands::phang_ingest_frame,
+            commands::phang_pick_videos,
+            commands::phang_login_tiktok,
+            commands::phang_logout_tiktok,
+            commands::phang_fetch_stream_key,
+            commands::phang_import_products,
+            commands::phang_pick_image,
+            commands::phang_show_reply_hub,
+            commands::phang_monitor_live,
+            commands::phang_monitor_wall,
+            commands::phang_open_data_folder,
+            commands::phang_open_external,
+        ])
+        .setup(move |app| setup(app, selftest.clone()))
+        .build(tauri::generate_context!());
+    let app = match app {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("ผังไลฟ์: {e}");
+            std::process::exit(1);
+        }
+    };
+    app.run(on_run_event);
+}
+
+fn setup(app: &mut tauri::App, selftest: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
+    let handle = app.handle().clone();
+    let env_data = std::env::var_os("PHANGLIVE_DATA");
+    if selftest.is_some() && env_data.as_ref().is_none_or(|v| v.is_empty()) {
+        // Never let the test hook run against the real data folder.
+        eprintln!("SELFTEST refused: set PHANGLIVE_DATA to a scratch folder");
+        std::process::exit(2);
+    }
+    let data_dir =
+        paths::data_dir(env_data, handle.path().data_dir().ok()).ok_or("no user data folder")?;
+    let web_dir = paths::web_dir(
+        std::env::var_os("PHANGLIVE_WEB"),
+        handle.path().resource_dir().ok(),
+    );
+    let cfg = Config {
+        data_dir: data_dir.to_string_lossy().into_owned(),
+        web_dir: web_dir.to_string_lossy().into_owned(),
+        port: 0,
+    };
+    let engine = match tauri::async_runtime::block_on(phang_server::server::start(cfg)) {
+        Ok(e) => Arc::new(e),
+        Err(e) => {
+            if selftest.is_some() {
+                eprintln!("SELFTEST engine failed: {e}");
+                std::process::exit(1);
+            }
+            error_window(&handle, &e)?;
+            return Ok(());
+        }
+    };
+    let port = engine.port;
+    let shell = Arc::new(Shell {
+        api: EngineApi {
+            engine: Arc::clone(&engine),
+        },
+        engine,
+        port,
+        data_dir,
+        hubs: Mutex::new(HashMap::new()),
+        gate: Mutex::new(ingest::FrameGate::default()),
+        wall: Mutex::new(None),
+        logins: Mutex::new(HashSet::new()),
+        next_label: AtomicU64::new(1),
+        quitting: AtomicBool::new(false),
+        exit_started: AtomicBool::new(false),
+        exit_ready: AtomicBool::new(false),
+        exit_code: AtomicI32::new(0),
+    });
+    app.manage(Arc::clone(&shell));
+
+    let origin = engine_origin(port);
+    let mut cap = CapabilityBuilder::new("main-ui")
+        .remote(origin.clone())
+        .local(false)
+        .window(MAIN_LABEL);
+    for c in MAIN_COMMANDS {
+        cap = cap.permission(permission_for(c));
+    }
+    app.add_capability(cap)?;
+
+    let main = main_window(&handle, &origin, selftest.is_some())?;
+    {
+        let app = handle.clone();
+        let shell = Arc::clone(&shell);
+        main.on_window_event(move |ev| {
+            if let WindowEvent::CloseRequested { api, .. } = ev
+                && !shell.exit_started.load(Ordering::SeqCst)
+            {
+                api.prevent_close();
+                let app = app.clone();
+                let shell = Arc::clone(&shell);
+                tauri::async_runtime::spawn(async move { confirm_close(&app, &shell).await });
+            }
+        });
+    }
+    match selftest {
+        Some(url) => {
+            let shell = Arc::clone(&shell);
+            tauri::async_runtime::spawn(async move { selftest::run(handle, shell, url).await });
+        }
+        None => {
+            tauri::async_runtime::spawn(hub::run_loop(handle, shell));
+        }
+    }
+    Ok(())
+}
+
+/// `http://127.0.0.1:<port>`: the main UI's origin.
+pub fn engine_origin(port: u16) -> String {
+    format!("http://127.0.0.1:{port}")
+}
+
+/// The ACL permission tauri-build generates for an app command.
+pub fn permission_for(command: &str) -> String {
+    format!("allow-{}", command.replace('_', "-"))
+}
+
+/// Same origin as the engine.
+pub fn is_engine_url(url: &Url, origin: &str) -> bool {
+    url.origin().ascii_serialization() == origin
+}
+
+fn main_window(app: &AppHandle, origin: &str, hidden: bool) -> tauri::Result<tauri::WebviewWindow> {
+    let mut url = format!("{origin}/");
+    if let Ok(route) = std::env::var("PHANGLIVE_ROUTE")
+        && !route.is_empty()
+    {
+        url.push_str("#/");
+        url.push_str(&route);
+    }
+    let url = Url::parse(&url).map_err(|e| tauri::Error::Anyhow(e.into()))?;
+    let nav_origin = origin.to_string();
+    WebviewWindowBuilder::new(app, MAIN_LABEL, WebviewUrl::External(url))
+        .title("ผังไลฟ์")
+        .inner_size(1360.0, 860.0)
+        .min_inner_size(900.0, 600.0)
+        .background_color(Color(0xf6, 0xf7, 0xfb, 0xff))
+        .visible(!hidden)
+        // The self-test keeps nothing on disk.
+        .incognito(hidden)
+        .initialization_script(scripts::phang_shim(origin))
+        .on_new_window(|url, _| {
+            if url.scheme() == "https" {
+                let _ = tauri_plugin_opener::open_url(url.as_str(), None::<&str>);
+            }
+            NewWindowResponse::Deny
+        })
+        .on_navigation(move |url| {
+            if is_engine_url(url, &nav_origin) {
+                return true;
+            }
+            if url.scheme() == "https" {
+                let _ = tauri_plugin_opener::open_url(url.as_str(), None::<&str>);
+            }
+            false
+        })
+        .build()
+}
+
+/// main.js shows the start-up error in the window.
+fn error_window(app: &AppHandle, msg: &str) -> tauri::Result<()> {
+    let msg: String = msg.chars().filter(|c| !"<>&".contains(*c)).collect();
+    let html = format!(
+        r#"<meta charset="utf-8"><body style="font-family:sans-serif;padding:40px;background:#f6f7fb"><h2>ผังไลฟ์เปิดไม่สำเร็จ</h2><p>{msg}</p></body>"#
+    );
+    let url = format!(
+        "data:text/html;charset=utf-8,{}",
+        ids::encode_uri_component(&html)
+    );
+    let url = Url::parse(&url).map_err(|e| tauri::Error::Anyhow(e.into()))?;
+    WebviewWindowBuilder::new(app, MAIN_LABEL, WebviewUrl::External(url))
+        .title("ผังไลฟ์")
+        .inner_size(900.0, 600.0)
+        .build()?;
+    Ok(())
+}
+
+/// Ask before closing while lives are on air (the original's DesktopCloseGuard).
+async fn confirm_close(app: &AppHandle, shell: &Shell) {
+    let live = shell
+        .api
+        .get("/api/live")
+        .await
+        .ok()
+        .and_then(|v| v.get("items").and_then(Value::as_array).map(Vec::len))
+        .unwrap_or(0);
+    if live == 0 {
+        app.exit(0);
+        return;
+    }
+    let app2 = app.clone();
+    let mut d = app
+        .dialog()
+        .message("ถ้าปิดแอป ไลฟ์ทุกห้องจะหยุด")
+        .title(format!("ตอนนี้มีไลฟ์อยู่ {live} ห้อง"))
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "ปิดแอปและหยุดไลฟ์ทั้งหมด".into(),
+            "ยกเลิก".into(),
+        ));
+    if let Some(w) = app.get_webview_window(MAIN_LABEL) {
+        d = d.parent(&w);
+    }
+    d.show(move |close| {
+        if close {
+            app2.exit(0);
+        }
+    });
+}
+
+/// Exit like the engine's SIGTERM path: stop every live (waiting for ffmpeg), let requests
+/// finish, checkpoint the database, then really exit.
+fn on_run_event(app: &AppHandle, event: RunEvent) {
+    if let RunEvent::ExitRequested { api, .. } = event {
+        let Some(shell) = app.try_state::<Arc<Shell>>().map(|s| Arc::clone(&s)) else {
+            return;
+        };
+        if shell.exit_ready.load(Ordering::SeqCst) {
+            return;
+        }
+        api.prevent_exit();
+        if shell.exit_started.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        shell.quitting.store(true, Ordering::SeqCst);
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            hub::close_all(&shell);
+            shell.engine.shutdown().await;
+            shell.exit_ready.store(true, Ordering::SeqCst);
+            app.exit(shell.exit_code.load(Ordering::SeqCst));
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn permissions_and_origin() {
+        assert_eq!(
+            permission_for("phang_open_external"),
+            "allow-phang-open-external"
+        );
+        assert_eq!(engine_origin(5123), "http://127.0.0.1:5123");
+        let o = engine_origin(5123);
+        assert!(is_engine_url(
+            &Url::parse("http://127.0.0.1:5123/#/live").unwrap(),
+            &o
+        ));
+        assert!(!is_engine_url(
+            &Url::parse("http://127.0.0.1:5124/").unwrap(),
+            &o
+        ));
+        assert!(!is_engine_url(
+            &Url::parse("http://localhost:5123/").unwrap(),
+            &o
+        ));
+        assert!(!is_engine_url(
+            &Url::parse("https://www.tiktok.com/").unwrap(),
+            &o
+        ));
+    }
+
+    #[test]
+    fn main_commands_are_the_shim() {
+        assert_eq!(MAIN_COMMANDS.len(), scripts::SHIM_FUNCTIONS.len());
+        let shim = scripts::phang_shim("http://127.0.0.1:1");
+        for c in MAIN_COMMANDS {
+            assert!(shim.contains(&format!("'{c}'")), "{c}");
+        }
+        assert!(!MAIN_COMMANDS.contains(&"phang_ingest_frame"));
+    }
+}

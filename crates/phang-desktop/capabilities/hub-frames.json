@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "hub-frames",
+  "description": "TikTok live pages in the shared reply account's hidden hub windows may only hand chat frames to the app (size and rate limited). Nothing else is exposed to remote pages; the main UI's capability is added at run time for its random 127.0.0.1 port.",
+  "local": false,
+  "remote": {
+    "urls": ["https://*.tiktok.com"]
+  },
+  "windows": ["hub-*"],
+  "permissions": ["allow-phang-ingest-frame"]
+}

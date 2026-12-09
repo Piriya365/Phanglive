@@ -1,0 +1,27 @@
+//! Tauri build step. Every app command gets an ACL permission (`allow-<command>`), so no command
+//! is reachable from a page unless a capability grants it: `capabilities/hub-frames.json` (TikTok
+//! pages in hub windows → frame ingest only) and the main UI capability added at run time
+//! (`src/app.rs`, for the engine's random port).
+
+const COMMANDS: &[&str] = &[
+    "phang_ingest_frame",
+    "phang_pick_videos",
+    "phang_login_tiktok",
+    "phang_logout_tiktok",
+    "phang_fetch_stream_key",
+    "phang_import_products",
+    "phang_pick_image",
+    "phang_show_reply_hub",
+    "phang_monitor_live",
+    "phang_monitor_wall",
+    "phang_open_data_folder",
+    "phang_open_external",
+];
+
+fn main() {
+    let attrs = tauri_build::Attributes::new()
+        .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS));
+    if let Err(e) = tauri_build::try_build(attrs) {
+        panic!("tauri build: {e:#}");
+    }
+}

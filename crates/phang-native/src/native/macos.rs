@@ -1,0 +1,164 @@
+//! macOS: the WKWebView that Tauri (wry) puts in the window.
+//!
+//! Same calls as `spikes/typing-webkit/main.swift` method B, which gave trusted text and a
+//! trusted Enter in every window state, hidden included.
+
+// Calling Objective-C (WKWebView / NSWindow / NSEvent) through raw pointers that Tauri hands out
+// is unsafe by nature; this file and windows.rs are the only places allowed to do it.
+#![allow(unsafe_code)]
+
+use std::sync::{Arc, Mutex};
+
+use block2::RcBlock;
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, Bool};
+use objc2::{msg_send, sel};
+use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSWindow};
+use objc2_foundation::{NSError, NSPoint, NSProcessInfo, NSRange, NSString};
+use objc2_web_kit::WKWebView;
+use tauri::webview::PlatformWebview;
+use tauri::{Runtime, Webview};
+
+use super::{Reply, on_main};
+
+/// macOS virtual key code of Return (kVK_Return).
+const KEY_RETURN: u16 = 36;
+
+/// The WKWebView and its NSWindow. Only valid inside a `with_webview` closure (main thread).
+fn parts(pw: &PlatformWebview) -> Result<(&WKWebView, Option<&NSWindow>), String> {
+    let wk = pw.inner() as *const WKWebView;
+    if wk.is_null() {
+        return Err("no WKWebView".to_string());
+    }
+    let win = pw.ns_window() as *const NSWindow;
+    // SAFETY: wry keeps the WKWebView and its NSWindow alive while the webview exists, and the
+    // closure that calls this runs on the main thread during that time.
+    unsafe { Ok((&*wk, win.as_ref())) }
+}
+
+/// Make the web view the window's first responder, so text input and key events reach the
+/// focused element (the spike does this before `box.focus()`). Does not activate the app or
+/// show the window.
+pub async fn prepare_focus<R: Runtime>(webview: &Webview<R>) -> Result<(), String> {
+    on_main(webview, |pw, tx: Reply<()>| {
+        let r = parts(&pw).map(|(wk, win)| {
+            if let Some(win) = win {
+                // SAFETY: valid NSWindow/WKWebView on the main thread (see `parts`).
+                let _: Bool = unsafe { msg_send![win, makeFirstResponder: wk] };
+            }
+        });
+        let _ = tx.send(r);
+    })
+    .await
+}
+
+/// `evaluateJavaScript:completionHandler:`; the script must return a string.
+pub async fn eval_string<R: Runtime>(webview: &Webview<R>, js: &str) -> Result<String, String> {
+    let js = js.to_string();
+    on_main(webview, move |pw, tx: Reply<String>| {
+        let (wk, _) = match parts(&pw) {
+            Ok(p) => p,
+            Err(e) => {
+                let _ = tx.send(Err(e));
+                return;
+            }
+        };
+        // The block is `Fn`; the reply is sent once.
+        let slot = Arc::new(Mutex::new(Some(tx)));
+        let block = RcBlock::new(move |result: *mut AnyObject, error: *mut NSError| {
+            let r = if !error.is_null() {
+                // SAFETY: WebKit passes a valid NSError or nil.
+                Err(unsafe { &*error }.localizedDescription().to_string())
+            } else if result.is_null() {
+                Ok("null".to_string())
+            } else {
+                // SAFETY: WebKit passes a valid object or nil.
+                let obj: &AnyObject = unsafe { &*result };
+                match obj.downcast_ref::<NSString>() {
+                    Some(s) => Ok(s.to_string()),
+                    None => Err("script result is not a string".to_string()),
+                }
+            };
+            if let Some(tx) = slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                let _ = tx.send(r);
+            }
+        });
+        let source = NSString::from_str(&js);
+        // SAFETY: valid WKWebView on the main thread; the block lives as long as WebKit needs it
+        // (WebKit copies it).
+        unsafe { wk.evaluateJavaScript_completionHandler(&source, Some(&block)) };
+    })
+    .await
+}
+
+/// `insertText:replacementRange:` (NSTextInputClient) with no replacement range: the text goes
+/// in at the caret of the focused element as real text input.
+pub async fn insert_text<R: Runtime>(webview: &Webview<R>, text: &str) -> Result<(), String> {
+    let text = text.to_string();
+    on_main(webview, move |pw, tx: Reply<()>| {
+        let r = parts(&pw).and_then(|(wk, _)| {
+            let selector = sel!(insertText:replacementRange:);
+            // SAFETY: valid WKWebView on the main thread; `respondsToSelector:` is always safe.
+            let responds: Bool = unsafe { msg_send![wk, respondsToSelector: selector] };
+            if !responds.as_bool() {
+                return Err("WKWebView has no insertText:replacementRange:".to_string());
+            }
+            let s: Retained<NSString> = NSString::from_str(&text);
+            // NSNotFound = NSIntegerMax: "no replacement range, insert at the selection".
+            let none = NSRange::new(isize::MAX as usize, 0);
+            // SAFETY: the selector exists (checked) and takes (id, NSRange) → void.
+            let _: () = unsafe { msg_send![wk, insertText: &*s, replacementRange: none] };
+            Ok(())
+        });
+        let _ = tx.send(r);
+    })
+    .await
+}
+
+fn send_key<R: Runtime>(
+    webview: &Webview<R>,
+    kind: NSEventType,
+) -> impl std::future::Future<Output = Result<(), String>> + '_ {
+    on_main(webview, move |pw, tx: Reply<()>| {
+        let r = parts(&pw).and_then(|(wk, win)| {
+            let number = win.map_or(0, |w| w.windowNumber());
+            let time = NSProcessInfo::processInfo().systemUptime();
+            let cr = NSString::from_str("\r");
+            let ev = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+                kind,
+                NSPoint::new(0.0, 0.0),
+                NSEventModifierFlags::empty(),
+                time,
+                number,
+                None,
+                &cr,
+                &cr,
+                false,
+                KEY_RETURN,
+            )
+            .ok_or_else(|| "NSEvent keyEvent failed".to_string())?;
+            // SAFETY: valid WKWebView on the main thread; keyDown:/keyUp: take an NSEvent.
+            unsafe {
+                if kind == NSEventType::KeyDown {
+                    let _: () = msg_send![wk, keyDown: &*ev];
+                } else {
+                    let _: () = msg_send![wk, keyUp: &*ev];
+                }
+            }
+            Ok(())
+        });
+        let _ = tx.send(r);
+    })
+}
+
+/// Return key: `keyDown:` then `keyUp:` with keyCode 36, sent straight to the web view.
+pub async fn press_enter<R: Runtime>(webview: &Webview<R>) -> Result<(), String> {
+    send_key(webview, NSEventType::KeyDown).await?;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    send_key(webview, NSEventType::KeyUp).await
+}
+
+/// WKWebView has no public mute switch: the page script mutes instead.
+pub async fn set_muted<R: Runtime>(_webview: &Webview<R>, _muted: bool) -> Result<bool, String> {
+    Ok(false)
+}

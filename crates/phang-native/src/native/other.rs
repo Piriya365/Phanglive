@@ -1,0 +1,25 @@
+//! Linux and the rest: no native typing (the app ships for macOS and Windows).
+
+use tauri::{Runtime, Webview};
+
+use crate::MSG_UNSUPPORTED;
+
+pub async fn prepare_focus<R: Runtime>(_webview: &Webview<R>) -> Result<(), String> {
+    Err(MSG_UNSUPPORTED.to_string())
+}
+
+pub async fn eval_string<R: Runtime>(_webview: &Webview<R>, _js: &str) -> Result<String, String> {
+    Err(MSG_UNSUPPORTED.to_string())
+}
+
+pub async fn insert_text<R: Runtime>(_webview: &Webview<R>, _text: &str) -> Result<(), String> {
+    Err(MSG_UNSUPPORTED.to_string())
+}
+
+pub async fn press_enter<R: Runtime>(_webview: &Webview<R>) -> Result<(), String> {
+    Err(MSG_UNSUPPORTED.to_string())
+}
+
+pub async fn set_muted<R: Runtime>(_webview: &Webview<R>, _muted: bool) -> Result<bool, String> {
+    Ok(false)
+}

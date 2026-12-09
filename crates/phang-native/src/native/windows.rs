@@ -1,0 +1,149 @@
+//! Windows: the WebView2 (`ICoreWebView2`) behind Tauri's webview.
+//!
+//! Text and Enter go through the Chrome DevTools Protocol (`CallDevToolsProtocolMethod`), the same
+//! input path Electron's `insertText`/`sendInputEvent` use, so the window needs no focus.
+//! NOT RUN YET: compiled only (no Windows machine here).
+
+// COM calls into WebView2 are unsafe by nature; this file and macos.rs are the only places
+// allowed to do it.
+#![allow(unsafe_code)]
+
+use tauri::webview::PlatformWebview;
+use tauri::{Runtime, Webview};
+use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2, ICoreWebView2_8};
+use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, ExecuteScriptCompletedHandler};
+use windows_core::{HSTRING, Interface};
+
+use super::{Reply, on_main};
+
+fn core(pw: &PlatformWebview) -> Result<ICoreWebView2, String> {
+    // SAFETY: the controller is valid while the webview exists; we are on the main thread.
+    unsafe { pw.controller().CoreWebView2() }.map_err(|e| e.message())
+}
+
+/// One CDP call, answered with its JSON result.
+async fn cdp<R: Runtime>(
+    webview: &Webview<R>,
+    method: &'static str,
+    params: serde_json::Value,
+) -> Result<String, String> {
+    let params = params.to_string();
+    on_main(webview, move |pw, tx: Reply<String>| {
+        let core = match core(&pw) {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = tx.send(Err(e));
+                return;
+            }
+        };
+        // The handler is FnOnce; if the call itself fails it is dropped and `tx` with it.
+        let (tx_ok, tx_err) = split(tx);
+        let handler =
+            CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |hr, json| {
+                tx_ok(hr.map(|()| json).map_err(|e| e.message()));
+                Ok(())
+            }));
+        // SAFETY: valid ICoreWebView2 on the main thread.
+        let r = unsafe {
+            core.CallDevToolsProtocolMethod(
+                &HSTRING::from(method),
+                &HSTRING::from(params),
+                &handler,
+            )
+        };
+        if let Err(e) = r {
+            tx_err(e.message());
+        }
+    })
+    .await
+}
+
+/// Lets either the completion handler or the immediate error path answer, whichever comes first.
+fn split<T: Send + 'static>(
+    tx: Reply<T>,
+) -> (
+    impl FnOnce(Result<T, String>) + 'static,
+    impl FnOnce(String) + 'static,
+) {
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(Some(tx)));
+    let slot2 = slot.clone();
+    (
+        move |r| {
+            if let Some(tx) = slot.borrow_mut().take() {
+                let _ = tx.send(r);
+            }
+        },
+        move |e| {
+            if let Some(tx) = slot2.borrow_mut().take() {
+                let _ = tx.send(Err(e));
+            }
+        },
+    )
+}
+
+/// Nothing to do: CDP input does not need the window focused.
+pub async fn prepare_focus<R: Runtime>(_webview: &Webview<R>) -> Result<(), String> {
+    Ok(())
+}
+
+/// `ExecuteScript`; the script must return a string. WebView2 hands back the result as JSON
+/// (here a JSON string literal), which is decoded once.
+pub async fn eval_string<R: Runtime>(webview: &Webview<R>, js: &str) -> Result<String, String> {
+    let js = js.to_string();
+    let raw = on_main(webview, move |pw, tx: Reply<String>| {
+        let core = match core(&pw) {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = tx.send(Err(e));
+                return;
+            }
+        };
+        let (tx_ok, tx_err) = split(tx);
+        let handler = ExecuteScriptCompletedHandler::create(Box::new(move |hr, json| {
+            tx_ok(hr.map(|()| json).map_err(|e| e.message()));
+            Ok(())
+        }));
+        // SAFETY: valid ICoreWebView2 on the main thread.
+        if let Err(e) = unsafe { core.ExecuteScript(&HSTRING::from(js), &handler) } {
+            tx_err(e.message());
+        }
+    })
+    .await?;
+    if raw == "null" {
+        return Ok(raw);
+    }
+    serde_json::from_str::<String>(&raw).map_err(|e| format!("bad script result: {e}"))
+}
+
+/// CDP `Input.insertText`.
+pub async fn insert_text<R: Runtime>(webview: &Webview<R>, text: &str) -> Result<(), String> {
+    cdp(
+        webview,
+        "Input.insertText",
+        serde_json::json!({ "text": text }),
+    )
+    .await
+    .map(|_| ())
+}
+
+/// Return key through CDP `Input.dispatchKeyEvent`.
+pub async fn press_enter<R: Runtime>(webview: &Webview<R>) -> Result<(), String> {
+    for ev in crate::cdp_enter_events() {
+        cdp(webview, "Input.dispatchKeyEvent", ev).await?;
+    }
+    Ok(())
+}
+
+/// `ICoreWebView2_8::SetIsMuted` (WebView2 Runtime 1.0.992+).
+pub async fn set_muted<R: Runtime>(webview: &Webview<R>, muted: bool) -> Result<bool, String> {
+    on_main(webview, move |pw, tx: Reply<bool>| {
+        let r = core(&pw).and_then(|c| {
+            let c8 = c.cast::<ICoreWebView2_8>().map_err(|e| e.message())?;
+            // SAFETY: valid ICoreWebView2_8 on the main thread.
+            unsafe { c8.SetIsMuted(muted) }.map_err(|e| e.message())?;
+            Ok(true)
+        });
+        let _ = tx.send(r);
+    })
+    .await
+}

@@ -1,0 +1,227 @@
+//! Tauri commands. `phang_*` (except ingest) back `window.phang` in the main window (preload.js);
+//! each checks it is called from the main window, on top of the ACL (capability `main-ui`, added
+//! for the engine's own origin only). `phang_ingest_frame` is the one command TikTok pages in hub
+//! windows may call.
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use serde_json::{Value, json};
+use tauri::ipc::Request;
+use tauri::{AppHandle, Manager, State, Webview};
+use tauri_plugin_dialog::DialogExt;
+use tokio::sync::oneshot;
+
+use crate::app::{MAIN_LABEL, Shell, lock};
+use crate::{hub, ids, ingest, login, monitor};
+
+type Shared<'a> = State<'a, Arc<Shell>>;
+
+const NOT_YET: &str = "ยังไม่รองรับในรุ่นนี้";
+
+fn main_only(webview: &Webview) -> Result<(), String> {
+    if webview.label() == MAIN_LABEL {
+        Ok(())
+    } else {
+        Err("forbidden".into())
+    }
+}
+
+#[tauri::command]
+pub async fn phang_ingest_frame(
+    webview: Webview,
+    request: Request<'_>,
+    shell: Shared<'_>,
+) -> Result<(), String> {
+    let label = webview.label().to_string();
+    let Some(sid) = hub::session_for_label(&shell, &label) else {
+        return Err("forbidden".into());
+    };
+    let kind = ingest::frame_kind(
+        request
+            .headers()
+            .get(ingest::KIND_HEADER)
+            .and_then(|v| v.to_str().ok()),
+    )
+    .ok_or("bad kind")?;
+    let bytes = ingest::frame_bytes(request.body()).ok_or("bad frame")?;
+    if !lock(&shell.gate).admit(&label, bytes.len(), Instant::now()) {
+        return Err("dropped".into());
+    }
+    let body = tauri::async_runtime::spawn_blocking(move || ingest::chat_body(&sid, &bytes, kind))
+        .await
+        .map_err(|e| e.to_string())?;
+    if let Some(body) = body {
+        let _ = shell.api.post("/api/keeper/chat", &body).await;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn phang_pick_videos(app: AppHandle, webview: Webview) -> Result<Value, String> {
+    main_only(&webview)?;
+    let (tx, rx) = oneshot::channel();
+    let mut d = app
+        .dialog()
+        .file()
+        .set_title("เลือกวิดีโอ")
+        .add_filter("วิดีโอ", &["mp4"]);
+    if let Some(w) = app.get_webview_window(MAIN_LABEL) {
+        d = d.set_parent(&w);
+    }
+    d.pick_files(move |r| {
+        let _ = tx.send(r);
+    });
+    let paths: Vec<String> = rx
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|p| p.into_path().ok())
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    Ok(json!(paths))
+}
+
+#[tauri::command]
+pub async fn phang_pick_image(app: AppHandle, webview: Webview) -> Result<Value, String> {
+    main_only(&webview)?;
+    let (tx, rx) = oneshot::channel();
+    let mut d = app
+        .dialog()
+        .file()
+        .set_title("เลือกรูปภาพซ้อน")
+        .add_filter("รูปภาพ", &["png", "jpg", "jpeg", "webp"]);
+    if let Some(w) = app.get_webview_window(MAIN_LABEL) {
+        d = d.set_parent(&w);
+    }
+    d.pick_file(move |r| {
+        let _ = tx.send(r);
+    });
+    let path = rx
+        .await
+        .ok()
+        .flatten()
+        .and_then(|p| p.into_path().ok())
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Ok(json!(path))
+}
+
+#[tauri::command]
+pub async fn phang_login_tiktok(
+    app: AppHandle,
+    webview: Webview,
+    shell: Shared<'_>,
+    account_id: Option<Value>,
+) -> Result<Value, String> {
+    main_only(&webview)?;
+    let shell = Arc::clone(&shell);
+    Ok(login::login(&app, &shell, &account_id.unwrap_or(Value::Null)).await)
+}
+
+#[tauri::command]
+pub async fn phang_logout_tiktok(
+    app: AppHandle,
+    webview: Webview,
+    shell: Shared<'_>,
+    account_id: Option<Value>,
+) -> Result<Value, String> {
+    main_only(&webview)?;
+    let shell = Arc::clone(&shell);
+    Ok(login::logout(&app, &shell, &account_id.unwrap_or(Value::Null)).await)
+}
+
+#[tauri::command]
+pub async fn phang_fetch_stream_key(
+    webview: Webview,
+    account_id: Option<Value>,
+) -> Result<Value, String> {
+    main_only(&webview)?;
+    let _ = account_id;
+    Ok(json!({"ok": false, "error": NOT_YET}))
+}
+
+#[tauri::command]
+pub async fn phang_import_products(
+    webview: Webview,
+    account_id: Option<Value>,
+) -> Result<Value, String> {
+    main_only(&webview)?;
+    let _ = account_id;
+    Ok(json!({"ok": false, "error": NOT_YET}))
+}
+
+#[tauri::command]
+pub async fn phang_show_reply_hub(
+    webview: Webview,
+    shell: Shared<'_>,
+    session_id: Option<Value>,
+) -> Result<Value, String> {
+    main_only(&webview)?;
+    Ok(
+        match session_id
+            .as_ref()
+            .and_then(Value::as_str)
+            .filter(|s| ids::is_session_id(s))
+        {
+            Some(sid) => hub::show_hub(&shell, sid),
+            None => json!({"ok": false, "error": "ไลฟ์ไม่ถูกต้อง"}),
+        },
+    )
+}
+
+#[tauri::command]
+pub async fn phang_monitor_live(
+    app: AppHandle,
+    webview: Webview,
+    shell: Shared<'_>,
+    handle: Option<Value>,
+) -> Result<Value, String> {
+    main_only(&webview)?;
+    let shell = Arc::clone(&shell);
+    // main.js: `handle == null` opens the wall; anything else is looked up as a string.
+    let handle = match handle {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => Some(s),
+        Some(v) => Some(v.to_string()),
+    };
+    Ok(monitor::open_monitor(&app, &shell, handle).await)
+}
+
+#[tauri::command]
+pub async fn phang_monitor_wall(
+    app: AppHandle,
+    webview: Webview,
+    shell: Shared<'_>,
+) -> Result<Value, String> {
+    main_only(&webview)?;
+    let shell = Arc::clone(&shell);
+    Ok(monitor::open_monitor(&app, &shell, None).await)
+}
+
+#[tauri::command]
+pub async fn phang_open_data_folder(webview: Webview, shell: Shared<'_>) -> Result<Value, String> {
+    main_only(&webview)?;
+    // Electron returned shell.openPath's answer: "" or an error text.
+    Ok(
+        match tauri_plugin_opener::open_path(&shell.data_dir, None::<&str>) {
+            Ok(()) => json!(""),
+            Err(e) => json!(e.to_string()),
+        },
+    )
+}
+
+#[tauri::command]
+pub async fn phang_open_external(webview: Webview, url: Option<Value>) -> Result<Value, String> {
+    main_only(&webview)?;
+    if let Some(u) = url
+        .as_ref()
+        .and_then(Value::as_str)
+        .and_then(ids::external_url)
+    {
+        let _ = tauri_plugin_opener::open_url(u.as_str(), None::<&str>);
+    }
+    Ok(Value::Null)
+}

@@ -1,0 +1,28 @@
+[package]
+name = "phang-native"
+description = "ผังไลฟ์ native webview helpers: type a comment as trusted input (macOS WKWebView / Windows WebView2), evaluate JS with a result, mute"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+tauri = { version = "~2.13", default-features = false, features = ["wry"] }
+serde_json = "1.0.154"
+tokio = { version = "1.54.1", features = ["sync", "time"] }
+fastrand = "2.5.0"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
+block2 = "0.6.2"
+objc2-foundation = { version = "0.3.2", features = ["NSString", "NSError", "NSRange", "NSProcessInfo", "NSGeometry"] }
+objc2-app-kit = { version = "0.3.2", features = ["NSEvent", "NSResponder", "NSView", "NSWindow", "NSGraphicsContext"] }
+objc2-web-kit = { version = "0.3.2", features = ["WKWebView", "block2", "objc2-app-kit"] }
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39.1"
+windows = { version = "0.62.2", features = ["Win32_Foundation"] }
+windows-core = "0.62.2"

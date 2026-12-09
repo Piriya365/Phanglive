@@ -10,6 +10,7 @@ phanglive-backend -data <โฟลเดอร์ข้อมูล> -web <โ�
 - flag เหมือน Go ทุกตัว (`-data`, `-web`, `-port`, `-h`) อ่านด้วย `phang_core::cli` ผิดแล้วออกด้วยรหัส 2 เหมือน `flag.ExitOnError`
 - ฟังที่ `127.0.0.1` แล้วพิมพ์ `LISTEN <port>` (flush ทันที) ให้ Electron รอ
 - ตอนเปิด: `recover_interrupted_prepares` (แถวที่ค้าง `preparing` จากรอบที่แอปตาย → `error`)
+- ใช้ในแอปอื่นได้ (phang-desktop): `server::start(Config{port: 0, ..})` → `Engine { app, port }` เปิดเหมือน binary ทุกอย่างยกเว้นไม่พิมพ์ `LISTEN` และไม่ดัก signal · `Engine::call(method, path, body)` ส่งคำขอผ่านทางเดียวกับ HTTP (Host guard → mux → handler) โดยไม่ผ่าน socket · `Engine::shutdown()` = ขั้นตอนเดียวกับ SIGTERM ด้านล่าง
 - SIGINT/SIGTERM: `media.stop_all().await` (ปิดไลฟ์ทุกห้องและรอจน ffmpeg ทุกตัวตาย แถว session ปิดครบ) → ให้คำขอที่ค้างอยู่ ≤3 วิ → checkpoint WAL
 
 ## สิ่งที่ตรงกับ Go
@@ -58,7 +59,7 @@ phanglive-backend -data <โฟลเดอร์ข้อมูล> -web <โ�
 | `media.rs` | `ServerHooks` (`LiveHooks` ของ phang-media: ห้อง, Telegram, บัญชีกลาง, คิวปักหมุด) + ตัวช่วย (`ffmpeg -version`, `OverlayOpt`) |
 | `goclient.rs` | AI/Telegram บน `phang_vault::gohttp` (proxy จาก env หรือ URL ตายตัว: http/https/socks5, CONNECT, ข้อความ error แบบ `*url.Error`) |
 | `servefile.rs`, `gojson.rs`, `gopath.rs`, `resp.rs`, `model.rs`, `text.rs`, `zip.rs` | ตัวช่วยเลียนแบบ Go |
-| `server.rs` | start-up, accept loop (hyper http1, ReadHeaderTimeout 10 วิ), graceful shutdown |
+| `server.rs` | start-up, accept loop (hyper http1, ReadHeaderTimeout 10 วิ), graceful shutdown, `start`/`Engine` สำหรับรันในแอป |
 
 ### state และการใช้ DB แบบ sync
 

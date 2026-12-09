@@ -61,26 +61,34 @@ fn fatal(msg: &str) -> ! {
 
 /// Open everything and serve until SIGINT/SIGTERM.
 pub async fn run(cfg: Config) {
+    let (app, ln) = match open(&cfg).await {
+        Ok(v) => v,
+        Err(e) => fatal(&e),
+    };
+    let port = ln.local_addr().map(|a| a.port()).unwrap_or(cfg.port);
+    {
+        let mut out = std::io::stdout().lock();
+        let _ = out.write_all(cli::listen_line(port).as_bytes());
+        let _ = out.flush();
+    }
+    serve(ln, Arc::clone(&app), shutdown_signal()).await;
+    checkpoint(&app).await;
+}
+
+/// Data folder, database, vault, the engine state and the listening socket (Go `main` up to
+/// `srv.Serve`). Errors are the texts `run` prints with `log.Fatal`.
+async fn open(cfg: &Config) -> Result<(Arc<App>, TcpListener), String> {
     let dir = Path::new(&cfg.data_dir);
     if let Err(e) = cli::ensure_data_dir(dir) {
-        fatal(&format!(
+        return Err(format!(
             "mkdir {}: {}",
             cfg.data_dir,
             crate::media::errno_text(&e)
         ));
     }
-    let db = match phang_core::Db::open(cli::db_path(dir)) {
-        Ok(db) => db,
-        Err(e) => fatal(&crate::model::sql_err(&e)),
-    };
-    let vault = match phang_vault::Vault::load_or_create(dir) {
-        Ok(v) => v,
-        Err(e) => fatal(&e.to_string()),
-    };
-    let cookie = match phang_vault::CookieClient::new() {
-        Ok(c) => c,
-        Err(e) => fatal(&e.to_string()),
-    };
+    let db = phang_core::Db::open(cli::db_path(dir)).map_err(|e| crate::model::sql_err(&e))?;
+    let vault = phang_vault::Vault::load_or_create(dir).map_err(|e| e.to_string())?;
+    let cookie = phang_vault::CookieClient::new().map_err(|e| e.to_string())?;
     for (from, to) in db.legacy_renamed() {
         eprintln!("db: old-layout table {from} renamed to {to}");
         let _ = db.audit("db.legacy_table", &format!("{from} -> {to}"));
@@ -99,28 +107,96 @@ pub async fn run(cfg: Config) {
     app.media.recover_interrupted_prepares().await;
     app.start_promo_loop();
 
-    let ln = match TcpListener::bind(cli::listen_addr(i64::from(cfg.port))).await {
-        Ok(l) => l,
-        Err(e) => fatal(&format!(
-            "listen tcp {}: bind: {}",
-            cli::listen_addr(i64::from(cfg.port)),
-            crate::media::errno_text(&e)
-        )),
-    };
-    let port = ln.local_addr().map(|a| a.port()).unwrap_or(cfg.port);
-    {
-        let mut out = std::io::stdout().lock();
-        let _ = out.write_all(cli::listen_line(port).as_bytes());
-        let _ = out.flush();
-    }
-    serve(ln, Arc::clone(&app), shutdown_signal()).await;
-    let a = Arc::clone(&app);
+    let ln = TcpListener::bind(cli::listen_addr(i64::from(cfg.port)))
+        .await
+        .map_err(|e| {
+            format!(
+                "listen tcp {}: bind: {}",
+                cli::listen_addr(i64::from(cfg.port)),
+                crate::media::errno_text(&e)
+            )
+        })?;
+    Ok((app, ln))
+}
+
+/// Go `db.Close()` after shutdown: fold the WAL back into the database file.
+async fn checkpoint(app: &Arc<App>) {
+    let a = Arc::clone(app);
     let _ = tokio::task::spawn_blocking(move || {
         let _ = a.db.checkpoint_truncate();
     })
     .await;
 }
 
+/// The engine running inside another program (the desktop app): same start-up as
+/// [`run`] minus the `LISTEN` line and the signal handling. Port 0 picks a free port.
+pub struct Engine {
+    pub app: Arc<App>,
+    /// The port actually bound on 127.0.0.1.
+    pub port: u16,
+    stop: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    served: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+}
+
+/// Start the engine on the current tokio runtime.
+pub async fn start(cfg: Config) -> Result<Engine, String> {
+    let (app, ln) = open(&cfg).await?;
+    let port = ln.local_addr().map(|a| a.port()).unwrap_or(cfg.port);
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let served = tokio::spawn(serve(ln, Arc::clone(&app), async move {
+        let _ = rx.await;
+    }));
+    Ok(Engine {
+        app,
+        port,
+        stop: std::sync::Mutex::new(Some(tx)),
+        served: tokio::sync::Mutex::new(Some(served)),
+    })
+}
+
+impl Engine {
+    /// One request through the engine without a socket: the same path a loopback HTTP request
+    /// takes (Host guard, mux, handler). `path` may carry a query. Returns status and body.
+    pub async fn call(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<Vec<u8>>,
+    ) -> (u16, bytes::Bytes) {
+        let mut b = http::Request::builder()
+            .method(method)
+            .uri(path)
+            .header(http::header::HOST, format!("127.0.0.1:{}", self.port));
+        if body.is_some() {
+            b = b.header(http::header::CONTENT_TYPE, "application/json");
+        }
+        let req = match b.body(Body::from(body.unwrap_or_default())) {
+            Ok(r) => r,
+            Err(_) => return (400, bytes::Bytes::new()),
+        };
+        let resp = app::handle(Arc::clone(&self.app), req).await;
+        let status = resp.status().as_u16();
+        let bytes = http_body_util::BodyExt::collect(resp.into_body())
+            .await
+            .map(|c| c.to_bytes())
+            .unwrap_or_default();
+        (status, bytes)
+    }
+
+    /// Like SIGTERM to the binary: stop accepting, stop every live and wait for ffmpeg, give
+    /// open requests up to 3 s, then checkpoint the database. Safe to call more than once.
+    pub async fn shutdown(&self) {
+        let tx = crate::app::lock(&self.stop).take();
+        let Some(tx) = tx else { return };
+        let _ = tx.send(());
+        if let Some(h) = self.served.lock().await.take() {
+            let _ = h.await;
+        }
+        checkpoint(&self.app).await;
+    }
+}
+
+#[cfg(unix)]
 async fn shutdown_signal() {
     use tokio::signal::unix::{SignalKind, signal};
     let mut term = signal(SignalKind::terminate()).ok();
@@ -136,6 +212,11 @@ async fn shutdown_signal() {
             let _ = int.await;
         }
     }
+}
+
+#[cfg(not(unix))]
+async fn shutdown_signal() {
+    let _ = tokio::signal::ctrl_c().await;
 }
 
 /// Accept connections until `stop` resolves; then stop every live and give open requests up

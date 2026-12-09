@@ -1,0 +1,28 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>ผังไลฟ์ typing self-test</title>
+<!-- Local stand-in for a live page's comment box (no TikTok, no network). The Enter handler
+     records what was sent and whether the key press was trusted, then clears the box like a chat
+     box does after sending. window.__noClear = true makes it keep the text (a refused comment). -->
+<p>ทดสอบช่องพิมพ์คอมเมนต์</p>
+<div data-e2e="comment-input">
+  <div id="box" contenteditable="true" placeholder="เพิ่มความคิดเห็น..." style="width:420px;height:60px;border:1px solid #888"></div>
+</div>
+<script>
+  window.__log = [];
+  window.__sent = [];
+  window.__noClear = false;
+  const box = document.getElementById('box');
+  for (const t of ['keydown', 'keypress', 'beforeinput', 'input', 'keyup']) {
+    box.addEventListener(t, (e) => {
+      __log.push({ t, trusted: e.isTrusted, it: e.inputType || '', key: e.key || '' });
+      if (t === 'keydown' && e.key === 'Enter') {
+        e.preventDefault();
+        const inputs = __log.filter((x) => x.t === 'beforeinput' || x.t === 'input');
+        __sent.push({ text: box.innerText.trim(), trusted: e.isTrusted, inputTrusted: inputs.length > 0 && inputs.every((x) => x.trusted) });
+        __log = [];
+        if (!window.__noClear) box.innerText = '';
+      }
+    });
+  }
+</script>
