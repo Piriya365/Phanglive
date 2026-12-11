@@ -171,7 +171,9 @@ pub async fn run(
 /// `error:…` (a cross-origin video can't be read) leaves the page as it was.
 pub const VIDEO_STILL_JS: &str = r#"(()=>{try{
   const old=document.getElementById('__phang_shot');if(old)old.remove();
-  const vs=[...document.querySelectorAll('video')].filter(v=>{const r=v.getBoundingClientRect();return r.width>40&&r.height>40&&v.videoWidth>0&&v.readyState>=2;});
+  const lum=(v)=>{const c=document.createElement('canvas');c.width=32;c.height=18;const g=c.getContext('2d');g.drawImage(v,0,0,32,18);const p=g.getImageData(0,0,32,18).data;let s=0;for(let i=0;i<p.length;i+=4)s+=p[i]+p[i+1]+p[i+2];return s/(p.length/4*3);};
+  // A still that comes out black (WebKit could not read the frame) would only hide the page.
+  const vs=[...document.querySelectorAll('video')].filter(v=>{const r=v.getBoundingClientRect();return r.width>40&&r.height>40&&v.videoWidth>0&&v.readyState>=2&&lum(v)>=4;});
   if(!vs.length){window.__phangShot='novideo';return 'novideo';}
   const wrap=document.createElement('div');wrap.id='__phang_shot';
   wrap.style.cssText='position:fixed;left:0;top:0;width:0;height:0;z-index:2147483647;pointer-events:none';
@@ -188,6 +190,10 @@ pub const VIDEO_STILL_JS: &str = r#"(()=>{try{
   }
   window.__phangShot='pending';document.documentElement.appendChild(wrap);return 'overlay';
 }catch(e){window.__phangShot='error';return 'error:'+String(e&&e.message||e);}})()"#;
+
+/// Diagnostics while the video still is being made to work on TikTok: each video's size, state
+/// and how bright a frame drawn from it is (null + err when it can't be read).
+pub const VIDEO_DIAG_JS: &str = r#"(()=>{return{videos:[...document.querySelectorAll('video')].map(v=>{const r=v.getBoundingClientRect();let lum=null,err='';try{const c=document.createElement('canvas');c.width=32;c.height=18;const g=c.getContext('2d');g.drawImage(v,0,0,32,18);const p=g.getImageData(0,0,32,18).data;let s=0;for(let i=0;i<p.length;i+=4)s+=p[i]+p[i+1]+p[i+2];lum=Math.round(s/(p.length/4*3));}catch(e){err=String(e&&e.message||e).slice(0,80);}return{w:Math.round(r.width),h:Math.round(r.height),vw:v.videoWidth,vh:v.videoHeight,rs:v.readyState,paused:v.paused,t:Math.round(v.currentTime),src:String(v.currentSrc||'').slice(0,30),obj:!!v.srcObject,lum,err};}),canvases:[...document.querySelectorAll('canvas')].map(c=>{const r=c.getBoundingClientRect();return Math.round(r.width)+'x'+Math.round(r.height);}).filter(s=>s!=='0x0')};})()"#;
 
 /// Removes what [`VIDEO_STILL_JS`] added.
 pub const VIDEO_STILL_CLEANUP_JS: &str = r#"(()=>{const w=document.getElementById('__phang_shot');if(w)w.remove();delete window.__phangShot;return true;})()"#;

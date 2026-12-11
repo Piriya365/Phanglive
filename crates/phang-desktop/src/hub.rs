@@ -221,7 +221,14 @@ fn ensure_hub(app: &AppHandle, shell: &Arc<Shell>, it: &HubItem) -> Result<(), S
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(20)).await;
                 match phang_native::eval_json(w.as_ref(), "window.__phangDiag||null").await {
-                    Ok(v) => eprintln!("hubdiag {label}: {v}"),
+                    Ok(v) => {
+                        eprintln!("hubdiag {label}: {v}");
+                        if let Ok(v) =
+                            phang_native::eval_json(w.as_ref(), crate::capture::VIDEO_DIAG_JS).await
+                        {
+                            eprintln!("hubvideo {label}: {v}");
+                        }
+                    }
                     Err(e) if e == "webview closed" => break,
                     Err(e) => eprintln!("hubdiag {label}: error {e}"),
                 }
