@@ -174,10 +174,23 @@ pub async fn set_muted<R: Runtime>(_webview: &Webview<R>, _muted: bool) -> Resul
 /// window's page is `document.hidden` and throttled; a ghost window's page is not.
 pub async fn set_ghost<R: Runtime>(webview: &Webview<R>, on: bool) -> Result<bool, String> {
     on_main(webview, move |pw, tx: Reply<bool>| {
-        let r = parts(&pw).map(|(_, win)| {
+        let r = parts(&pw).map(|(wk, win)| {
             let Some(win) = win else {
                 return false;
             };
+            // A ghost sits behind other windows, so macOS reports it occluded and WebKit then
+            // treats the page as hidden: timers throttled, no frames drawn (live video and chat
+            // came out blank in snapshots). WKWebView's `_setWindowOcclusionDetectionEnabled:`
+            // (WebKit SPI, checked before use) makes it ignore occlusion while a ghost.
+            let spi = sel!(_setWindowOcclusionDetectionEnabled:);
+            // SAFETY: valid WKWebView on the main thread; `respondsToSelector:` is always safe,
+            // and the selector takes a BOOL and returns void.
+            unsafe {
+                let has: Bool = msg_send![wk, respondsToSelector: spi];
+                if has.as_bool() {
+                    let _: () = msg_send![wk, _setWindowOcclusionDetectionEnabled: Bool::new(!on)];
+                }
+            }
             let alpha: f64 = if on { 0.0 } else { 1.0 };
             // NSWindowCollectionBehaviorIgnoresCycle (1 << 6) | Transient (1 << 3).
             let behavior: usize = if on { (1 << 6) | (1 << 3) } else { 0 };

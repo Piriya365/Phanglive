@@ -188,11 +188,11 @@ async fn checks(app: &AppHandle, shell: &Arc<Shell>, url: &str) -> Result<(), St
 
     // 2b. what the page sees while hidden: visibility and timer rate (TikTok may pause when hidden).
     let probe = |label: &'static str, w: tauri::WebviewWindow| async move {
-        let _ = eval(w.as_ref(), "(window.__ticks=0,clearInterval(window.__iv),window.__iv=setInterval(()=>window.__ticks++,100),true)").await;
+        let _ = eval(w.as_ref(), "(window.__ticks=0,window.__frames=0,clearInterval(window.__iv),window.__iv=setInterval(()=>window.__ticks++,100),window.__raf||(window.__raf=1,(function f(){window.__frames++;requestAnimationFrame(f);})()),true)").await;
         tokio::time::sleep(Duration::from_secs(3)).await;
         let v = eval(
             w.as_ref(),
-            "({vis:document.visibilityState,hidden:document.hidden,ticks:window.__ticks})",
+            "({vis:document.visibilityState,hidden:document.hidden,ticks:window.__ticks,frames:window.__frames})",
         )
         .await;
         println!(
@@ -206,6 +206,34 @@ async fn checks(app: &AppHandle, shell: &Arc<Shell>, url: &str) -> Result<(), St
         let ghost = phang_native::set_ghost(w.as_ref(), true).await;
         println!("SELFTEST ghost = {ghost:?}");
         probe("ghost-shown", w.clone()).await;
+        // In real use other windows cover the ghost; macOS then reports it occluded and WebKit
+        // stops drawing (live video and chat came out blank). Cover it with an opaque window.
+        let pos = w.outer_position().map_err(|e| e.to_string())?;
+        let size = w.outer_size().map_err(|e| e.to_string())?;
+        let cover = WebviewWindowBuilder::new(
+            app,
+            "selftest-cover",
+            WebviewUrl::External(
+                Url::parse("data:text/html,<body style=background:#888>")
+                    .map_err(|e| e.to_string())?,
+            ),
+        )
+        .title("cover")
+        .decorations(false)
+        .focused(false)
+        .always_on_top(true)
+        .incognito(true)
+        .build()
+        .map_err(|e| e.to_string())?;
+        let _ = cover.set_position(tauri::PhysicalPosition::new(pos.x - 40, pos.y - 40));
+        let _ = cover.set_size(tauri::PhysicalSize::new(size.width + 80, size.height + 80));
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        probe("ghost-covered", w.clone()).await;
+        let frames = eval(w.as_ref(), "window.__frames").await?;
+        check(
+            frames.as_u64().is_some_and(|f| f >= 60),
+            "a covered ghost window stopped drawing",
+        )?;
         // Hub windows type as ghosts: check that path too.
         let r = phang_native::type_comment(w.as_ref(), "ghost ✓").await;
         let sent = eval(
@@ -294,6 +322,7 @@ async fn checks(app: &AppHandle, shell: &Arc<Shell>, url: &str) -> Result<(), St
             shot.is_ok() && left == json!(false),
             "snapshot with video failed",
         )?;
+        let _ = cover.destroy();
         let _ = phang_native::set_ghost(w.as_ref(), false).await;
         let _ = w.hide();
     }
