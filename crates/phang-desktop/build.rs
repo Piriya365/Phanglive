@@ -16,6 +16,7 @@ const COMMANDS: &[&str] = &[
     "phang_monitor_wall",
     "phang_open_data_folder",
     "phang_open_external",
+    "phang_open_captures",
 ];
 
 fn main() {

@@ -33,3 +33,7 @@ pub async fn set_ghost<R: Runtime>(_webview: &Webview<R>, _on: bool) -> Result<b
 pub async fn content_top_inset<R: Runtime>(_webview: &Webview<R>) -> Result<f64, String> {
     Ok(0.0)
 }
+
+pub async fn snapshot_jpeg<R: Runtime>(_webview: &Webview<R>) -> Result<Vec<u8>, String> {
+    Err(MSG_UNSUPPORTED.to_string())
+}

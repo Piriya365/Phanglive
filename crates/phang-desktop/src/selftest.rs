@@ -4,7 +4,7 @@
 //!
 //! Checks, printing one `SELFTEST …` line each, then `SELFTEST PASS` / `SELFTEST FAIL: …` and
 //! exits 0 / 1 (after the normal shutdown: lives stopped, database checkpointed):
-//! 1. the main window (hidden, incognito) got `window.phang` with preload.js's 11 functions, and a
+//! 1. the main window (hidden, incognito) got `window.phang` with preload.js's 11 functions (+ openCaptures), and a
 //!    call goes through the ACL (`fetchStreamKey` → `ยังไม่รองรับในรุ่นนี้`);
 //! 2. a page on another origin, in a window labelled like a hub window, can reach neither a main
 //!    command nor the frame ingest command;
@@ -194,6 +194,26 @@ async fn checks(app: &AppHandle, shell: &Arc<Shell>, url: &str) -> Result<(), St
             r.is_ok()
                 && sent == json!([{"text": "ghost ✓", "trusted": true, "inputTrusted": true}]),
             "typing into a ghost window failed",
+        )?;
+        // Live snapshots are taken from ghost windows too.
+        let shot = phang_native::snapshot_jpeg(w.as_ref()).await;
+        let size = shot
+            .as_ref()
+            .ok()
+            .and_then(|j| crate::capture::jpeg_size(j));
+        println!(
+            "SELFTEST ghost snapshot -> {} bytes, {size:?} px",
+            shot.as_ref()
+                .map_or_else(|e| e.clone(), |j| j.len().to_string())
+        );
+        if let Ok(j) = &shot {
+            let _ = std::fs::write(shell.data_dir.join("selftest-snapshot.jpg"), j);
+        }
+        check(
+            shot.as_ref()
+                .is_ok_and(|j| j.len() > 2_000 && j.len() < 1_000_000)
+                && size.is_some_and(|(w, h)| w == 600 && (250..=300).contains(&h)),
+            "snapshot of a ghost window failed (want a 600 px wide JPEG under 1 MB)",
         )?;
         let _ = phang_native::set_ghost(w.as_ref(), false).await;
         let _ = w.hide();

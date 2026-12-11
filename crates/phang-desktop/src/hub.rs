@@ -231,6 +231,14 @@ fn ensure_hub(app: &AppHandle, shell: &Arc<Shell>, it: &HubItem) -> Result<(), S
             }
         });
     }
+    // A snapshot every 30 s (viewers and comments at that moment).
+    tauri::async_runtime::spawn(crate::capture::run(
+        Arc::clone(shell),
+        window.clone(),
+        label.clone(),
+        it.handle.clone(),
+        it.session_id.clone(),
+    ));
     // Closing the window the seller opened to look only hides it; the live keeps being answered.
     {
         let shell = Arc::clone(shell);

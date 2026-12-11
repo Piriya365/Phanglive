@@ -23,6 +23,7 @@ pub fn phang_shim(origin: &str) -> String {
     monitorWall: () => call('phang_monitor_wall'),
     openDataFolder: () => call('phang_open_data_folder'),
     openExternal: (url) => call('phang_open_external', {{ url }}),
+    openCaptures: (handle) => call('phang_open_captures', {{ handle }}),
   }});
   Object.defineProperty(window, 'phang', {{ value: phang, writable: false, configurable: false, enumerable: true }});
 }})();"#
@@ -42,6 +43,7 @@ pub const SHIM_FUNCTIONS: &[&str] = &[
     "monitorWall",
     "openDataFolder",
     "openExternal",
+    "openCaptures",
 ];
 
 /// Port of `electron/preload-webcast.js` for hub windows: forwards TikTok's live chat frames (the
@@ -331,8 +333,8 @@ mod tests {
             assert!(s.contains(&format!("{f}: (")), "{f}");
         }
         assert!(s.contains(r#"location.origin !== "http://127.0.0.1:5000""#));
-        // Electron's preload exposes exactly these 11.
-        assert_eq!(SHIM_FUNCTIONS.len(), 11);
+        // Electron's preload exposed these 11; `openCaptures` is new in this build.
+        assert_eq!(SHIM_FUNCTIONS.len(), 12);
     }
 
     #[test]

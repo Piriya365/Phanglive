@@ -10,8 +10,15 @@
 
 use tauri::webview::PlatformWebview;
 use tauri::{Runtime, Webview};
-use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2, ICoreWebView2_8};
-use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, ExecuteScriptCompletedHandler};
+use webview2_com::Microsoft::Web::WebView2::Win32::{
+    COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG, ICoreWebView2, ICoreWebView2_8,
+};
+use webview2_com::{
+    CallDevToolsProtocolMethodCompletedHandler, CapturePreviewCompletedHandler,
+    ExecuteScriptCompletedHandler,
+};
+use windows::Win32::System::Com::{IStream, STREAM_SEEK_SET};
+use windows::Win32::UI::Shell::SHCreateMemStream;
 use windows_core::{HSTRING, Interface};
 
 use super::{Reply, on_main};
@@ -156,4 +163,65 @@ pub async fn set_ghost<R: Runtime>(_webview: &Webview<R>, _on: bool) -> Result<b
 /// Child webviews start below the title bar here: nothing to add.
 pub async fn content_top_inset<R: Runtime>(_webview: &Webview<R>) -> Result<f64, String> {
     Ok(0.0)
+}
+
+/// `CapturePreview` as JPEG into a memory stream (WebView2 picks the quality; its JPEGs of a
+/// page are well under 1 MB).
+pub async fn snapshot_jpeg<R: Runtime>(webview: &Webview<R>) -> Result<Vec<u8>, String> {
+    on_main(webview, move |pw, tx: Reply<Vec<u8>>| {
+        let core = match core(&pw) {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = tx.send(Err(e));
+                return;
+            }
+        };
+        // SAFETY: plain shlwapi call; an empty stream.
+        let Some(stream) = (unsafe { SHCreateMemStream(None) }) else {
+            let _ = tx.send(Err("no memory stream".to_string()));
+            return;
+        };
+        let (tx_ok, tx_err) = split(tx);
+        let out = stream.clone();
+        let handler = CapturePreviewCompletedHandler::create(Box::new(move |hr| {
+            tx_ok(hr.map_err(|e| e.message()).and_then(|()| read_all(&out)));
+            Ok(())
+        }));
+        // SAFETY: valid ICoreWebView2 and IStream on the main thread.
+        let r = unsafe {
+            core.CapturePreview(
+                COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG,
+                &stream,
+                &handler,
+            )
+        };
+        if let Err(e) = r {
+            tx_err(e.message());
+        }
+    })
+    .await
+}
+
+/// Everything written to a memory stream, from the start.
+fn read_all(stream: &IStream) -> Result<Vec<u8>, String> {
+    // SAFETY: valid IStream; Read writes at most `buf.len()` bytes into `buf`.
+    unsafe {
+        stream
+            .Seek(0, STREAM_SEEK_SET, None)
+            .map_err(|e| e.message())?;
+        let mut all = Vec::new();
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            let mut n = 0u32;
+            stream
+                .Read(buf.as_mut_ptr().cast(), buf.len() as u32, Some(&mut n))
+                .ok()
+                .map_err(|e| e.message())?;
+            if n == 0 {
+                break;
+            }
+            all.extend_from_slice(&buf[..n as usize]);
+        }
+        Ok(all)
+    }
 }

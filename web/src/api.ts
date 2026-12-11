@@ -374,6 +374,8 @@ export interface DesktopBridge {
   fetchStreamKey: (accountId: string) => Promise<{ ok: boolean; server?: string; keyHint?: string; error?: string; partial?: boolean }>;
   openDataFolder: () => Promise<void>;
   openExternal: (url: string) => Promise<void>;
+  /** Opens the folder of live snapshots (one every 30 s); returns "" or an error text. New in the Tauri build. */
+  openCaptures?: (handle: string) => Promise<string>;
 }
 
 declare global {

@@ -10,12 +10,18 @@
 use std::sync::{Arc, Mutex};
 
 use block2::RcBlock;
+use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool};
 use objc2::{msg_send, sel};
-use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSWindow};
-use objc2_foundation::{NSError, NSPoint, NSProcessInfo, NSRange, NSString};
-use objc2_web_kit::WKWebView;
+use objc2_app_kit::{
+    NSBitmapImageFileType, NSBitmapImageRep, NSEvent, NSEventModifierFlags, NSEventType, NSImage,
+    NSImageCompressionFactor, NSWindow,
+};
+use objc2_foundation::{
+    NSDictionary, NSError, NSNumber, NSPoint, NSProcessInfo, NSRange, NSString,
+};
+use objc2_web_kit::{WKSnapshotConfiguration, WKWebView};
 use tauri::webview::PlatformWebview;
 use tauri::{Runtime, Webview};
 
@@ -207,4 +213,70 @@ pub async fn content_top_inset<R: Runtime>(webview: &Webview<R>) -> Result<f64, 
         let _ = tx.send(r);
     })
     .await
+}
+
+/// `takeSnapshotWithConfiguration:completionHandler:` at one pixel per point (a Retina screen
+/// would double each side), then JPEG at [`crate::JPEG_QUALITY`].
+pub async fn snapshot_jpeg<R: Runtime>(webview: &Webview<R>) -> Result<Vec<u8>, String> {
+    on_main(webview, move |pw, tx: Reply<Vec<u8>>| {
+        let (wk, win) = match parts(&pw) {
+            Ok(p) => p,
+            Err(e) => {
+                let _ = tx.send(Err(e));
+                return;
+            }
+        };
+        let Some(mtm) = MainThreadMarker::new() else {
+            let _ = tx.send(Err("not on the main thread".to_string()));
+            return;
+        };
+        // SAFETY: plain object creation and setters on the main thread.
+        let config = unsafe { WKSnapshotConfiguration::new(mtm) };
+        // `snapshotWidth` is in points and WebKit renders it at the screen's scale, so ask for
+        // width / scale points to get one pixel per point.
+        // SAFETY: valid WKWebView on the main thread; `bounds` returns a plain NSRect.
+        let b: objc2_foundation::NSRect = unsafe { msg_send![wk, bounds] };
+        let scale = win.map_or(1.0, |w| w.backingScaleFactor()).max(1.0);
+        if b.size.width >= 1.0 {
+            let w = NSNumber::new_f64(b.size.width / scale);
+            // SAFETY: as above.
+            unsafe { config.setSnapshotWidth(Some(&w)) };
+        }
+        let slot = Arc::new(Mutex::new(Some(tx)));
+        let block = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
+            let r = if !error.is_null() {
+                // SAFETY: WebKit passes a valid NSError or nil.
+                Err(unsafe { &*error }.localizedDescription().to_string())
+            } else if image.is_null() {
+                Err("no snapshot".to_string())
+            } else {
+                // SAFETY: WebKit passes a valid NSImage or nil.
+                jpeg(unsafe { &*image })
+            };
+            if let Some(tx) = slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                let _ = tx.send(r);
+            }
+        });
+        // SAFETY: valid WKWebView on the main thread; WebKit copies the block.
+        unsafe { wk.takeSnapshotWithConfiguration_completionHandler(Some(&config), &block) };
+    })
+    .await
+}
+
+/// NSImage → JPEG bytes. The snapshot holds one bitmap at the size asked for.
+fn jpeg(image: &NSImage) -> Result<Vec<u8>, String> {
+    let tiff = image
+        .TIFFRepresentation()
+        .ok_or_else(|| "snapshot has no bitmap".to_string())?;
+    let rep = NSBitmapImageRep::imageRepWithData(&tiff)
+        .ok_or_else(|| "snapshot bitmap unreadable".to_string())?;
+    let quality = NSNumber::new_f64(crate::JPEG_QUALITY);
+    // SAFETY: NSImageCompressionFactor is an AppKit constant string.
+    let key = unsafe { NSImageCompressionFactor };
+    let props = NSDictionary::from_slices(&[key], &[&*quality as &AnyObject]);
+    // SAFETY: the properties are an NSDictionary<NSBitmapImageRepPropertyKey, id> as required.
+    let data =
+        unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::JPEG, &props) }
+            .ok_or_else(|| "JPEG encoding failed".to_string())?;
+    Ok(data.to_vec())
 }

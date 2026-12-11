@@ -14,7 +14,7 @@ use tauri_plugin_dialog::DialogExt;
 use tokio::sync::oneshot;
 
 use crate::app::{MAIN_LABEL, Shell, lock};
-use crate::{hub, ids, ingest, login, monitor};
+use crate::{capture, hub, ids, ingest, login, monitor};
 
 type Shared<'a> = State<'a, Arc<Shell>>;
 
@@ -240,4 +240,29 @@ pub async fn phang_open_external(webview: Webview, url: Option<Value>) -> Result
         let _ = tauri_plugin_opener::open_url(u.as_str(), None::<&str>);
     }
     Ok(Value::Null)
+}
+
+/// Opens the live snapshots folder: one channel's (`@handle`) when it has any, else all of them.
+#[tauri::command]
+pub async fn phang_open_captures(
+    webview: Webview,
+    shell: Shared<'_>,
+    handle: Option<Value>,
+) -> Result<Value, String> {
+    main_only(&webview)?;
+    let root = capture::root(&shell.data_dir);
+    let dir = handle
+        .as_ref()
+        .and_then(Value::as_str)
+        .filter(|h| ids::is_handle(h))
+        .map(|h| capture::channel_dir(&shell.data_dir, h, ""))
+        .filter(|d| d.is_dir())
+        .unwrap_or(root);
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        return Ok(json!(e.to_string()));
+    }
+    Ok(match tauri_plugin_opener::open_path(&dir, None::<&str>) {
+        Ok(()) => json!(""),
+        Err(e) => json!(e.to_string()),
+    })
 }

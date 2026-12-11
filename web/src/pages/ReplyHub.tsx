@@ -191,6 +191,9 @@ export function ReplyHubPage() {
                         {desktop()?.showReplyHub ? (
                           <button className="btn small" onClick={async () => { const r = await desktop()!.showReplyHub!(l.sessionId); if (!r.ok) toast(r.error ?? 'เปิดไม่ได้', 'error'); }}>หน้าต่างบัญชีกลาง</button>
                         ) : null}
+                        {desktop()?.openCaptures ? (
+                          <button className="btn small" title="แอปถ่ายภาพหน้าไลฟ์ทุก 30 วินาที (จำนวนคนดูและคอมเมนต์ ณ ตอนนั้น)" onClick={async () => { const e = await desktop()!.openCaptures!(l.handle); if (e) toast(e, 'error'); }}>ภาพบันทึก</button>
+                        ) : null}
                       </div>
                     </div>
                   );

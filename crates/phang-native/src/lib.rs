@@ -158,6 +158,15 @@ pub async fn set_muted<R: Runtime>(webview: &Webview<R>, muted: bool) -> Result<
     native::set_muted(webview, muted).await
 }
 
+/// JPEG quality of [`snapshot_jpeg`] (0–1): small files, comments still readable.
+pub const JPEG_QUALITY: f64 = 0.6;
+
+/// A JPEG of what the page shows right now (the whole web view, at the screen's scale).
+/// Works with the window hidden from the seller (ghost or parked off-screen).
+pub async fn snapshot_jpeg<R: Runtime>(webview: &Webview<R>) -> Result<Vec<u8>, String> {
+    native::snapshot_jpeg(webview).await
+}
+
 /// The three CDP key events for Return, in Electron's order (keyDown, char, keyUp).
 ///
 /// Electron's `sendInputEvent({type:'keyDown'})` is a raw key down (no text) and the `char`
