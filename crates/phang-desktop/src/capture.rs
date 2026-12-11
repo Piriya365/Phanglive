@@ -145,7 +145,7 @@ pub async fn run(
         if !lock(&shell.capture).enabled {
             continue;
         }
-        match phang_native::snapshot_jpeg(window.as_ref()).await {
+        match snapshot_with_video(window.as_ref()).await {
             Ok(jpeg) => {
                 let path = file_path(&channel, Local::now());
                 let res = tauri::async_runtime::spawn_blocking(move || save(&path, &jpeg)).await;
@@ -163,6 +163,68 @@ pub async fn run(
                 }
             }
         }
+    }
+}
+
+/// Puts a still of each playing `<video>` over it as an `<img>` (WebKit's snapshot leaves video
+/// black: video is drawn outside the page). `ready` once every still has loaded; `novideo` or
+/// `error:…` (a cross-origin video can't be read) leaves the page as it was.
+pub const VIDEO_STILL_JS: &str = r#"(()=>{try{
+  const old=document.getElementById('__phang_shot');if(old)old.remove();
+  const vs=[...document.querySelectorAll('video')].filter(v=>{const r=v.getBoundingClientRect();return r.width>40&&r.height>40&&v.videoWidth>0&&v.readyState>=2;});
+  if(!vs.length){window.__phangShot='novideo';return 'novideo';}
+  const wrap=document.createElement('div');wrap.id='__phang_shot';
+  wrap.style.cssText='position:fixed;left:0;top:0;width:0;height:0;z-index:2147483647;pointer-events:none';
+  let pending=vs.length;
+  for(const v of vs){
+    const r=v.getBoundingClientRect();
+    const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;
+    c.getContext('2d').drawImage(v,0,0);
+    const url=c.toDataURL('image/jpeg',0.8);
+    const img=new Image();
+    img.style.cssText='position:fixed;left:'+r.left+'px;top:'+r.top+'px;width:'+r.width+'px;height:'+r.height+'px;object-fit:'+(getComputedStyle(v).objectFit||'contain')+';background:#000';
+    img.onload=img.onerror=()=>{if(--pending===0)window.__phangShot='ready';};
+    img.src=url;wrap.appendChild(img);
+  }
+  window.__phangShot='pending';document.documentElement.appendChild(wrap);return 'overlay';
+}catch(e){window.__phangShot='error';return 'error:'+String(e&&e.message||e);}})()"#;
+
+/// Removes what [`VIDEO_STILL_JS`] added.
+pub const VIDEO_STILL_CLEANUP_JS: &str = r#"(()=>{const w=document.getElementById('__phang_shot');if(w)w.remove();delete window.__phangShot;return true;})()"#;
+
+/// A JPEG of the page with its video in it (see [`VIDEO_STILL_JS`]); without the video still
+/// when it can't be had.
+pub async fn snapshot_with_video<R: tauri::Runtime>(
+    webview: &tauri::Webview<R>,
+) -> Result<Vec<u8>, String> {
+    let still = phang_native::eval_json(webview, VIDEO_STILL_JS)
+        .await
+        .unwrap_or_default();
+    if still == "overlay" {
+        for _ in 0..15 {
+            let s = phang_native::eval_json(webview, "window.__phangShot||''")
+                .await
+                .unwrap_or_default();
+            if s != "pending" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    } else if let Some(e) = still.as_str().filter(|s| s.starts_with("error")) {
+        log_once(e);
+    }
+    let shot = phang_native::snapshot_jpeg(webview).await;
+    if still == "overlay" {
+        let _ = phang_native::eval_json(webview, VIDEO_STILL_CLEANUP_JS).await;
+    }
+    shot
+}
+
+/// The video-still error is the same every 30 s: say it once per run.
+fn log_once(e: &str) {
+    static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        eprintln!("capture: no video still ({e})");
     }
 }
 

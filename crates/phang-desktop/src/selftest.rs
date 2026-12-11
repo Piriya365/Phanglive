@@ -242,6 +242,58 @@ async fn checks(app: &AppHandle, shell: &Arc<Shell>, url: &str) -> Result<(), St
                 && size.is_some_and(|(w, h)| w == 600 && (250..=300).contains(&h)),
             "snapshot of a ghost window failed (want a 600 px wide JPEG under 1 MB)",
         )?;
+        // A playing video (fed from a canvas, like a live page's player fed by script): its
+        // still goes over it for the snapshot, and is gone afterwards.
+        eval(
+            w.as_ref(),
+            r#"(()=>{const c=document.createElement('canvas');c.width=320;c.height=180;const g=c.getContext('2d');
+              const draw=()=>{g.fillStyle='#e5571a';g.fillRect(0,0,320,180);g.fillStyle='#fff';g.font='40px sans-serif';g.fillText('LIVE '+Date.now()%1000,20,100);};
+              draw();setInterval(draw,100);
+              const v=document.createElement('video');v.id='sv';v.muted=true;v.autoplay=true;v.playsInline=true;
+              v.style.cssText='position:absolute;left:300px;top:120px;width:240px;height:135px;background:#000';
+              v.srcObject=c.captureStream(10);document.body.appendChild(v);v.play().catch(()=>{});return true;})()"#,
+        )
+        .await?;
+        let playing = wait_for(
+            w.as_ref(),
+            "(()=>{const v=document.getElementById('sv');return v&&v.readyState>=2&&v.videoWidth>0;})()",
+            Duration::from_secs(10),
+        )
+        .await;
+        let still = eval(w.as_ref(), crate::capture::VIDEO_STILL_JS).await?;
+        let ready = wait_for(
+            w.as_ref(),
+            "window.__phangShot==='ready'",
+            Duration::from_secs(5),
+        )
+        .await;
+        let _ = eval(w.as_ref(), crate::capture::VIDEO_STILL_CLEANUP_JS).await;
+        println!(
+            "SELFTEST video still: playing {} overlay {still} ready {}",
+            playing.is_ok(),
+            ready.is_ok()
+        );
+        check(
+            playing.is_ok() && still == json!("overlay") && ready.is_ok(),
+            "could not put a still of the video over it",
+        )?;
+        let shot = crate::capture::snapshot_with_video(w.as_ref()).await;
+        let left = eval(w.as_ref(), "!!document.getElementById('__phang_shot')").await?;
+        if let Ok(j) = &shot {
+            // `PHANGLIVE_SELFTEST_OUT=<folder>` keeps it for a look (run.sh deletes its scratch).
+            if let Some(dir) = std::env::var_os("PHANGLIVE_SELFTEST_OUT") {
+                let _ = std::fs::write(std::path::Path::new(&dir).join("selftest-video.jpg"), j);
+            }
+        }
+        println!(
+            "SELFTEST video snapshot -> {} bytes, overlay left behind = {left}",
+            shot.as_ref()
+                .map_or_else(|e| e.clone(), |j| j.len().to_string())
+        );
+        check(
+            shot.is_ok() && left == json!(false),
+            "snapshot with video failed",
+        )?;
         let _ = phang_native::set_ghost(w.as_ref(), false).await;
         let _ = w.hide();
     }
