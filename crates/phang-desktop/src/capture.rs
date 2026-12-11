@@ -2,8 +2,9 @@
 //! account's page for each live (its hub window) is saved as a JPEG, so the seller can look back
 //! at how many people were watching and what they commented at that moment.
 //!
-//! Files: `<data>/captures/@<handle>/<YYYY-MM-DD>/<HH-MM-SS>.jpg` (local time). Kept for the
-//! seller's chosen number of days, or until they delete them.
+//! Files: `<root>/@<handle>/<YYYY-MM-DD>/<HH-MM-SS>.jpg` (local time), where `<root>` is the
+//! folder the seller picked or `<data>/captures`. Kept for the seller's chosen number of days, or
+//! until they delete them.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -26,12 +27,15 @@ pub const SETTINGS_FILE: &str = "capture-settings.json";
 
 /// The seller's snapshot settings (desktop app only, so kept next to the database rather than in
 /// it).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub enabled: bool,
     pub every_seconds: u64,
     pub keep_days: u64,
+    /// The folder the seller picked for snapshots (absolute); `None` = `<data>/captures`. Set only
+    /// through the folder picker, cleared with `{"customFolder": null}`.
+    pub custom_folder: Option<PathBuf>,
 }
 
 impl Default for Settings {
@@ -40,6 +44,7 @@ impl Default for Settings {
             enabled: true,
             every_seconds: 30,
             keep_days: 0,
+            custom_folder: None,
         }
     }
 }
@@ -53,6 +58,13 @@ impl Settings {
         }
         if !KEEP_CHOICES.contains(&self.keep_days) {
             self.keep_days = d.keep_days;
+        }
+        if self
+            .custom_folder
+            .as_ref()
+            .is_some_and(|f| !f.is_absolute())
+        {
+            self.custom_folder = None;
         }
         self
     }
@@ -68,11 +80,22 @@ impl Settings {
         if let Some(v) = patch.get("keepDays").and_then(Value::as_u64) {
             self.keep_days = v;
         }
+        // A path can't be set from the page (only the native folder picker sets one), only cleared.
+        if patch.get("customFolder").is_some_and(Value::is_null) {
+            self.custom_folder = None;
+        }
         self.normalized()
     }
 
     pub fn every(&self) -> Duration {
         Duration::from_secs(self.every_seconds)
+    }
+
+    /// The folder every channel's snapshots go into: the picked one, else `<data>/captures`.
+    pub fn root(&self, data_dir: &Path) -> PathBuf {
+        self.custom_folder
+            .clone()
+            .unwrap_or_else(|| data_dir.join(DIR))
     }
 
     /// The stored settings, or the defaults when there are none (or they don't parse).
@@ -90,17 +113,12 @@ impl Settings {
     }
 }
 
-/// The folder under the data folder that holds every capture.
+/// The folder under the data folder that holds every capture unless the seller picked another.
 pub const DIR: &str = "captures";
 
-/// `<data>/captures`.
-pub fn root(data_dir: &Path) -> PathBuf {
-    data_dir.join(DIR)
-}
-
-/// One channel's folder: `@<handle>`, or `live-<session>` for a handle that isn't one (never a
-/// path outside `captures`).
-pub fn channel_dir(data_dir: &Path, handle: &str, session_id: &str) -> PathBuf {
+/// One channel's folder under `root`: `@<handle>`, or `live-<session>` for a handle that isn't
+/// one (never a path outside `root`).
+pub fn channel_dir(root: &Path, handle: &str, session_id: &str) -> PathBuf {
     let name = if ids::is_handle(handle) {
         format!("@{handle}")
     } else if ids::is_session_id(session_id) {
@@ -108,7 +126,19 @@ pub fn channel_dir(data_dir: &Path, handle: &str, session_id: &str) -> PathBuf {
     } else {
         "live".to_string()
     };
-    root(data_dir).join(name)
+    root.join(name)
+}
+
+/// Whether a folder name is one [`channel_dir`] makes (so pruning a folder the seller picked never
+/// looks into their own folders).
+fn is_channel_name(name: &str) -> bool {
+    name.starts_with('@') || name == "live" || name.starts_with("live-")
+}
+
+/// Whether a file name is one [`file_path`] makes (`HH-MM-SS.jpg`).
+fn is_snapshot_name(name: &str) -> bool {
+    name.strip_suffix(".jpg")
+        .is_some_and(|t| chrono::NaiveTime::parse_from_str(t, "%H-%M-%S").is_ok())
 }
 
 /// `<channel>/<YYYY-MM-DD>/<HH-MM-SS>.jpg`.
@@ -126,10 +156,10 @@ pub async fn run(
     handle: String,
     session_id: String,
 ) {
-    let channel = channel_dir(&shell.data_dir, &handle, &session_id);
     let mut failures = 0u32;
+    let mut missing_logged = false;
     loop {
-        let s = *lock(&shell.capture);
+        let s = lock(&shell.capture).clone();
         // Switched off: look again in a few seconds, so switching on takes effect soon.
         tokio::time::sleep(if s.enabled {
             s.every()
@@ -142,9 +172,21 @@ pub async fn run(
         if !alive {
             return;
         }
-        if !lock(&shell.capture).enabled {
+        let s = lock(&shell.capture).clone();
+        if !s.enabled {
             continue;
         }
+        // A picked folder that is gone (an unplugged drive): skip rather than recreate it.
+        let root = s.root(&shell.data_dir);
+        if s.custom_folder.is_some() && !root.is_dir() {
+            if !missing_logged {
+                eprintln!("capture {label}: folder missing: {}", root.display());
+                missing_logged = true;
+            }
+            continue;
+        }
+        missing_logged = false;
+        let channel = channel_dir(&root, &handle, &session_id);
         match snapshot_with_video(window.as_ref()).await {
             Ok(jpeg) => {
                 let path = file_path(&channel, Local::now());
@@ -234,9 +276,10 @@ fn log_once(e: &str) {
     }
 }
 
-/// Deletes snapshots older than `keep_days` (0 = keep all): for each channel folder, the day
-/// folders (`YYYY-MM-DD`) at least `keep_days` days before `today`. Only `.jpg` files are removed,
-/// then the day folder if that left it empty; nothing else is touched. Returns the files removed.
+/// Deletes snapshots older than `keep_days` (0 = keep all): for each channel folder (`@…`,
+/// `live`, `live-…`), the day folders (`YYYY-MM-DD`) at least `keep_days` days before `today`.
+/// Only snapshot files (`HH-MM-SS.jpg`) are removed, then the day folder if that left it empty;
+/// nothing else is touched. Returns the files removed.
 pub fn prune(root: &Path, today: NaiveDate, keep_days: u64) -> usize {
     if keep_days == 0 {
         return 0;
@@ -245,7 +288,10 @@ pub fn prune(root: &Path, today: NaiveDate, keep_days: u64) -> usize {
     let Ok(channels) = std::fs::read_dir(root) else {
         return 0;
     };
-    for ch in channels.flatten().filter(|e| e.path().is_dir()) {
+    for ch in channels
+        .flatten()
+        .filter(|e| e.path().is_dir() && e.file_name().to_str().is_some_and(is_channel_name))
+    {
         let Ok(days) = std::fs::read_dir(ch.path()) else {
             continue;
         };
@@ -265,7 +311,7 @@ pub fn prune(root: &Path, today: NaiveDate, keep_days: u64) -> usize {
             for f in std::fs::read_dir(&path).into_iter().flatten().flatten() {
                 let p = f.path();
                 if p.is_file()
-                    && p.extension().is_some_and(|x| x == "jpg")
+                    && f.file_name().to_str().is_some_and(is_snapshot_name)
                     && std::fs::remove_file(&p).is_ok()
                 {
                     removed += 1;
@@ -289,8 +335,10 @@ pub async fn prune_loop(shell: Arc<Shell>) {
 }
 
 pub async fn prune_now(shell: &Shell) {
-    let keep = lock(&shell.capture).keep_days;
-    let root = root(&shell.data_dir);
+    let (keep, root) = {
+        let s = lock(&shell.capture);
+        (s.keep_days, s.root(&shell.data_dir))
+    };
     let today = Local::now().date_naive();
     let n = tauri::async_runtime::spawn_blocking(move || prune(&root, today, keep))
         .await
@@ -337,7 +385,7 @@ mod tests {
 
     #[test]
     fn paths() {
-        let data = Path::new("/d");
+        let data = Path::new("/d/captures");
         assert_eq!(
             channel_dir(data, "shop.th", "s1"),
             PathBuf::from("/d/captures/@shop.th")
@@ -366,19 +414,49 @@ mod tests {
     fn settings_rules() {
         let d = Settings::default();
         assert_eq!((d.enabled, d.every_seconds, d.keep_days), (true, 30, 0));
-        let s =
-            d.patched(&serde_json::json!({"enabled": false, "everySeconds": 60, "keepDays": 30}));
+        assert_eq!(d.root(Path::new("/d")), PathBuf::from("/d/captures"));
+        let s = d
+            .clone()
+            .patched(&serde_json::json!({"enabled": false, "everySeconds": 60, "keepDays": 30}));
         assert_eq!((s.enabled, s.every_seconds, s.keep_days), (false, 60, 30));
         // Outside the choices, wrong types and missing fields.
         let s = s.patched(&serde_json::json!({"everySeconds": 1, "keepDays": "7"}));
         assert_eq!((s.enabled, s.every_seconds, s.keep_days), (false, 30, 30));
-        assert_eq!(s.patched(&Value::Null), s);
+        assert_eq!(s.clone().patched(&Value::Null), s);
+
+        // The page can clear a picked folder but never set one.
+        let picked = Settings {
+            custom_folder: Some(PathBuf::from("/Volumes/Drive/Lives")),
+            ..s.clone()
+        };
+        assert_eq!(
+            picked.root(Path::new("/d")),
+            PathBuf::from("/Volumes/Drive/Lives")
+        );
+        let same = picked
+            .clone()
+            .patched(&serde_json::json!({"customFolder": "/etc"}));
+        assert_eq!(same, picked);
+        assert_eq!(
+            picked
+                .clone()
+                .patched(&serde_json::json!({"customFolder": null}))
+                .custom_folder,
+            None
+        );
+        let relative = Settings {
+            custom_folder: Some(PathBuf::from("rel")),
+            ..s.clone()
+        };
+        assert_eq!(relative.normalized().custom_folder, None);
 
         let dir = std::env::temp_dir().join(format!("phang-capset-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         assert_eq!(Settings::load(&dir), d);
         s.save(&dir).unwrap();
         assert_eq!(Settings::load(&dir), s);
+        picked.save(&dir).unwrap();
+        assert_eq!(Settings::load(&dir), picked);
         std::fs::write(dir.join(SETTINGS_FILE), b"{oops").unwrap();
         assert_eq!(Settings::load(&dir), d);
         let _ = std::fs::remove_dir_all(&dir);
@@ -393,12 +471,19 @@ mod tests {
             std::fs::write(ch.join(day).join("10-00-00.jpg"), b"j").unwrap();
         }
         std::fs::write(ch.join("2026-12-01").join("note.txt"), b"keep").unwrap();
+        std::fs::write(ch.join("2026-12-01").join("IMG_0001.jpg"), b"keep").unwrap();
         std::fs::create_dir_all(ch.join("other")).unwrap();
+        // The seller's own folders next to the channel folders (a picked folder) are left alone.
+        let mine = root.join("Holiday").join("2026-12-01");
+        std::fs::create_dir_all(&mine).unwrap();
+        std::fs::write(mine.join("10-00-00.jpg"), b"mine").unwrap();
         let today = NaiveDate::from_ymd_opt(2026, 12, 11).unwrap();
         assert_eq!(prune(&root, today, 0), 0);
         // Keep 7 days: 12-05 .. 12-11 stay.
         assert_eq!(prune(&root, today, 7), 2);
         assert!(ch.join("2026-12-01/note.txt").exists());
+        assert!(ch.join("2026-12-01/IMG_0001.jpg").exists());
+        assert!(mine.join("10-00-00.jpg").exists());
         assert!(!ch.join("2026-12-01/10-00-00.jpg").exists());
         assert!(!ch.join("2026-12-04").exists());
         assert!(ch.join("2026-12-05/10-00-00.jpg").exists());
@@ -423,7 +508,7 @@ mod tests {
     #[test]
     fn saves_into_new_folders() {
         let dir = std::env::temp_dir().join(format!("phang-capture-{}", std::process::id()));
-        let path = file_path(&channel_dir(&dir, "shop", "s"), Local::now());
+        let path = file_path(&channel_dir(&dir.join(DIR), "shop", "s"), Local::now());
         save(&path, b"\xff\xd8jpeg").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"\xff\xd8jpeg");
         let _ = std::fs::remove_dir_all(&dir);

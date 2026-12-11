@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, desktop, type Account, type CaptureSettings, type HubTestRow, type ReplyHub } from '../api';
+import { api, desktop, type Account, type CaptureSettings, type CaptureState, type HubTestRow, type ReplyHub } from '../api';
 import { Badge, Icon, Modal, toast, usePoll } from '../ui';
 import { Toggle } from './AccountExtras';
 
@@ -590,16 +590,24 @@ function SetupList({ hub, accounts }: { hub: ReplyHub; accounts: Account[] }) {
 const EVERY_LABELS: [number, string][] = [[15, '15 วินาที'], [30, '30 วินาที'], [60, '1 นาที'], [300, '5 นาที']];
 const KEEP_LABELS: [number, string][] = [[0, 'เก็บไว้จนกว่าจะลบเอง'], [7, '7 วัน'], [30, '30 วัน'], [90, '90 วัน']];
 
-// Live snapshots (desktop app only): on/off, how often, how long to keep them.
+// Live snapshots (desktop app only): on/off, how often, how long to keep them, where.
 function CaptureCard() {
   const d = desktop();
-  const [s, setS] = useState<CaptureSettings | null>(null);
+  const [s, setS] = useState<CaptureState | null>(null);
   useEffect(() => {
     d?.captureSettings?.().then(setS).catch(() => {});
   }, [d]);
   if (!d?.captureSettings || !s) return null;
   const save = async (patch: Partial<CaptureSettings>, ok: string) => {
     try { setS(await d.captureSettings!(patch)); toast(ok); } catch (e) { toast(errMsg(e), 'error'); }
+  };
+  const pick = async () => {
+    try {
+      const r = await d.pickCaptureFolder!();
+      setS(r);
+      if (r.error) toast(r.error, 'error');
+      else if (!r.cancelled) toast('ภาพใหม่จะเก็บที่โฟลเดอร์นี้ (ภาพเดิมยังอยู่ที่เดิม)');
+    } catch (e) { toast(errMsg(e), 'error'); }
   };
   return (
     <section className="card">
@@ -623,10 +631,17 @@ function CaptureCard() {
           </select>
         </label>
       </div>
+      <div className="field" style={{ marginTop: 8, marginBottom: 0 }}>
+        <span>เก็บภาพที่</span>
+        <code className="small" style={{ wordBreak: 'break-all' }} title={s.folder}>{s.folder}</code>
+        <span className="muted small">{s.customFolder ? 'โฟลเดอร์ที่คุณเลือก' : 'โฟลเดอร์ของแอป'} · แยกโฟลเดอร์ตามช่อง (@ไอดี) และวันที่</span>
+      </div>
       <div className="row gap wrap" style={{ marginTop: 8, alignItems: 'center' }}>
         {d.openCaptures ? <button className="btn small" onClick={async () => { const e = await d.openCaptures!(''); if (e) toast(e, 'error'); }}>เปิดโฟลเดอร์ภาพ</button> : null}
-        <span className="muted small">ภาพละไม่ถึง 1 MB · ไลฟ์ 2 ชม. ที่ถ่ายทุก 30 วินาที ≈ 240 ภาพ</span>
+        {d.pickCaptureFolder ? <button className="btn small" onClick={pick}>เปลี่ยนโฟลเดอร์…</button> : null}
+        {s.customFolder ? <button className="btn small" onClick={() => save({ customFolder: null }, 'กลับไปเก็บที่โฟลเดอร์ของแอปแล้ว')}>ใช้โฟลเดอร์ของแอป</button> : null}
       </div>
+      <p className="muted small" style={{ margin: '6px 0 0' }}>ภาพละไม่ถึง 1 MB · ไลฟ์ 2 ชม. ที่ถ่ายทุก 30 วินาที ≈ 240 ภาพ</p>
     </section>
   );
 }

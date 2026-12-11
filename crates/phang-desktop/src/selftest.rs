@@ -4,7 +4,7 @@
 //!
 //! Checks, printing one `SELFTEST …` line each, then `SELFTEST PASS` / `SELFTEST FAIL: …` and
 //! exits 0 / 1 (after the normal shutdown: lives stopped, database checkpointed):
-//! 1. the main window (hidden, incognito) got `window.phang` with preload.js's 11 functions (+ openCaptures, captureSettings, saveComments), and a
+//! 1. the main window (hidden, incognito) got `window.phang` with preload.js's 11 functions (+ openCaptures, captureSettings, pickCaptureFolder, saveComments), and a
 //!    call goes through the ACL (`fetchStreamKey` → `ยังไม่รองรับในรุ่นนี้`);
 //! 2. a page on another origin, in a window labelled like a hub window, can reach neither a main
 //!    command nor the frame ingest command;
@@ -118,7 +118,7 @@ async fn checks(app: &AppHandle, shell: &Arc<Shell>, url: &str) -> Result<(), St
     // Snapshot settings: a change is applied, saved, and read back.
     eval(
         &main,
-        "(window.__cs=null,window.phang.captureSettings({everySeconds:60,keepDays:7}).then(r=>window.__cs=r,e=>window.__cs={rejected:String(e)}),true)",
+        "(window.__cs=null,window.phang.captureSettings({everySeconds:60,keepDays:7,customFolder:'/etc'}).then(r=>window.__cs=r,e=>window.__cs={rejected:String(e)}),true)",
     )
     .await?;
     let cs = wait_for(&main, "window.__cs", Duration::from_secs(10)).await?;
@@ -127,6 +127,9 @@ async fn checks(app: &AppHandle, shell: &Arc<Shell>, url: &str) -> Result<(), St
         cs["enabled"] == json!(true)
             && cs["everySeconds"] == json!(60)
             && cs["keepDays"] == json!(7)
+            // A folder can't be set from the page, only through the native picker.
+            && cs["customFolder"].is_null()
+            && cs["folder"] == json!(shell.data_dir.join("captures").to_string_lossy())
             && crate::capture::Settings::load(&shell.data_dir).every_seconds == 60,
         "capture settings were not saved",
     )?;

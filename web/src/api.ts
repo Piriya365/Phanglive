@@ -377,7 +377,9 @@ export interface DesktopBridge {
   /** Opens the folder of live snapshots (one every 30 s); returns "" or an error text. New in the Tauri build. */
   openCaptures?: (handle: string) => Promise<string>;
   /** Reads (no patch) or changes the live snapshot settings. New in the Tauri build. */
-  captureSettings?: (patch?: Partial<CaptureSettings>) => Promise<CaptureSettings & { folder: string }>;
+  captureSettings?: (patch?: Partial<CaptureSettings>) => Promise<CaptureState>;
+  /** Folder dialog for where snapshots go; nothing changes when cancelled or not writable. New in the Tauri build. */
+  pickCaptureFolder?: () => Promise<CaptureState & { cancelled?: boolean; error?: string }>;
   /** Saves every comment of a live as CSV (save dialog). New in the Tauri build. */
   saveComments?: (sessionId: string, handle: string) => Promise<{ ok: boolean; path?: string; count?: number; cancelled?: boolean; error?: string }>;
 }
@@ -387,7 +389,11 @@ export interface CaptureSettings {
   everySeconds: number;
   /** 0 = keep until the seller deletes them. */
   keepDays: number;
+  /** The folder the seller picked; null = the app's own folder. Can only be cleared (null) here. */
+  customFolder: string | null;
 }
+
+export type CaptureState = CaptureSettings & { /** Where snapshots go now. */ folder: string };
 
 declare global {
   interface Window {

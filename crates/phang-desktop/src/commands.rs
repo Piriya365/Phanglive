@@ -250,12 +250,12 @@ pub async fn phang_open_captures(
     handle: Option<Value>,
 ) -> Result<Value, String> {
     main_only(&webview)?;
-    let root = capture::root(&shell.data_dir);
+    let root = lock(&shell.capture).root(&shell.data_dir);
     let dir = handle
         .as_ref()
         .and_then(Value::as_str)
         .filter(|h| ids::is_handle(h))
-        .map(|h| capture::channel_dir(&shell.data_dir, h, ""))
+        .map(|h| capture::channel_dir(&root, h, ""))
         .filter(|d| d.is_dir())
         .unwrap_or(root);
     if let Err(e) = std::fs::create_dir_all(&dir) {
@@ -267,8 +267,9 @@ pub async fn phang_open_captures(
     })
 }
 
-/// Live snapshot settings: `patch` (any of `enabled`, `everySeconds`, `keepDays`) is applied and
-/// saved; the answer is the settings now in force, plus the folder they go to.
+/// Live snapshot settings: `patch` (any of `enabled`, `everySeconds`, `keepDays`, or
+/// `customFolder: null` to go back to the app's folder) is applied and saved; the answer is the
+/// settings now in force, plus the folder snapshots go to.
 #[tauri::command]
 pub async fn phang_capture_settings(
     webview: Webview,
@@ -276,21 +277,93 @@ pub async fn phang_capture_settings(
     patch: Option<Value>,
 ) -> Result<Value, String> {
     main_only(&webview)?;
-    let (s, changed) = {
+    let next = lock(&shell.capture)
+        .clone()
+        .patched(patch.as_ref().unwrap_or(&Value::Null));
+    apply_capture_settings(&shell, next).await
+}
+
+/// Lets the seller pick the folder snapshots go to (a native folder dialog). The answer is like
+/// [`phang_capture_settings`]'s, plus `cancelled: true` when they closed the dialog, or an
+/// `error` when the folder can't be written to (nothing is changed then).
+#[tauri::command]
+pub async fn phang_pick_capture_folder(
+    app: AppHandle,
+    webview: Webview,
+    shell: Shared<'_>,
+) -> Result<Value, String> {
+    main_only(&webview)?;
+    let cur = lock(&shell.capture).clone();
+    let (tx, rx) = oneshot::channel();
+    let mut d = app
+        .dialog()
+        .file()
+        .set_title("เลือกโฟลเดอร์เก็บภาพบันทึก")
+        .set_directory(cur.root(&shell.data_dir));
+    if let Some(w) = app.get_window(MAIN_LABEL) {
+        d = d.set_parent(&w);
+    }
+    d.pick_folder(move |r| {
+        let _ = tx.send(r);
+    });
+    let Some(dir) = rx.await.ok().flatten().and_then(|p| p.into_path().ok()) else {
+        let mut v = capture_settings_json(&shell, &cur)?;
+        v["cancelled"] = json!(true);
+        return Ok(v);
+    };
+    let probe = dir.clone();
+    let writable = tauri::async_runtime::spawn_blocking(move || writable(&probe))
+        .await
+        .map_err(|e| e.to_string())?;
+    if let Err(e) = writable {
+        let mut v = capture_settings_json(&shell, &cur)?;
+        v["error"] = json!(format!("โฟลเดอร์นี้บันทึกไฟล์ไม่ได้: {e}"));
+        return Ok(v);
+    }
+    // The app's own folder picked again = back to the default.
+    let default = cur.clone().patched(&json!({"customFolder": null}));
+    let custom = (dir != default.root(&shell.data_dir)).then_some(dir);
+    apply_capture_settings(
+        &shell,
+        capture::Settings {
+            custom_folder: custom,
+            ..cur
+        },
+    )
+    .await
+}
+
+/// Whether a file can be created in `dir` (a test file, removed again).
+fn writable(dir: &std::path::Path) -> Result<(), String> {
+    if !dir.is_absolute() || !dir.is_dir() {
+        return Err("ไม่พบโฟลเดอร์".into());
+    }
+    let probe = dir.join(format!(".phanglive-write-test-{}", std::process::id()));
+    std::fs::write(&probe, b"").map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(&probe);
+    Ok(())
+}
+
+/// Puts `next` in force and saves it (pruning with the new rules) when it differs.
+async fn apply_capture_settings(shell: &Shell, next: capture::Settings) -> Result<Value, String> {
+    let changed = {
         let mut cur = lock(&shell.capture);
-        let next = cur.patched(patch.as_ref().unwrap_or(&Value::Null));
         let changed = next != *cur;
-        *cur = next;
-        (next, changed)
+        *cur = next.clone();
+        changed
     };
     if changed {
-        if let Err(e) = s.save(&shell.data_dir) {
+        if let Err(e) = next.save(&shell.data_dir) {
             return Err(format!("บันทึกการตั้งค่าไม่ได้: {e}"));
         }
-        crate::capture::prune_now(&shell).await;
+        crate::capture::prune_now(shell).await;
     }
+    capture_settings_json(shell, &next)
+}
+
+fn capture_settings_json(shell: &Shell, s: &capture::Settings) -> Result<Value, String> {
     let mut v = serde_json::to_value(s).map_err(|e| e.to_string())?;
-    v["folder"] = json!(capture::root(&shell.data_dir).to_string_lossy());
+    v["folder"] = json!(s.root(&shell.data_dir).to_string_lossy());
     Ok(v)
 }
 
