@@ -206,8 +206,10 @@ async fn checks(app: &AppHandle, shell: &Arc<Shell>, url: &str) -> Result<(), St
         let ghost = phang_native::set_ghost(w.as_ref(), true).await;
         println!("SELFTEST ghost = {ghost:?}");
         probe("ghost-shown", w.clone()).await;
-        // In real use other windows cover the ghost; macOS then reports it occluded and WebKit
-        // stops drawing (live video and chat came out blank). Cover it with an opaque window.
+
+        // In real use other windows would cover the ghost; macOS then reports it occluded and
+        // stops drawing (live video and chat came out blank). An opaque always-on-top window over
+        // it must not do that.
         let pos = w.outer_position().map_err(|e| e.to_string())?;
         let size = w.outer_size().map_err(|e| e.to_string())?;
         let cover = WebviewWindowBuilder::new(
@@ -229,6 +231,12 @@ async fn checks(app: &AppHandle, shell: &Arc<Shell>, url: &str) -> Result<(), St
         let _ = cover.set_size(tauri::PhysicalSize::new(size.width + 80, size.height + 80));
         tokio::time::sleep(Duration::from_millis(500)).await;
         probe("ghost-covered", w.clone()).await;
+        let _ = eval(
+            w.as_ref(),
+            "(()=>{const v=document.getElementById('mv');if(v)v.remove();return true;})()",
+        )
+        .await;
+        mse_check(&w).await?;
         let frames = eval(w.as_ref(), "window.__frames").await?;
         check(
             frames.as_u64().is_some_and(|f| f >= 60),
@@ -744,4 +752,42 @@ async fn panel_checks(app: &AppHandle, shell: &Arc<Shell>) -> Result<(), String>
         "window.phang gone",
     )?;
     Ok(())
+}
+
+/// A live page's player is a `<video>` fed through Media Source Extensions. In a covered ghost
+/// window its frames must still be readable (drawn to a canvas) for the snapshot's video still.
+/// Needs `mse.mp4` next to the page (run.sh makes it with ffmpeg); skipped without it.
+async fn mse_check(w: &tauri::WebviewWindow) -> Result<(), String> {
+    let has = eval(
+        w.as_ref(),
+        "(window.__mse=null,fetch('mse.mp4').then(r=>r.ok?r.arrayBuffer():null).then(b=>{if(!b){window.__mse='none';return;}const ms=new MediaSource();const v=document.createElement('video');v.id='mv';v.muted=true;v.playsInline=true;v.style.cssText='position:absolute;left:20px;top:140px;width:240px;height:135px';v.src=URL.createObjectURL(ms);document.body.appendChild(v);ms.addEventListener('sourceopen',()=>{const sb=ms.addSourceBuffer('video/mp4; codecs=\"avc1.42C01E\"');sb.addEventListener('updateend',()=>{try{ms.endOfStream();}catch(e){}v.play().catch(e=>window.__mse='play: '+e);window.__mse='ok';});sb.appendBuffer(b);});}).catch(e=>window.__mse='err: '+e),true)",
+    )
+    .await;
+    let state = wait_for(w.as_ref(), "window.__mse", Duration::from_secs(10)).await;
+    if state.as_ref().ok() == Some(&json!("none")) {
+        println!("SELFTEST mse: skipped (no mse.mp4)");
+        return Ok(());
+    }
+    has?;
+    let playing = wait_for(
+        w.as_ref(),
+        "(()=>{const v=document.getElementById('mv');return v&&v.readyState>=2&&v.currentTime>0.5&&!v.paused;})()",
+        Duration::from_secs(10),
+    )
+    .await;
+    let diag = eval(w.as_ref(), crate::capture::VIDEO_DIAG_JS).await?;
+    println!(
+        "SELFTEST mse: state {state:?} playing {} videos {}",
+        playing.is_ok(),
+        diag["videos"]
+    );
+    let lum = diag["videos"]
+        .as_array()
+        .and_then(|a| a.iter().find(|v| v["w"] == json!(240)))
+        .and_then(|v| v["lum"].as_u64())
+        .unwrap_or(0);
+    check(
+        playing.is_ok() && lum >= 4,
+        "an MSE video in a covered ghost window gives black frames",
+    )
 }

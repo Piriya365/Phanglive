@@ -170,8 +170,13 @@ pub async fn set_muted<R: Runtime>(_webview: &Webview<R>, _muted: bool) -> Resul
 }
 
 /// Make the window invisible to the seller but still "on screen" for WebKit: fully transparent,
-/// clicks pass through, behind other windows, left out of window cycling. A hidden (ordered-out)
+/// clicks pass through, left out of window cycling and Mission Control. A hidden (ordered-out)
 /// window's page is `document.hidden` and throttled; a ghost window's page is not.
+///
+/// It floats above other windows (status-bar level, on every Space, also over full-screen apps):
+/// once another window covers it, macOS stops drawing its video (a live's player gave only black
+/// frames) even with occlusion detection off. Being fully transparent and click-through, it
+/// covers nothing for the seller.
 pub async fn set_ghost<R: Runtime>(webview: &Webview<R>, on: bool) -> Result<bool, String> {
     on_main(webview, move |pw, tx: Reply<bool>| {
         let r = parts(&pw).map(|(wk, win)| {
@@ -192,16 +197,24 @@ pub async fn set_ghost<R: Runtime>(webview: &Webview<R>, on: bool) -> Result<boo
                 }
             }
             let alpha: f64 = if on { 0.0 } else { 1.0 };
-            // NSWindowCollectionBehaviorIgnoresCycle (1 << 6) | Transient (1 << 3).
-            let behavior: usize = if on { (1 << 6) | (1 << 3) } else { 0 };
+            // NSWindowCollectionBehavior CanJoinAllSpaces (1 << 0) | Transient (1 << 3) |
+            // IgnoresCycle (1 << 6) | FullScreenAuxiliary (1 << 8).
+            let behavior: usize = if on {
+                (1 << 0) | (1 << 3) | (1 << 6) | (1 << 8)
+            } else {
+                0
+            };
+            // NSStatusWindowLevel (25) while a ghost, NSNormalWindowLevel (0) otherwise.
+            let level: isize = if on { 25 } else { 0 };
             // SAFETY: valid NSWindow on the main thread (see `parts`); these setters take plain
             // values and return void.
             unsafe {
                 let _: () = msg_send![win, setAlphaValue: alpha];
                 let _: () = msg_send![win, setIgnoresMouseEvents: Bool::new(on)];
                 let _: () = msg_send![win, setCollectionBehavior: behavior];
+                let _: () = msg_send![win, setLevel: level];
                 if on {
-                    let _: () = msg_send![win, orderBack: std::ptr::null::<AnyObject>()];
+                    let _: () = msg_send![win, orderFrontRegardless];
                 }
             }
             true
