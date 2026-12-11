@@ -6,7 +6,7 @@ name: Windows build
 on:
   push:
     tags: ["v*"]
-    branches: [rust-migration]
+    branches: [main]
     paths: [".github/workflows/windows.yml"]
   workflow_dispatch:
 
