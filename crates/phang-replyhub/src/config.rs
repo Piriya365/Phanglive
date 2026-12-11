@@ -378,16 +378,8 @@ pub fn apply_patch(
         if c.channels.is_empty() {
             return Err(ApiError::bad("NO_CHANNELS", "เลือกอย่างน้อย 1 ช่องให้บัญชีนี้ตอบ"));
         }
-        let (lines, _) = parse_reply_script(&c.script);
-        let (promo, _) = parse_promo_lines(&c.promo.lines);
-        let replies = !c.no_replies && !lines.is_empty();
-        let promos = c.promo.enabled && !promo.is_empty();
-        if !replies && !promos {
-            return Err(ApiError::bad(
-                "NOTHING_TO_POST",
-                "เปิดประกาศโปร (ใส่ข้อความอย่างน้อย 1 บรรทัด) หรือเปิดตอบคอมเมนต์ตามสคริปก่อน",
-            ));
-        }
+        // Nothing to post is allowed (Go refused it with NOTHING_TO_POST): the shared account
+        // then only watches, so the desktop app records the comments and takes snapshots.
     }
     Ok(c)
 }

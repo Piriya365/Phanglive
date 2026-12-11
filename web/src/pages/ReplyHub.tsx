@@ -77,7 +77,7 @@ export function ReplyHubPage() {
         </div>
         <div className="row gap">
           {h.enabled ? <Badge tone="ok">เปิดใช้อยู่</Badge> : <Badge tone="muted">ปิดอยู่</Badge>}
-          <button className={`btn ${h.enabled ? '' : 'primary'}`} disabled={busy} onClick={() => save({ enabled: !h.enabled, ...(scriptDirty ? { script } : {}) }, h.enabled ? 'ปิดคอมเมนต์อัตโนมัติแล้ว' : 'เปิดคอมเมนต์อัตโนมัติแล้ว')}>
+          <button className={`btn ${h.enabled ? '' : 'primary'}`} disabled={busy} onClick={() => save({ enabled: !h.enabled, ...(scriptDirty ? { script } : {}) }, h.enabled ? 'ปิดใช้แล้ว' : (!h.noReplies && h.lines.length) || (h.promo.enabled && h.promoLines.length) ? 'เปิดคอมเมนต์อัตโนมัติแล้ว' : 'เปิดใช้แล้ว — เก็บคอมเมนต์และถ่ายภาพอย่างเดียว ไม่โพสต์อะไร')}>
             {h.enabled ? 'ปิดใช้' : 'เปิดใช้'}
           </button>
         </div>
@@ -559,7 +559,7 @@ function SetupList({ hub, accounts }: { hub: ReplyHub; accounts: Account[] }) {
   const steps: { ok: boolean; text: string; hint?: string }[] = [
     { ok: signed, text: 'บัญชี TikTok สำหรับคอมเมนต์ เข้าสู่ระบบในแอปนี้แล้ว', hint: acct ? (signed ? '' : 'กด “เข้าสู่ระบบ TikTok ให้บัญชีนี้” ในข้อ 1') : 'เลือกหรือเพิ่มบัญชีในข้อ 1' },
     { ok: chans > 0 && needHandle === 0, text: 'เลือกช่องที่จะไปคอมเมนต์', hint: chans === 0 ? 'ติ๊กหรือเพิ่มช่องในข้อ 2' : needHandle ? `ใส่ชื่อ @ ของช่องอีก ${needHandle} ช่อง` : '' },
-    { ok: promo || replies, text: 'มีข้อความให้โพสต์', hint: 'ใส่สคริปในกล่อง 1 แล้วเปิด “ส่งอัตโนมัติตามเวลา” หรือกด “ส่งทันที”' },
+    { ok: true, text: promo || replies ? 'มีข้อความให้โพสต์' : 'ข้อความให้โพสต์ (ไม่บังคับ) — ตอนนี้ไม่มี: แอปจะเก็บคอมเมนต์และถ่ายภาพอย่างเดียว ไม่โพสต์อะไร', hint: '' },
     { ok: hub.enabled, text: 'กด “เปิดใช้” มุมขวาบน', hint: '' },
   ];
   const done = steps.every((x) => x.ok);
@@ -567,7 +567,7 @@ function SetupList({ hub, accounts }: { hub: ReplyHub; accounts: Account[] }) {
     <section className="card" style={{ marginBottom: 16 }}>
       <div className="row between wrap gap">
         <h3 style={{ margin: 0 }}>สิ่งที่ต้องตั้งค่า</h3>
-        {done ? <Badge tone="ok">พร้อมโพสต์เมื่อช่องขึ้นไลฟ์</Badge> : <Badge tone="warn">ยังตั้งค่าไม่ครบ</Badge>}
+        {done ? <Badge tone="ok">{promo || replies ? 'พร้อมโพสต์เมื่อช่องขึ้นไลฟ์' : 'พร้อมเก็บคอมเมนต์และภาพเมื่อช่องขึ้นไลฟ์'}</Badge> : <Badge tone="warn">ยังตั้งค่าไม่ครบ</Badge>}
       </div>
       <p className="muted small" style={{ margin: '6px 0 10px' }}>
         ไม่ต้องใช้ API key หรือ Stream key สำหรับคอมเมนต์ — ใช้แค่การเข้าสู่ระบบ TikTok ของบัญชีคอมเมนต์ (เหมือนเข้าเว็บ TikTok ปกติ) · Stream key ใช้เฉพาะตอนเปิดไลฟ์จากแอปนี้ · API key ของ AI ใช้เฉพาะถ้าเปิดตอบด้วย AI

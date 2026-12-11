@@ -148,20 +148,13 @@ fn patch_enable_requirements() {
         "NO_CHANNELS",
         "เลือกอย่างน้อย 1 ช่องให้บัญชีนี้ตอบ",
     );
-    let nothing = "เปิดประกาศโปร (ใส่ข้อความอย่างน้อย 1 บรรทัด) หรือเปิดตอบคอมเมนต์ตามสคริปก่อน";
-    assert_err(
-        &err_of(
-            &c,
-            r#"{"enabled":true,"accountId":"hub","channels":["acc1"]}"#,
-        ),
-        "NOTHING_TO_POST",
-        nothing,
-    );
-    // Replies switched off and announcements not on → still nothing to post.
+    // Nothing to post: allowed (watch only — comments recorded, snapshots taken).
+    let js = serde_json::json!({"enabled": true, "accountId": "hub", "channels": ["acc1"]});
+    assert!(apply_patch(&c, &patch(&js.to_string()), exists).is_ok());
     let js = serde_json::json!({"enabled": true, "accountId": "hub", "channels": ["acc1"],
         "script": GOOD_SCRIPT, "noReplies": true, "promo": {"lines": GOOD_PROMO}});
-    assert_err(&err_of(&c, &js.to_string()), "NOTHING_TO_POST", nothing);
-    // Either one is enough.
+    assert!(apply_patch(&c, &patch(&js.to_string()), exists).is_ok());
+    // Replies or announcements.
     let js = serde_json::json!({"enabled": true, "accountId": "hub", "channels": ["acc1"], "script": GOOD_SCRIPT});
     assert!(apply_patch(&c, &patch(&js.to_string()), exists).is_ok());
     let js = serde_json::json!({"enabled": true, "accountId": "hub", "channels": ["acc1"],
