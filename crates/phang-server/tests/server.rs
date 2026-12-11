@@ -101,6 +101,11 @@ async fn health_guard_and_mux() {
     assert_eq!(st, 405);
     assert!(head.contains("allow: get, head"));
 
+    // Comments download of a live that never existed.
+    let (st, _, body) = call(s.port, "GET", "/api/live/nope/comments", &h, "").await;
+    assert_eq!(st, 404);
+    assert!(body.contains("SESSION_NOT_FOUND"), "{body}");
+
     // Not clean: redirected like Go's mux.
     let (st, head, _) = call(s.port, "GET", "/api//health", &h, "").await;
     assert_eq!(st, 301);

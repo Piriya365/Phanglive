@@ -4,7 +4,7 @@
 //!
 //! Checks, printing one `SELFTEST …` line each, then `SELFTEST PASS` / `SELFTEST FAIL: …` and
 //! exits 0 / 1 (after the normal shutdown: lives stopped, database checkpointed):
-//! 1. the main window (hidden, incognito) got `window.phang` with preload.js's 11 functions (+ openCaptures, captureSettings), and a
+//! 1. the main window (hidden, incognito) got `window.phang` with preload.js's 11 functions (+ openCaptures, captureSettings, saveComments), and a
 //!    call goes through the ACL (`fetchStreamKey` → `ยังไม่รองรับในรุ่นนี้`);
 //! 2. a page on another origin, in a window labelled like a hub window, can reach neither a main
 //!    command nor the frame ingest command;
@@ -129,6 +129,18 @@ async fn checks(app: &AppHandle, shell: &Arc<Shell>, url: &str) -> Result<(), St
             && cs["keepDays"] == json!(7)
             && crate::capture::Settings::load(&shell.data_dir).every_seconds == 60,
         "capture settings were not saved",
+    )?;
+    // Comments download of a live that doesn't exist: an error, no save dialog.
+    eval(
+        &main,
+        "(window.__sc=null,window.phang.saveComments('nope','shop').then(r=>window.__sc=r,e=>window.__sc={rejected:String(e)}),true)",
+    )
+    .await?;
+    let sc = wait_for(&main, "window.__sc", Duration::from_secs(10)).await?;
+    println!("SELFTEST main saveComments -> {sc}");
+    check(
+        sc == json!({"ok": false, "error": "ไม่พบไลฟ์นี้"}),
+        "comments download of an unknown live did not fail cleanly",
     )?;
 
     // 2. the test page: another origin, hidden, labelled like a hub window.

@@ -14,7 +14,7 @@ use tauri_plugin_dialog::DialogExt;
 use tokio::sync::oneshot;
 
 use crate::app::{MAIN_LABEL, Shell, lock};
-use crate::{capture, hub, ids, ingest, login, monitor};
+use crate::{capture, comments, hub, ids, ingest, login, monitor};
 
 type Shared<'a> = State<'a, Arc<Shell>>;
 
@@ -292,4 +292,66 @@ pub async fn phang_capture_settings(
     let mut v = serde_json::to_value(s).map_err(|e| e.to_string())?;
     v["folder"] = json!(capture::root(&shell.data_dir).to_string_lossy());
     Ok(v)
+}
+
+/// Saves every comment of a live as a CSV file where the seller picks: `{ok, path, count}`,
+/// `{ok:false, cancelled:true}` or `{ok:false, error}`.
+#[tauri::command]
+pub async fn phang_save_comments(
+    app: AppHandle,
+    webview: Webview,
+    shell: Shared<'_>,
+    session_id: Option<Value>,
+    handle: Option<Value>,
+) -> Result<Value, String> {
+    main_only(&webview)?;
+    let Some(sid) = session_id
+        .as_ref()
+        .and_then(Value::as_str)
+        .filter(|s| ids::is_session_id(s))
+    else {
+        return Ok(json!({"ok": false, "error": "ไลฟ์ไม่ถูกต้อง"}));
+    };
+    let resp = match shell.api.get(&format!("/api/live/{sid}/comments")).await {
+        Ok(v) => v,
+        Err(e) => return Ok(json!({"ok": false, "error": e})),
+    };
+    let n = comments::count(&resp);
+    if n == 0 {
+        return Ok(json!({"ok": false, "error": "ยังไม่มีคอมเมนต์ในไลฟ์นี้"}));
+    }
+    let handle = resp
+        .get("handle")
+        .and_then(Value::as_str)
+        .filter(|h| !h.is_empty())
+        .or_else(|| handle.as_ref().and_then(Value::as_str))
+        .unwrap_or("")
+        .to_string();
+    let local = chrono::Local;
+    let name = comments::file_name(&resp, &handle, &local, chrono::Local::now());
+    let text = comments::csv(&resp, &local);
+    let (tx, rx) = oneshot::channel();
+    let mut d = app
+        .dialog()
+        .file()
+        .set_title("บันทึกคอมเมนต์")
+        .set_file_name(&name)
+        .add_filter("CSV (Excel / Google Sheets)", &["csv"]);
+    if let Some(w) = app.get_window(MAIN_LABEL) {
+        d = d.set_parent(&w);
+    }
+    d.save_file(move |r| {
+        let _ = tx.send(r);
+    });
+    let Some(path) = rx.await.ok().flatten().and_then(|p| p.into_path().ok()) else {
+        return Ok(json!({"ok": false, "cancelled": true}));
+    };
+    let p2 = path.clone();
+    let wrote = tauri::async_runtime::spawn_blocking(move || std::fs::write(&p2, text))
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(match wrote {
+        Ok(()) => json!({"ok": true, "path": path.to_string_lossy(), "count": n}),
+        Err(e) => json!({"ok": false, "error": format!("บันทึกไฟล์ไม่ได้: {e}")}),
+    })
 }

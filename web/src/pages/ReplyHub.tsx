@@ -191,6 +191,13 @@ export function ReplyHubPage() {
                         {desktop()?.showReplyHub ? (
                           <button className="btn small" onClick={async () => { const r = await desktop()!.showReplyHub!(l.sessionId); if (!r.ok) toast(r.error ?? 'เปิดไม่ได้', 'error'); }}>หน้าต่างบัญชีกลาง</button>
                         ) : null}
+                        {desktop()?.saveComments ? (
+                          <button className="btn small" title="บันทึกคอมเมนต์ทั้งหมดของไลฟ์นี้เป็นไฟล์ CSV (เปิดใน Excel / Google Sheets ได้) พร้อมเวลาที่คอมเมนต์" onClick={async () => {
+                            const r = await desktop()!.saveComments!(l.sessionId, l.handle);
+                            if (r.ok) toast(`บันทึกคอมเมนต์ ${r.count} ข้อความแล้ว`);
+                            else if (!r.cancelled) toast(r.error ?? 'บันทึกไม่ได้', 'error');
+                          }}>ดาวน์โหลดคอมเมนต์</button>
+                        ) : null}
                         {desktop()?.openCaptures ? (
                           <button className="btn small" title="แอปถ่ายภาพหน้าไลฟ์ทุก 30 วินาที (จำนวนคนดูและคอมเมนต์ ณ ตอนนั้น)" onClick={async () => { const e = await desktop()!.openCaptures!(l.handle); if (e) toast(e, 'error'); }}>ภาพบันทึก</button>
                         ) : null}

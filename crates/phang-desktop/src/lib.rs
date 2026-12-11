@@ -4,6 +4,7 @@
 //! - [`app`]: start-up (engine in-process on 127.0.0.1, main window with `window.phang`), exit.
 //! - [`hub`]: the shared reply account's hidden windows (read chat, type replies).
 //! - [`capture`]: a JPEG of each live's hub page every 30 s.
+//! - [`comments`]: a live's comments as a CSV file (with times).
 //! - [`ingest`]: the one command TikTok pages may call (chat frames, size/rate limited).
 //! - [`monitor`]: the live monitor panel docked on the right of the main window (one channel or
 //!   the wall).
@@ -13,6 +14,7 @@
 pub mod app;
 pub mod capture;
 pub mod commands;
+pub mod comments;
 pub mod engine;
 pub mod hub;
 pub mod ids;

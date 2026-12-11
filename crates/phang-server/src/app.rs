@@ -344,6 +344,7 @@ impl App {
             H::PutAi => self.h_put_ai(r),
             H::Diagnostics => self.h_diagnostics(),
             H::RoomState => self.h_room_state(r.p(0)),
+            H::RoomComments => self.h_room_comments(r.p(0)),
             H::RoomReply => self.h_room_reply(r),
             H::RoomPin => self.h_room_pin(r),
             H::KeeperState => self.h_keeper_state(),

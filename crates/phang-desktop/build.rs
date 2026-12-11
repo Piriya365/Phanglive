@@ -18,6 +18,7 @@ const COMMANDS: &[&str] = &[
     "phang_open_external",
     "phang_open_captures",
     "phang_capture_settings",
+    "phang_save_comments",
 ];
 
 fn main() {

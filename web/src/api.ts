@@ -378,6 +378,8 @@ export interface DesktopBridge {
   openCaptures?: (handle: string) => Promise<string>;
   /** Reads (no patch) or changes the live snapshot settings. New in the Tauri build. */
   captureSettings?: (patch?: Partial<CaptureSettings>) => Promise<CaptureSettings & { folder: string }>;
+  /** Saves every comment of a live as CSV (save dialog). New in the Tauri build. */
+  saveComments?: (sessionId: string, handle: string) => Promise<{ ok: boolean; path?: string; count?: number; cancelled?: boolean; error?: string }>;
 }
 
 export interface CaptureSettings {

@@ -39,6 +39,7 @@ pub const MAIN_COMMANDS: &[&str] = &[
     "phang_open_external",
     "phang_open_captures",
     "phang_capture_settings",
+    "phang_save_comments",
 ];
 
 /// Everything the windows and commands share.
@@ -94,6 +95,7 @@ pub fn run() {
             commands::phang_open_external,
             commands::phang_open_captures,
             commands::phang_capture_settings,
+            commands::phang_save_comments,
         ])
         .setup(move |app| setup(app, selftest.clone()))
         .build(tauri::generate_context!());

@@ -25,7 +25,10 @@ const AI_GAP_MAX_SECONDS: u64 = 8;
 const AI_TOPIC_COOLDOWN: Duration = Duration::from_secs(180);
 const GMV_POLL_SECONDS: i64 = 5;
 const KEYWORD_SAME_USER_GAP: Duration = Duration::from_secs(60);
-const CHAT_KEEP: usize = 300;
+/// Chat lines a room keeps (customers' comments and the shop's replies). Go kept 300; this build
+/// keeps the whole live (well past any real one) so the comments download is complete, and the
+/// screens still get only the last 150.
+const CHAT_KEEP: usize = 20_000;
 const ROOM_LOOKUP: Duration = Duration::from_secs(15);
 
 /// Go `chatMsg`.
@@ -863,6 +866,64 @@ impl App {
 
     // ---------------------------------------------------------------- screens
 
+    /// Every chat line of a live, for the comments download: from the open room while it runs,
+    /// else what was saved when it ended. `startedAt` is the session's start when it has one.
+    pub fn h_room_comments(&self, sid: &str) -> Resp {
+        let started = crate::model::list_sessions(&self.conn(), "WHERE id=?", &[&sid])
+            .first()
+            .map(|s| s.started_at.clone())
+            .unwrap_or_default();
+        if let Some(rm) = self.get_room(sid) {
+            let st = rm.lock();
+            return resp::json(
+                200,
+                &J::map([
+                    ("sessionId", J::str(sid)),
+                    ("live", J::Bool(true)),
+                    ("handle", J::str(&st.handle)),
+                    ("nickname", J::str(&st.nick)),
+                    ("startedAt", J::str(&started)),
+                    (
+                        "comments",
+                        J::Arr(st.chat.iter().map(ChatMsg::to_json).collect()),
+                    ),
+                ]),
+            );
+        }
+        let mut chat = Vec::new();
+        {
+            let c = self.conn();
+            if let Ok(mut st) = c.prepare(
+                "SELECT at,kind,user,text,source,status FROM session_chat WHERE session_id=? ORDER BY id",
+            ) && let Ok(rows) = st.query_map([sid], |r| {
+                Ok(J::map([
+                    ("at", J::str(r.get::<_, String>(0)?)),
+                    ("kind", J::str(r.get::<_, String>(1)?)),
+                    ("user", J::str(r.get::<_, String>(2)?)),
+                    ("text", J::str(r.get::<_, String>(3)?)),
+                    ("source", J::str(r.get::<_, String>(4)?)),
+                    ("status", J::str(r.get::<_, String>(5)?)),
+                ]))
+            }) {
+                chat = rows.filter_map(Result::ok).collect();
+            }
+        }
+        if chat.is_empty() && started.is_empty() {
+            return resp::api_err(404, "SESSION_NOT_FOUND", "ไม่พบไลฟ์นี้");
+        }
+        resp::json(
+            200,
+            &J::map([
+                ("sessionId", J::str(sid)),
+                ("live", J::Bool(false)),
+                ("handle", J::str("")),
+                ("nickname", J::str("")),
+                ("startedAt", J::str(&started)),
+                ("comments", J::Arr(chat)),
+            ]),
+        )
+    }
+
     pub fn h_room_state(&self, sid: &str) -> Resp {
         let Some(rm) = self.get_room(sid) else {
             return resp::api_err(404, "SESSION_NOT_LIVE", "ไลฟ์นี้จบแล้ว");
@@ -956,3 +1017,24 @@ impl App {
 
 /// `REPLY_MAX_RUNES` is shared with the AI prompt; keep both in step with the reply hub.
 const _: () = assert!(REPLY_MAX_RUNES == phang_replyhub::REPLY_MAX_RUNES);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_room_keeps_the_whole_live() {
+        let mut st = RoomInner::default();
+        for i in 0..1000 {
+            st.add_chat(ChatMsg {
+                id: format!("m{i}"),
+                ..ChatMsg::default()
+            });
+        }
+        assert_eq!(st.chat.len(), 1000);
+        assert_eq!(st.chat[0].id, "m0");
+        // Statuses still reach old lines.
+        st.set_status("m3", "sent", "");
+        assert_eq!(st.chat[3].status, "sent");
+    }
+}
