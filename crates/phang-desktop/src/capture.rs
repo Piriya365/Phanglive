@@ -1,22 +1,94 @@
-//! Live snapshots: every [`EVERY`] the shared reply account's page for each live (its hub window)
-//! is saved as a JPEG, so the seller can look back at how many people were watching and what they
-//! commented at that moment.
+//! Live snapshots: every few seconds (the seller's [`Settings`], 30 s by default) the shared reply
+//! account's page for each live (its hub window) is saved as a JPEG, so the seller can look back
+//! at how many people were watching and what they commented at that moment.
 //!
-//! Files: `<data>/captures/@<handle>/<YYYY-MM-DD>/<HH-MM-SS>.jpg` (local time). Kept until the
-//! seller deletes them.
+//! Files: `<data>/captures/@<handle>/<YYYY-MM-DD>/<HH-MM-SS>.jpg` (local time). Kept for the
+//! seller's chosen number of days, or until they delete them.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, Local};
+use chrono::{DateTime, Local, NaiveDate};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tauri::WebviewWindow;
 
 use crate::app::{Shell, lock};
 use crate::ids;
 
-/// How often a live is captured.
-pub const EVERY: Duration = Duration::from_secs(30);
+/// Capture intervals the seller can pick (seconds).
+pub const EVERY_CHOICES: &[u64] = &[15, 30, 60, 300];
+/// How many days snapshots are kept; 0 = until the seller deletes them.
+pub const KEEP_CHOICES: &[u64] = &[0, 7, 30, 90];
+/// The settings file in the data folder.
+pub const SETTINGS_FILE: &str = "capture-settings.json";
+
+/// The seller's snapshot settings (desktop app only, so kept next to the database rather than in
+/// it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    pub enabled: bool,
+    pub every_seconds: u64,
+    pub keep_days: u64,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            every_seconds: 30,
+            keep_days: 0,
+        }
+    }
+}
+
+impl Settings {
+    /// Values outside the choices fall back to the defaults.
+    pub fn normalized(mut self) -> Self {
+        let d = Self::default();
+        if !EVERY_CHOICES.contains(&self.every_seconds) {
+            self.every_seconds = d.every_seconds;
+        }
+        if !KEEP_CHOICES.contains(&self.keep_days) {
+            self.keep_days = d.keep_days;
+        }
+        self
+    }
+
+    /// Applies the fields of `patch` that are present and of the right type.
+    pub fn patched(mut self, patch: &Value) -> Self {
+        if let Some(v) = patch.get("enabled").and_then(Value::as_bool) {
+            self.enabled = v;
+        }
+        if let Some(v) = patch.get("everySeconds").and_then(Value::as_u64) {
+            self.every_seconds = v;
+        }
+        if let Some(v) = patch.get("keepDays").and_then(Value::as_u64) {
+            self.keep_days = v;
+        }
+        self.normalized()
+    }
+
+    pub fn every(&self) -> Duration {
+        Duration::from_secs(self.every_seconds)
+    }
+
+    /// The stored settings, or the defaults when there are none (or they don't parse).
+    pub fn load(data_dir: &Path) -> Self {
+        std::fs::read(data_dir.join(SETTINGS_FILE))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Self>(&b).ok())
+            .unwrap_or_default()
+            .normalized()
+    }
+
+    pub fn save(&self, data_dir: &Path) -> Result<(), String> {
+        let json = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
+        std::fs::write(data_dir.join(SETTINGS_FILE), json).map_err(|e| e.to_string())
+    }
+}
 
 /// The folder under the data folder that holds every capture.
 pub const DIR: &str = "captures";
@@ -57,11 +129,21 @@ pub async fn run(
     let channel = channel_dir(&shell.data_dir, &handle, &session_id);
     let mut failures = 0u32;
     loop {
-        tokio::time::sleep(EVERY).await;
+        let s = *lock(&shell.capture);
+        // Switched off: look again in a few seconds, so switching on takes effect soon.
+        tokio::time::sleep(if s.enabled {
+            s.every()
+        } else {
+            Duration::from_secs(5)
+        })
+        .await;
         let alive = !shell.quitting.load(std::sync::atomic::Ordering::SeqCst)
             && lock(&shell.hubs).values().any(|e| e.label == label);
         if !alive {
             return;
+        }
+        if !lock(&shell.capture).enabled {
+            continue;
         }
         match phang_native::snapshot_jpeg(window.as_ref()).await {
             Ok(jpeg) => {
@@ -81,6 +163,72 @@ pub async fn run(
                 }
             }
         }
+    }
+}
+
+/// Deletes snapshots older than `keep_days` (0 = keep all): for each channel folder, the day
+/// folders (`YYYY-MM-DD`) at least `keep_days` days before `today`. Only `.jpg` files are removed,
+/// then the day folder if that left it empty; nothing else is touched. Returns the files removed.
+pub fn prune(root: &Path, today: NaiveDate, keep_days: u64) -> usize {
+    if keep_days == 0 {
+        return 0;
+    }
+    let mut removed = 0;
+    let Ok(channels) = std::fs::read_dir(root) else {
+        return 0;
+    };
+    for ch in channels.flatten().filter(|e| e.path().is_dir()) {
+        let Ok(days) = std::fs::read_dir(ch.path()) else {
+            continue;
+        };
+        for day in days.flatten() {
+            let path = day.path();
+            let Some(date) = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| NaiveDate::parse_from_str(n, "%Y-%m-%d").ok())
+            else {
+                continue;
+            };
+            let age = (today - date).num_days();
+            if !path.is_dir() || age < 0 || (age as u64) < keep_days {
+                continue;
+            }
+            for f in std::fs::read_dir(&path).into_iter().flatten().flatten() {
+                let p = f.path();
+                if p.is_file()
+                    && p.extension().is_some_and(|x| x == "jpg")
+                    && std::fs::remove_file(&p).is_ok()
+                {
+                    removed += 1;
+                }
+            }
+            let _ = std::fs::remove_dir(&path);
+        }
+    }
+    removed
+}
+
+/// Prunes old snapshots now and then every hour, with the current settings.
+pub async fn prune_loop(shell: Arc<Shell>) {
+    loop {
+        prune_now(&shell).await;
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+        if shell.quitting.load(std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+    }
+}
+
+pub async fn prune_now(shell: &Shell) {
+    let keep = lock(&shell.capture).keep_days;
+    let root = root(&shell.data_dir);
+    let today = Local::now().date_naive();
+    let n = tauri::async_runtime::spawn_blocking(move || prune(&root, today, keep))
+        .await
+        .unwrap_or(0);
+    if n > 0 {
+        eprintln!("capture: removed {n} snapshots older than {keep} days");
     }
 }
 
@@ -144,6 +292,52 @@ mod tests {
             file_path(Path::new("/d/captures/@shop"), at),
             PathBuf::from("/d/captures/@shop/2026-12-11/20-05-09.jpg")
         );
+    }
+
+    #[test]
+    fn settings_rules() {
+        let d = Settings::default();
+        assert_eq!((d.enabled, d.every_seconds, d.keep_days), (true, 30, 0));
+        let s =
+            d.patched(&serde_json::json!({"enabled": false, "everySeconds": 60, "keepDays": 30}));
+        assert_eq!((s.enabled, s.every_seconds, s.keep_days), (false, 60, 30));
+        // Outside the choices, wrong types and missing fields.
+        let s = s.patched(&serde_json::json!({"everySeconds": 1, "keepDays": "7"}));
+        assert_eq!((s.enabled, s.every_seconds, s.keep_days), (false, 30, 30));
+        assert_eq!(s.patched(&Value::Null), s);
+
+        let dir = std::env::temp_dir().join(format!("phang-capset-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(Settings::load(&dir), d);
+        s.save(&dir).unwrap();
+        assert_eq!(Settings::load(&dir), s);
+        std::fs::write(dir.join(SETTINGS_FILE), b"{oops").unwrap();
+        assert_eq!(Settings::load(&dir), d);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prunes_only_old_snapshots() {
+        let root = std::env::temp_dir().join(format!("phang-prune-{}", std::process::id()));
+        let ch = root.join("@shop");
+        for day in ["2026-12-01", "2026-12-04", "2026-12-05", "2026-12-11"] {
+            std::fs::create_dir_all(ch.join(day)).unwrap();
+            std::fs::write(ch.join(day).join("10-00-00.jpg"), b"j").unwrap();
+        }
+        std::fs::write(ch.join("2026-12-01").join("note.txt"), b"keep").unwrap();
+        std::fs::create_dir_all(ch.join("other")).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 11).unwrap();
+        assert_eq!(prune(&root, today, 0), 0);
+        // Keep 7 days: 12-05 .. 12-11 stay.
+        assert_eq!(prune(&root, today, 7), 2);
+        assert!(ch.join("2026-12-01/note.txt").exists());
+        assert!(!ch.join("2026-12-01/10-00-00.jpg").exists());
+        assert!(!ch.join("2026-12-04").exists());
+        assert!(ch.join("2026-12-05/10-00-00.jpg").exists());
+        assert!(ch.join("2026-12-11/10-00-00.jpg").exists());
+        assert!(ch.join("other").exists());
+        assert_eq!(prune(&root.join("missing"), today, 7), 0);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

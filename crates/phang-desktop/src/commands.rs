@@ -266,3 +266,30 @@ pub async fn phang_open_captures(
         Err(e) => json!(e.to_string()),
     })
 }
+
+/// Live snapshot settings: `patch` (any of `enabled`, `everySeconds`, `keepDays`) is applied and
+/// saved; the answer is the settings now in force, plus the folder they go to.
+#[tauri::command]
+pub async fn phang_capture_settings(
+    webview: Webview,
+    shell: Shared<'_>,
+    patch: Option<Value>,
+) -> Result<Value, String> {
+    main_only(&webview)?;
+    let (s, changed) = {
+        let mut cur = lock(&shell.capture);
+        let next = cur.patched(patch.as_ref().unwrap_or(&Value::Null));
+        let changed = next != *cur;
+        *cur = next;
+        (next, changed)
+    };
+    if changed {
+        if let Err(e) = s.save(&shell.data_dir) {
+            return Err(format!("บันทึกการตั้งค่าไม่ได้: {e}"));
+        }
+        crate::capture::prune_now(&shell).await;
+    }
+    let mut v = serde_json::to_value(s).map_err(|e| e.to_string())?;
+    v["folder"] = json!(capture::root(&shell.data_dir).to_string_lossy());
+    Ok(v)
+}

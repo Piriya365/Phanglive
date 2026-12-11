@@ -18,7 +18,7 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use url::Url;
 
 use crate::engine::EngineApi;
-use crate::{commands, hub, ids, ingest, monitor, paths, scripts, selftest};
+use crate::{capture, commands, hub, ids, ingest, monitor, paths, scripts, selftest};
 
 /// The main window, and the UI webview inside it (left part; the monitor panel's webviews sit on
 /// the right, see `monitor.rs`). Window and webview labels are separate namespaces in Tauri.
@@ -38,6 +38,7 @@ pub const MAIN_COMMANDS: &[&str] = &[
     "phang_open_data_folder",
     "phang_open_external",
     "phang_open_captures",
+    "phang_capture_settings",
 ];
 
 /// Everything the windows and commands share.
@@ -49,6 +50,8 @@ pub struct Shell {
     /// Hub windows by session id.
     pub hubs: Mutex<HashMap<String, hub::HubEntry>>,
     pub gate: Mutex<ingest::FrameGate>,
+    /// Live snapshot settings (see `capture.rs`).
+    pub capture: Mutex<capture::Settings>,
     /// The live monitor panel docked in the main window, if open.
     pub panel: Mutex<Option<monitor::Panel>>,
     /// Self-test only: the local page the panel shows instead of TikTok (see `selftest.rs`).
@@ -90,6 +93,7 @@ pub fn run() {
             commands::phang_open_data_folder,
             commands::phang_open_external,
             commands::phang_open_captures,
+            commands::phang_capture_settings,
         ])
         .setup(move |app| setup(app, selftest.clone()))
         .build(tauri::generate_context!());
@@ -134,6 +138,7 @@ fn setup(app: &mut tauri::App, selftest: Option<String>) -> Result<(), Box<dyn s
         }
     };
     let port = engine.port;
+    let capture_settings = capture::Settings::load(&data_dir);
     let shell = Arc::new(Shell {
         api: EngineApi {
             engine: Arc::clone(&engine),
@@ -143,6 +148,7 @@ fn setup(app: &mut tauri::App, selftest: Option<String>) -> Result<(), Box<dyn s
         data_dir,
         hubs: Mutex::new(HashMap::new()),
         gate: Mutex::new(ingest::FrameGate::default()),
+        capture: Mutex::new(capture_settings),
         panel: Mutex::new(None),
         panel_test_page: selftest
             .as_deref()
@@ -219,6 +225,7 @@ fn setup(app: &mut tauri::App, selftest: Option<String>) -> Result<(), Box<dyn s
             tauri::async_runtime::spawn(async move { selftest::run(handle, shell, url).await });
         }
         None => {
+            tauri::async_runtime::spawn(capture::prune_loop(Arc::clone(&shell)));
             tauri::async_runtime::spawn(hub::run_loop(handle, shell));
         }
     }

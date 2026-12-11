@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, desktop, type Account, type HubTestRow, type ReplyHub } from '../api';
+import { api, desktop, type Account, type CaptureSettings, type HubTestRow, type ReplyHub } from '../api';
 import { Badge, Icon, Modal, toast, usePoll } from '../ui';
 import { Toggle } from './AccountExtras';
 
@@ -205,6 +205,7 @@ export function ReplyHubPage() {
         </div>
 
         <div className="col gap">
+          <CaptureCard />
           <details className="card hub-more">
             <summary>
               <b>ตัวเลือกเสริม: ตอบคอมเมนต์ลูกค้าตามคำค้น</b> <span className="muted small">(ไม่บังคับ · {h.noReplies ? 'ปิดอยู่' : `เปิดอยู่ ${h.lines.length} บรรทัด`})</span>
@@ -574,6 +575,50 @@ function SetupList({ hub, accounts }: { hub: ReplyHub; accounts: Account[] }) {
             </span>
           </div>
         ))}
+      </div>
+    </section>
+  );
+}
+
+const EVERY_LABELS: [number, string][] = [[15, '15 วินาที'], [30, '30 วินาที'], [60, '1 นาที'], [300, '5 นาที']];
+const KEEP_LABELS: [number, string][] = [[0, 'เก็บไว้จนกว่าจะลบเอง'], [7, '7 วัน'], [30, '30 วัน'], [90, '90 วัน']];
+
+// Live snapshots (desktop app only): on/off, how often, how long to keep them.
+function CaptureCard() {
+  const d = desktop();
+  const [s, setS] = useState<CaptureSettings | null>(null);
+  useEffect(() => {
+    d?.captureSettings?.().then(setS).catch(() => {});
+  }, [d]);
+  if (!d?.captureSettings || !s) return null;
+  const save = async (patch: Partial<CaptureSettings>, ok: string) => {
+    try { setS(await d.captureSettings!(patch)); toast(ok); } catch (e) { toast(errMsg(e), 'error'); }
+  };
+  return (
+    <section className="card">
+      <h3>ถ่ายภาพหน้าไลฟ์</h3>
+      <Toggle on={s.enabled} label="ถ่ายภาพหน้าไลฟ์อัตโนมัติ" hint="เก็บจำนวนคนดูและคอมเมนต์ ณ ตอนนั้น จากหน้าต่างบัญชีกลางของแต่ละไลฟ์ที่กำลังทำงาน"
+        onChange={(v) => save({ enabled: v }, v ? 'เปิดการถ่ายภาพแล้ว' : 'ปิดการถ่ายภาพแล้ว')} />
+      <div className="row gap wrap">
+        <label className="field" style={{ margin: 0 }}>
+          <span>ถ่ายทุก</span>
+          <select value={s.everySeconds} disabled={!s.enabled} onChange={(e) => save({ everySeconds: Number(e.target.value) }, 'บันทึกแล้ว')}>
+            {EVERY_LABELS.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
+          </select>
+        </label>
+        <label className="field" style={{ margin: 0 }}>
+          <span>เก็บภาพไว้</span>
+          <select value={s.keepDays} onChange={(e) => {
+            const v = Number(e.target.value);
+            save({ keepDays: v }, v ? `บันทึกแล้ว — ภาพที่เก่ากว่า ${v} วันจะถูกลบ` : 'บันทึกแล้ว — ไม่ลบภาพเอง');
+          }}>
+            {KEEP_LABELS.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
+          </select>
+        </label>
+      </div>
+      <div className="row gap wrap" style={{ marginTop: 8, alignItems: 'center' }}>
+        {d.openCaptures ? <button className="btn small" onClick={async () => { const e = await d.openCaptures!(''); if (e) toast(e, 'error'); }}>เปิดโฟลเดอร์ภาพ</button> : null}
+        <span className="muted small">ภาพละไม่ถึง 1 MB · ไลฟ์ 2 ชม. ที่ถ่ายทุก 30 วินาที ≈ 240 ภาพ</span>
       </div>
     </section>
   );

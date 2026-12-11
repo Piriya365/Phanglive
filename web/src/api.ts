@@ -376,6 +376,15 @@ export interface DesktopBridge {
   openExternal: (url: string) => Promise<void>;
   /** Opens the folder of live snapshots (one every 30 s); returns "" or an error text. New in the Tauri build. */
   openCaptures?: (handle: string) => Promise<string>;
+  /** Reads (no patch) or changes the live snapshot settings. New in the Tauri build. */
+  captureSettings?: (patch?: Partial<CaptureSettings>) => Promise<CaptureSettings & { folder: string }>;
+}
+
+export interface CaptureSettings {
+  enabled: boolean;
+  everySeconds: number;
+  /** 0 = keep until the seller deletes them. */
+  keepDays: number;
 }
 
 declare global {
