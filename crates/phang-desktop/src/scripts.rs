@@ -27,6 +27,9 @@ pub fn phang_shim(origin: &str) -> String {
     captureSettings: (patch) => call('phang_capture_settings', {{ patch }}),
     pickCaptureFolder: () => call('phang_pick_capture_folder', {{}}),
     saveComments: (sessionId, handle) => call('phang_save_comments', {{ sessionId, handle }}),
+    updateState: () => call('phang_update_state', {{}}),
+    updateCheck: () => call('phang_update_check', {{}}),
+    updateInstall: () => call('phang_update_install', {{}}),
   }});
   Object.defineProperty(window, 'phang', {{ value: phang, writable: false, configurable: false, enumerable: true }});
 }})();"#
@@ -50,6 +53,9 @@ pub const SHIM_FUNCTIONS: &[&str] = &[
     "captureSettings",
     "pickCaptureFolder",
     "saveComments",
+    "updateState",
+    "updateCheck",
+    "updateInstall",
 ];
 
 /// Port of `electron/preload-webcast.js` for hub windows: forwards TikTok's live chat frames (the
@@ -340,8 +346,8 @@ mod tests {
         }
         assert!(s.contains(r#"location.origin !== "http://127.0.0.1:5000""#));
         // Electron's preload exposed these 11; `openCaptures`, `captureSettings`,
-        // `pickCaptureFolder` and `saveComments` are new.
-        assert_eq!(SHIM_FUNCTIONS.len(), 15);
+        // `pickCaptureFolder`, `saveComments` and the three `update*` are new.
+        assert_eq!(SHIM_FUNCTIONS.len(), 18);
     }
 
     #[test]

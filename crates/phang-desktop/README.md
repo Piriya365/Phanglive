@@ -27,6 +27,7 @@ PHANGLIVE_DATA=/tmp/x cargo run -p phang-desktop # ใช้โฟลเดอ�
 | `src/ingest.rs` | รับเฟรมแชทจากหน้า TikTok (≤ 8 MiB/เฟรม, ≤ 40 เฟรม และ ≤ 16 MiB ต่อวินาทีต่อหน้าต่าง) → `phang-webcast` → `POST /api/keeper/chat` (`via:"hub"`) |
 | `src/monitor.rs` | แผงจอไลฟ์ทางขวาของหน้าต่างหลัก: ช่องเดียว / จอรวม (ย้ายจาก monitor.js) + คณิตการแบ่งพื้นที่ (ดูด้านล่าง) |
 | `src/login.rs` | ล็อกอินด้วยหน้า TikTok เอง ใน profile ของบัญชี, อ่าน cookie jar แล้วส่งให้เครื่องยนต์เข้ารหัสเก็บ, ล็อกเอาต์ = ลบ profile |
+| `src/update.rs` | อัปเดตอัตโนมัติ (tauri-plugin-updater): เช็ก `latest.json` หลังเปิด 20 วิ และทุก 6 ชม. · ติดตั้งเมื่อผู้ใช้กด และไม่ยอมถ้ามีไลฟ์หรือบัญชีกลางกำลังอ่านคอมเมนต์ · ปิดเครื่องยนต์แบบตอนปิดแอปก่อนติดตั้ง แล้วเปิดใหม่ · ลายเซ็นต้องระบุเวอร์ชันตรงกับที่ประกาศ (`requireSignedVersion`) · debug build และแอปที่รันจาก .dmg ไม่อัปเดตตัวเอง |
 | `src/scripts.rs` | สคริปต์ที่ฉีดในหน้า: `window.phang`, ตัวส่งเฟรมแชท (preload-webcast.js), ปิดเสียง, สคริปต์ล็อกอินจาก main.js |
 | `../phang-native` | `type_comment(webview, text)`: พิมพ์แบบ native (macOS WKWebView / Windows WebView2) |
 
@@ -69,3 +70,9 @@ cargo build -p phang-desktop && crates/phang-desktop/selftest/run.sh
 - ยอดขาย (GMV), นำเข้าสินค้า, ดึง Stream key (`fetchStreamKey` / `importProducts` ตอบ `ยังไม่รองรับในรุ่นนี้`)
 - กันเครื่อง sleep ตอนมีไลฟ์ (power guard), โหมด `--screenshot`
 - `GET /api/keeper/state` ที่ลูปเรียกยัง mark ว่า "หน้าต่างผู้ช่วยของบัญชีผู้ขายติดต่ออยู่" เหมือนตอน Electron เรียก ทั้งที่รุ่นนี้ยังไม่มีหน้าต่างนั้น
+
+## ทดสอบอัปเดตแบบครบวงจร (ในเครื่อง)
+
+build 2 รุ่นด้วย config ทดสอบที่ชี้ feed ไปที่ `http://127.0.0.1:8765/latest.json` (`dangerousInsecureTransportProtocol: true` เฉพาะตัวทดสอบ) และรุ่นที่สองใส่ `{"version":"0.1.1"}` เซ็นด้วยกุญแจจริง (`TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`) → `node scripts/latest-json.mjs ...` → เสิร์ฟด้วย `python3 -m http.server 8765` → รันรุ่นแรกจากโฟลเดอร์ทดลองด้วย `PHANGLIVE_DATA=<โฟลเดอร์ทดลอง> PHANGLIVE_UPDATE_SELFTEST=1` แอปจะเช็ก ติดตั้ง และเปิดใหม่เองทันที พร้อมพิมพ์ `UPDATE-SELFTEST ...`
+
+ผลเมื่อ 2026-12-11 (Mac arm64): 0.1.0 → 0.1.1 ติดตั้งและเปิดใหม่ได้ · ไฟล์ถูกแก้ 1 ไบต์ → "signature verification failed" ไม่ติดตั้ง · feed อ้าง 0.1.2 แต่ไฟล์เซ็นเป็น 0.1.1 → ปฏิเสธ ไม่ติดตั้ง · รุ่น Windows ยังไม่ได้ทดสอบ

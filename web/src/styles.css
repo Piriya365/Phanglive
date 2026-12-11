@@ -71,6 +71,14 @@ p { margin: 6px 0; line-height: 1.6; }
 .dot.ok { background: var(--ok); }
 .dot.warn { background: var(--warn); }
 .dot.live { background: var(--live); box-shadow: 0 0 0 3px rgba(239,41,80,0.25); }
+.update-box { margin: 6px 4px; padding: 10px 12px; border-radius: 8px; background: rgba(255,107,26,0.12); border: 1px solid rgba(255,107,26,0.35); display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: #ffd2b0; }
+.update-title { font-weight: 600; color: #fff; }
+.update-notes { color: #c9d3e3; max-height: 4.2em; overflow: hidden; white-space: pre-line; }
+.update-err { color: #ffb4b4; }
+.update-bar { height: 6px; border-radius: 3px; background: rgba(255,255,255,0.12); overflow: hidden; }
+.update-bar span { display: block; height: 100%; background: #ff8a3d; transition: width 0.3s; }
+.link-btn { background: none; border: 0; padding: 0; margin-left: auto; color: #8bb4ff; font: inherit; cursor: pointer; }
+.link-btn:disabled { color: #8b9bb4; cursor: default; }
 .main { overflow-y: auto; }
 .page { max-width: 1240px; margin: 0 auto; padding: 28px 32px 48px; }
 .page-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 20px; }

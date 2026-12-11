@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { api } from './api';
-import { Icon, Logo, Toaster, usePoll } from './ui';
+import { api, desktop, type UpdateState } from './api';
+import { Icon, Logo, Toaster, toast, usePoll } from './ui';
 import { AccountsPage } from './pages/Accounts';
 import { AccountDetail } from './pages/AccountDetail';
 import { VideosPage } from './pages/Videos';
@@ -72,6 +72,7 @@ export function App() {
             <span className={`dot ${sys.data ? (ready ? 'ok' : 'warn') : 'muted'}`} />
             <span>{sys.data ? (ready ? 'ระบบสตรีม: พร้อม' : 'ระบบสตรีม: ไม่พบ ffmpeg') : 'กำลังเชื่อมต่อ…'}</span>
           </div>
+          <UpdateBox />
           {sys.data && sys.data.liveCount > 0 ? (
             <div className="sys-line">
               <span className="dot live" />
@@ -82,6 +83,67 @@ export function App() {
       </aside>
       <main className="main">{page}</main>
       <Toaster />
+    </div>
+  );
+}
+
+// Auto-update (desktop app): version line, "new version" with an install button, progress.
+function UpdateBox() {
+  const d = desktop();
+  const [u, setU] = useState<UpdateState | null>(null);
+  useEffect(() => {
+    if (!d?.updateState) return;
+    let alive = true;
+    const read = () => d.updateState!().then((s) => alive && setU(s)).catch(() => {});
+    read();
+    const busy = u && (u.phase === 'downloading' || u.phase === 'installing' || u.phase === 'checking');
+    const t = setInterval(read, busy ? 1000 : 30000);
+    return () => { alive = false; clearInterval(t); };
+  }, [d, u?.phase]);
+  if (!d?.updateState || !u) return null;
+  const check = async () => {
+    try {
+      const s = await d.updateCheck!();
+      setU(s);
+      if (s.phase === 'upToDate') toast(`เป็นเวอร์ชันล่าสุดแล้ว (${s.current})`);
+      else if (s.phase === 'error' && s.error) toast(s.error, 'error');
+    } catch (e) { toast(String(e), 'error'); }
+  };
+  const install = async () => {
+    try {
+      const r = await d.updateInstall!();
+      if (!r.ok) toast(r.error || 'อัปเดตไม่สำเร็จ', 'error');
+      else setU({ ...u, phase: 'downloading', percent: 0 });
+    } catch (e) { toast(String(e), 'error'); }
+  };
+  if (u.phase === 'available') {
+    return (
+      <div className="update-box">
+        <div className="update-title">มีเวอร์ชันใหม่ {u.latest}</div>
+        {u.notes ? <div className="update-notes" title={u.notes}>{u.notes}</div> : null}
+        {u.error ? <div className="update-err">{u.error}</div> : null}
+        <button className="btn small primary" onClick={install}>อัปเดตเลย</button>
+      </div>
+    );
+  }
+  if (u.phase === 'downloading' || u.phase === 'installing') {
+    return (
+      <div className="update-box">
+        <div className="update-title">
+          {u.phase === 'downloading' ? `กำลังดาวน์โหลด ${u.latest}${u.percent != null ? ` · ${u.percent}%` : ''}` : 'กำลังติดตั้ง… แอปจะเปิดใหม่เอง'}
+        </div>
+        {u.phase === 'downloading' && u.percent != null ? <div className="update-bar"><span style={{ width: `${u.percent}%` }} /></div> : null}
+      </div>
+    );
+  }
+  return (
+    <div className="sys-line" title={u.phase === 'unsupported' || u.phase === 'error' ? u.error ?? '' : ''}>
+      <span>เวอร์ชัน {u.current}</span>
+      {u.phase === 'unsupported' ? null : (
+        <button className="link-btn" disabled={u.phase === 'checking'} onClick={check}>
+          {u.phase === 'checking' ? 'กำลังตรวจ…' : 'ตรวจหาอัปเดต'}
+        </button>
+      )}
     </div>
   );
 }

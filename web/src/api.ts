@@ -382,6 +382,19 @@ export interface DesktopBridge {
   pickCaptureFolder?: () => Promise<CaptureState & { cancelled?: boolean; error?: string }>;
   /** Saves every comment of a live as CSV (save dialog). New in the Tauri build. */
   saveComments?: (sessionId: string, handle: string) => Promise<{ ok: boolean; path?: string; count?: number; cancelled?: boolean; error?: string }>;
+  /** Auto-update (Tauri build): current state, check now, install the version on offer. */
+  updateState?: () => Promise<UpdateState>;
+  updateCheck?: () => Promise<UpdateState>;
+  updateInstall?: () => Promise<{ ok: boolean; error?: string }>;
+}
+
+export interface UpdateState {
+  phase: 'idle' | 'checking' | 'upToDate' | 'available' | 'downloading' | 'installing' | 'error' | 'unsupported';
+  current: string;
+  latest?: string | null;
+  notes?: string | null;
+  percent?: number | null;
+  error?: string | null;
 }
 
 export interface CaptureSettings {

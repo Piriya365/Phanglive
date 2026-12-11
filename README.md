@@ -40,6 +40,14 @@
 
 รุ่น Windows ยังไม่ได้ทดสอบกับไลฟ์จริง โดยเฉพาะภาพบันทึกหน้าไลฟ์และการอ่านคอมเมนต์ตอนหน้าต่างซ่อนอยู่ เจออะไรแปลกแจ้งได้เลย
 
+## อัปเดต
+
+ตั้งแต่รุ่นที่มีระบบอัปเดต แอปจะเช็กรุ่นใหม่เองตอนเปิดและทุก 6 ชั่วโมง ถ้ามีจะขึ้น **"มีเวอร์ชันใหม่"** ที่มุมซ้ายล่าง กด **อัปเดตเลย** แล้วแอปจะดาวน์โหลด ติดตั้ง และเปิดใหม่เอง
+
+- ระหว่างมีไลฟ์ หรือตอนบัญชีกลางกำลังอ่านคอมเมนต์ แอปจะไม่ยอมอัปเดต (ให้ดาวน์โหลดคอมเมนต์เก็บไว้ก่อน แล้วอัปเดตหลังไลฟ์จบ)
+- Mac: แอปต้องอยู่ใน Applications ถึงจะอัปเดตตัวเองได้
+- ไฟล์อัปเดตทุกไฟล์มีลายเซ็น แอปจะไม่ติดตั้งไฟล์ที่ถูกแก้ หรือรุ่นเก่าที่ถูกอ้างเป็นรุ่นใหม่
+
 ## ข้อควรรู้
 
 - ข้อมูล (บัญชี, stream key, คลังคลิป, ภาพบันทึก) เก็บในเครื่องเท่านั้น ไม่ได้ส่งขึ้นที่ไหน: Mac ที่ `~/Library/Application Support/ผังไลฟ์/data`, Windows ที่ `%APPDATA%\ผังไลฟ์\data`
@@ -53,5 +61,14 @@
 ```
 npm install
 cargo run -p phang-desktop                                   # รันแบบพัฒนา
-npm run bundle:mac                                           # ทำไฟล์ .dmg (Mac ทั้งชิป Apple และ Intel)
+npm run bundle:mac                                           # ทำไฟล์ .dmg (Mac ทั้งชิป Apple และ Intel) ไว้ลองในเครื่อง
 ```
+
+### ออกรุ่นใหม่ (ให้แอปทุกเครื่องอัปเดต)
+
+1. เปลี่ยน `version` ใน `Cargo.toml` (ส่วน `[workspace.package]`) เช่น `0.2.0` แล้ว commit และ push เข้า `main`
+2. เขียนสิ่งที่เปลี่ยนลงไฟล์ เช่น `notes.md` (ข้อความนี้ขึ้นในแอปตอนมีอัปเดต)
+3. `npm run release -- notes.md`: build ไฟล์ Mac ในเครื่องนี้ เซ็น และขึ้น GitHub release
+4. GitHub (workflow "Windows build") build ไฟล์ Windows แล้วเขียน `latest.json` ราว 15 นาที แอปจะเห็นรุ่นใหม่หลังจากนั้น
+
+กุญแจเซ็นไฟล์อัปเดตอยู่ที่ `~/.tauri/phanglive-updater.key` (รหัสผ่านอยู่ใน Keychain ชื่อ `phanglive-updater-key`) และใน GitHub Secrets `TAURI_SIGNING_PRIVATE_KEY` + `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` **ต้องสำรองไว้: ถ้ากุญแจหาย แอปที่ติดตั้งไปแล้วจะรับอัปเดตไม่ได้อีก** ส่วนที่อยู่ของ `latest.json` ตั้งไว้ใน `crates/phang-desktop/tauri.conf.json` (`plugins.updater.endpoints`) และ `UPDATE_BASE` ใน `.github/workflows/windows.yml`

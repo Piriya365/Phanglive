@@ -10,6 +10,7 @@
     "active": true,
     "resources": {
       "../../web/dist/": "web/"
-    }
+    },
+    "createUpdaterArtifacts": true
   }
 }

@@ -24,5 +24,6 @@ pub mod monitor;
 pub mod paths;
 pub mod scripts;
 pub mod selftest;
+pub mod update;
 
 pub use app::run;

@@ -14,7 +14,7 @@ use tauri_plugin_dialog::DialogExt;
 use tokio::sync::oneshot;
 
 use crate::app::{MAIN_LABEL, Shell, lock};
-use crate::{capture, comments, hub, ids, ingest, login, monitor};
+use crate::{capture, comments, hub, ids, ingest, login, monitor, update};
 
 type Shared<'a> = State<'a, Arc<Shell>>;
 
@@ -426,5 +426,38 @@ pub async fn phang_save_comments(
     Ok(match wrote {
         Ok(()) => json!({"ok": true, "path": path.to_string_lossy(), "count": n}),
         Err(e) => json!({"ok": false, "error": format!("บันทึกไฟล์ไม่ได้: {e}")}),
+    })
+}
+
+/// Auto-update: what the sidebar shows (see `update.rs`).
+#[tauri::command]
+pub async fn phang_update_state(webview: Webview, shell: Shared<'_>) -> Result<Value, String> {
+    main_only(&webview)?;
+    serde_json::to_value(update::state(&shell)).map_err(|e| e.to_string())
+}
+
+/// Auto-update: check the feed now.
+#[tauri::command]
+pub async fn phang_update_check(
+    app: AppHandle,
+    webview: Webview,
+    shell: Shared<'_>,
+) -> Result<Value, String> {
+    main_only(&webview)?;
+    serde_json::to_value(update::check(&app, &shell).await).map_err(|e| e.to_string())
+}
+
+/// Auto-update: install the version on offer (refused while lives are on): `{ok:true}` once
+/// the download has started, else `{ok:false, error}`.
+#[tauri::command]
+pub async fn phang_update_install(
+    app: AppHandle,
+    webview: Webview,
+    shell: Shared<'_>,
+) -> Result<Value, String> {
+    main_only(&webview)?;
+    Ok(match update::install(&app, &shell).await {
+        Ok(()) => json!({"ok": true}),
+        Err(e) => json!({"ok": false, "error": e}),
     })
 }

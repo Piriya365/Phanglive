@@ -20,6 +20,9 @@ const COMMANDS: &[&str] = &[
     "phang_capture_settings",
     "phang_pick_capture_folder",
     "phang_save_comments",
+    "phang_update_state",
+    "phang_update_check",
+    "phang_update_install",
 ];
 
 fn main() {

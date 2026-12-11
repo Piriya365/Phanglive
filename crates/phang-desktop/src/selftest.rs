@@ -4,7 +4,7 @@
 //!
 //! Checks, printing one `SELFTEST …` line each, then `SELFTEST PASS` / `SELFTEST FAIL: …` and
 //! exits 0 / 1 (after the normal shutdown: lives stopped, database checkpointed):
-//! 1. the main window (hidden, incognito) got `window.phang` with preload.js's 11 functions (+ openCaptures, captureSettings, pickCaptureFolder, saveComments), and a
+//! 1. the main window (hidden, incognito) got `window.phang` with preload.js's 11 functions (+ openCaptures, captureSettings, pickCaptureFolder, saveComments, updateState, updateCheck, updateInstall), and a
 //!    call goes through the ACL (`fetchStreamKey` → `ยังไม่รองรับในรุ่นนี้`);
 //! 2. a page on another origin, in a window labelled like a hub window, can reach neither a main
 //!    command nor the frame ingest command;
@@ -132,6 +132,20 @@ async fn checks(app: &AppHandle, shell: &Arc<Shell>, url: &str) -> Result<(), St
             && cs["folder"] == json!(shell.data_dir.join("captures").to_string_lossy())
             && crate::capture::Settings::load(&shell.data_dir).every_seconds == 60,
         "capture settings were not saved",
+    )?;
+    // Auto-update: a debug build says it doesn't update itself, and won't install anything.
+    eval(
+        &main,
+        "(window.__up=null,Promise.all([window.phang.updateState(),window.phang.updateInstall()]).then(r=>window.__up=r,e=>window.__up={rejected:String(e)}),true)",
+    )
+    .await?;
+    let up = wait_for(&main, "window.__up", Duration::from_secs(10)).await?;
+    println!("SELFTEST main update -> {up}");
+    check(
+        up[0]["phase"] == json!("unsupported")
+            && up[0]["current"] == json!(env!("CARGO_PKG_VERSION"))
+            && up[1]["ok"] == json!(false),
+        "auto-update state is wrong",
     )?;
     // Comments download of a live that doesn't exist: an error, no save dialog.
     eval(

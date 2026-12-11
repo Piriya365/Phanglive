@@ -18,7 +18,7 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use url::Url;
 
 use crate::engine::EngineApi;
-use crate::{capture, commands, hub, ids, ingest, monitor, paths, scripts, selftest};
+use crate::{capture, commands, hub, ids, ingest, monitor, paths, scripts, selftest, update};
 
 /// The main window, and the UI webview inside it (left part; the monitor panel's webviews sit on
 /// the right, see `monitor.rs`). Window and webview labels are separate namespaces in Tauri.
@@ -41,6 +41,9 @@ pub const MAIN_COMMANDS: &[&str] = &[
     "phang_capture_settings",
     "phang_pick_capture_folder",
     "phang_save_comments",
+    "phang_update_state",
+    "phang_update_check",
+    "phang_update_install",
 ];
 
 /// Everything the windows and commands share.
@@ -64,8 +67,10 @@ pub struct Shell {
     pub next_label: AtomicU64,
     /// Set once the app is closing: hub windows close instead of hiding, loops stop.
     pub quitting: AtomicBool,
-    exit_started: AtomicBool,
-    exit_ready: AtomicBool,
+    /// Auto-update state (see `update.rs`).
+    pub updates: Mutex<update::Updates>,
+    pub(crate) exit_started: AtomicBool,
+    pub(crate) exit_ready: AtomicBool,
     pub exit_code: AtomicI32,
 }
 
@@ -81,6 +86,7 @@ pub fn run() {
     let selftest = std::env::var(SELFTEST_ENV).ok().filter(|s| !s.is_empty());
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             commands::phang_ingest_frame,
             commands::phang_pick_videos,
@@ -98,6 +104,9 @@ pub fn run() {
             commands::phang_capture_settings,
             commands::phang_pick_capture_folder,
             commands::phang_save_comments,
+            commands::phang_update_state,
+            commands::phang_update_check,
+            commands::phang_update_install,
         ])
         .setup(move |app| setup(app, selftest.clone()))
         .build(tauri::generate_context!());
@@ -161,6 +170,9 @@ fn setup(app: &mut tauri::App, selftest: Option<String>) -> Result<(), Box<dyn s
         logins: Mutex::new(HashSet::new()),
         next_label: AtomicU64::new(1),
         quitting: AtomicBool::new(false),
+        updates: Mutex::new(update::Updates::new(
+            handle.package_info().version.to_string(),
+        )),
         exit_started: AtomicBool::new(false),
         exit_ready: AtomicBool::new(false),
         exit_code: AtomicI32::new(0),
@@ -230,6 +242,7 @@ fn setup(app: &mut tauri::App, selftest: Option<String>) -> Result<(), Box<dyn s
         }
         None => {
             tauri::async_runtime::spawn(capture::prune_loop(Arc::clone(&shell)));
+            tauri::async_runtime::spawn(update::run_loop(handle.clone(), Arc::clone(&shell)));
             tauri::async_runtime::spawn(hub::run_loop(handle, shell));
         }
     }
