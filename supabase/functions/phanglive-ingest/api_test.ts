@@ -1,0 +1,117 @@
+// deno test supabase/functions/phanglive-ingest/api_test.ts
+import { assertEquals } from "jsr:@std/assert@1";
+import { type Comment, type Deps, expire, handle, LIMITS, sha256hex } from "./api.ts";
+
+function fake() {
+  const devices = new Map<string, string>();
+  const lives = new Map<string, number>();
+  const comments = new Map<string, Comment>();
+  const snaps: { id: number; live: number; takenAt: string; path: string }[] = [];
+  const objects = new Map<string, number>();
+  let registered = 0;
+  const deps: Deps = {
+    random: () => 1,
+    store: {
+      deviceHash: async (id) => devices.get(id) ?? null,
+      register: async (id, hash) => {
+        if (registered >= 2) return false;
+        registered++;
+        devices.set(id, hash);
+        return true;
+      },
+      seen: async () => {},
+      live: async (device, h, key) => {
+        const k = `${device}|${h}|${key}`;
+        if (!lives.has(k)) lives.set(k, lives.size + 1);
+        return lives.get(k)!;
+      },
+      comments: async (live, rows) => {
+        let n = 0;
+        for (const r of rows) {
+          const k = `${live}|${r.key}`;
+          if (!comments.has(k)) n++;
+          comments.set(k, r);
+        }
+        return n;
+      },
+      recent: async () => ({ comments: comments.size, snapshots: snaps.length }),
+      snapshot: async (live, takenAt, path) => {
+        if (snaps.some((s) => s.live === live && s.takenAt === takenAt)) return false;
+        snaps.push({ id: snaps.length + 1, live, takenAt, path });
+        return true;
+      },
+      expired: async () => snaps.filter((s) => s.takenAt < "2026-01-01").map((s) => ({ id: s.id, path: s.path })),
+      forget: async (ids) => {
+        for (const id of ids) snaps.splice(snaps.findIndex((s) => s.id === id), 1);
+      },
+    },
+    files: {
+      put: async (path, jpeg) => {
+        if (objects.has(path)) return false;
+        objects.set(path, jpeg.length);
+        return true;
+      },
+      remove: async (paths) => paths.forEach((p) => objects.delete(p)),
+    },
+  };
+  return { deps, devices, comments, snaps, objects };
+}
+
+const DEV = "0b9c1d2e-3f40-4152-8637-48596a7b8c9d";
+const SECRET = "a".repeat(64);
+const base = "https://x.supabase.co/functions/v1/phanglive-ingest";
+const auth = (id = DEV, secret = SECRET) => ({ "x-phang-device": id, authorization: `Bearer ${secret}` });
+const post = (path: string, body: unknown, h = auth()) =>
+  new Request(base + path, { method: "POST", headers: { ...h, "content-type": "application/json" }, body: JSON.stringify(body) });
+const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+const shot = (q: string, body: Uint8Array<ArrayBuffer> = JPEG, h = auth()) => new Request(`${base}/v1/snapshot?${q}`, { method: "PUT", headers: h, body });
+const Q = "handle=shop.th&live=x-abc&takenAt=2026-12-14T11:00:00Z&local=2026-12-14/18-00-00&video=1";
+
+Deno.test("devices register once and must keep their secret", async () => {
+  const f = fake();
+  assertEquals((await handle(post("/v1/comments", { handle: "shop", live: { key: "s" }, comments: [] }), f.deps)).status, 401);
+  assertEquals((await handle(post("/v1/hello", { platform: "macos", appVersion: "0.3.0" }), f.deps)).status, 200);
+  assertEquals(f.devices.get(DEV), await sha256hex(SECRET));
+  assertEquals((await handle(post("/v1/hello", {}, auth(DEV, "b".repeat(64))), f.deps)).status, 401);
+  assertEquals((await handle(post("/v1/hello", {}, auth("nope", SECRET)), f.deps)).status, 401);
+  // Too many new devices: 429.
+  await handle(post("/v1/hello", {}, auth("1b9c1d2e-3f40-4152-8637-48596a7b8c9d")), f.deps);
+  assertEquals((await handle(post("/v1/hello", {}, auth("2b9c1d2e-3f40-4152-8637-48596a7b8c9d")), f.deps)).status, 429);
+});
+
+Deno.test("comments are stored once", async () => {
+  const f = fake();
+  await handle(post("/v1/hello", {}), f.deps);
+  const c = { key: "m1", at: "2026-12-14T11:00:05Z", nickname: "ป๊อบ", uniqueId: "pop", text: "ราคาเท่าไหร่", kind: "chat" };
+  let r = await handle(post("/v1/comments", { handle: "@shop.th", live: { key: "x-abc", startedAt: "2026-12-14T10:00:00Z" }, comments: [c, { ...c, key: "m2" }] }), f.deps);
+  assertEquals(await r.json(), { inserted: 2, received: 2 });
+  r = await handle(post("/v1/comments", { handle: "shop.th", live: { key: "x-abc" }, comments: [c] }), f.deps);
+  assertEquals(await r.json(), { inserted: 0, received: 1 });
+  assertEquals((await handle(post("/v1/comments", { handle: "../x", live: { key: "x" }, comments: [] }), f.deps)).status, 400);
+  assertEquals((await handle(post("/v1/comments", { handle: "s", live: { key: "x" }, comments: [{ key: "k", at: "nope" }] }), f.deps)).status, 400);
+  const many = Array.from({ length: LIMITS.commentsPerRequest + 1 }, (_, i) => ({ ...c, key: `k${i}` }));
+  assertEquals((await handle(post("/v1/comments", { handle: "s", live: { key: "x" }, comments: many }), f.deps)).status, 400);
+});
+
+Deno.test("snapshots: JPEG only, path from the app's local time, duplicates are fine", async () => {
+  const f = fake();
+  await handle(post("/v1/hello", {}), f.deps);
+  let r = await handle(shot(Q), f.deps);
+  assertEquals(await r.json(), { path: `${DEV}/@shop.th/2026-12-14/18-00-00.jpg`, duplicate: false });
+  r = await handle(shot(Q), f.deps);
+  assertEquals((await r.json()).duplicate, true);
+  assertEquals(f.snaps.length, 1);
+  assertEquals((await handle(shot(Q, new Uint8Array([1, 2, 3, 4])), f.deps)).status, 400);
+  assertEquals((await handle(shot(Q.replace("local=2026-12-14/18-00-00", "local=../../x")), f.deps)).status, 400);
+  assertEquals((await handle(shot(Q, new Uint8Array(LIMITS.snapshotBytes + 1).fill(0xff)), f.deps)).status, 413);
+});
+
+Deno.test("old snapshots expire from storage and the table", async () => {
+  const f = fake();
+  await handle(post("/v1/hello", {}), f.deps);
+  await handle(shot(Q.replace("takenAt=2026-12-14T11:00:00Z", "takenAt=2025-06-01T00:00:00Z").replace("18-00-00", "07-00-00")), f.deps);
+  await handle(shot(Q), f.deps);
+  assertEquals(await expire(f.deps), 1);
+  assertEquals(f.snaps.length, 1);
+  assertEquals([...f.objects.keys()], [`${DEV}/@shop.th/2026-12-14/18-00-00.jpg`]);
+});
