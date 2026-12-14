@@ -53,9 +53,14 @@ pub async fn phang_ingest_frame(
     if !lock(&shell.gate).admit(&label, bytes.len(), Instant::now()) {
         return Err("dropped".into());
     }
-    let body = tauri::async_runtime::spawn_blocking(move || ingest::chat_body(&sid, &bytes, kind))
+    let sid2 = sid.clone();
+    let body = tauri::async_runtime::spawn_blocking(move || ingest::chat_body(&sid2, &bytes, kind))
         .await
         .map_err(|e| e.to_string())?;
+    if let Some(b) = &body {
+        let room = b.get("roomId").and_then(Value::as_str);
+        lock(&shell.onair).frame(&sid, room, Instant::now(), chrono::Utc::now());
+    }
     let chats = body
         .as_ref()
         .and_then(|b| b.get("messages"))

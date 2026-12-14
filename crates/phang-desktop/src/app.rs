@@ -19,7 +19,7 @@ use url::Url;
 
 use crate::engine::EngineApi;
 use crate::{
-    capture, cloud, commands, hub, ids, ingest, monitor, paths, scripts, selftest, update,
+    capture, cloud, commands, hub, ids, ingest, monitor, onair, paths, scripts, selftest, update,
 };
 
 /// The main window, and the UI webview inside it (left part; the monitor panel's webviews sit on
@@ -65,6 +65,8 @@ pub struct Shell {
     pub capture_status: Mutex<capture::Statuses>,
     /// Sending snapshots and comments to the cloud (see `cloud.rs`); `enabled` false when off.
     pub cloud: Mutex<cloud::Status>,
+    /// Which channels added by @handle are live now, and in which TikTok room (see `onair.rs`).
+    pub onair: Mutex<onair::OnAir>,
     /// The system's folder-permission page was opened this run (only once, not every 30 s).
     pub privacy_page_opened: AtomicBool,
     /// The live monitor panel docked in the main window, if open.
@@ -173,6 +175,7 @@ fn setup(app: &mut tauri::App, selftest: Option<String>) -> Result<(), Box<dyn s
         data_dir,
         hubs: Mutex::new(HashMap::new()),
         gate: Mutex::new(ingest::FrameGate::default()),
+        onair: Mutex::new(onair::OnAir::default()),
         capture: Mutex::new(capture_settings),
         capture_status: Mutex::new(HashMap::new()),
         cloud: Mutex::new(cloud::Status {

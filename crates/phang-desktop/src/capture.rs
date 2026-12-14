@@ -181,6 +181,8 @@ pub struct LiveStatus {
     /// `write` (another write error) · `snapshot` (the page could not be captured).
     pub problem: Option<&'static str>,
     pub error: Option<String>,
+    /// A channel added by @handle that is not live now: no snapshots until it is.
+    pub waiting: bool,
 }
 
 /// Status of every live with a capture loop, by hub window label.
@@ -295,6 +297,14 @@ async fn run_inner(
         if !s.enabled {
             continue;
         }
+        // A channel added by @handle: only while it is live (no pictures of an empty page).
+        let on_air = lock(&shell.onair).on_air(session_id, std::time::Instant::now());
+        if let Some(st) = lock(&shell.capture_status).get_mut(label) {
+            st.waiting = !on_air;
+        }
+        if !on_air {
+            continue;
+        }
         let (jpeg, video) = match snapshot_with_video(window.as_ref()).await {
             Ok(shot) => shot,
             Err(e) if e == "webview closed" => return,
@@ -315,10 +325,11 @@ async fn run_inner(
         let picked = s.custom_folder.clone();
         let fallback_root = shell.data_dir.join(DIR);
         let cloud_on = lock(&shell.cloud).enabled;
-        let job = (cloud_on && crate::cloud::sendable(handle, session_id)).then(|| {
+        let live = lock(&shell.onair).live(session_id);
+        let job = (cloud_on && crate::cloud::sendable(handle, &live.key)).then(|| {
             crate::cloud::SnapshotJob {
                 handle: handle.to_string(),
-                session_id: session_id.to_string(),
+                live,
                 at: Local::now(),
                 video,
             }

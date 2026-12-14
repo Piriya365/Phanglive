@@ -22,6 +22,7 @@ pub mod ids;
 pub mod ingest;
 pub mod login;
 pub mod monitor;
+pub mod onair;
 pub mod paths;
 pub mod scripts;
 pub mod selftest;

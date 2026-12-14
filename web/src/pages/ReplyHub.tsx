@@ -689,13 +689,15 @@ function CaptureCard() {
       {s.enabled ? (
         <div className="capture-lives">
           {lives.length === 0 ? (
-            <span className="muted small">ยังไม่มีไลฟ์ที่กำลังถ่าย: จะเริ่มเมื่อบัญชีกลางเข้าห้องไลฟ์ได้</span>
+            <span className="muted small">ยังไม่มีไลฟ์ที่กำลังถ่าย: จะเริ่มเมื่อช่องไลฟ์และบัญชีกลางเข้าห้องได้</span>
           ) : lives.map((l) => (
             <div key={l.sessionId} className="capture-live">
-              <span className={`dot ${l.problem === 'snapshot' || l.problem === 'write' ? 'warn' : l.count > 0 ? 'ok' : 'muted'}`} />
+              <span className={`dot ${l.waiting ? 'muted' : l.problem === 'snapshot' || l.problem === 'write' ? 'warn' : l.count > 0 ? 'ok' : 'muted'}`} />
               <span className="capture-handle">@{l.handle || 'ไลฟ์'}</span>
               <span className="muted small">
-                {l.problem === 'snapshot' || l.problem === 'write'
+                {l.waiting
+                  ? `รอช่องเริ่มไลฟ์ (ยังไม่ถ่าย)${l.count > 0 ? ` · ถ่ายไปแล้ว ${l.count} ภาพ ล่าสุด ${l.lastAt}` : ''}`
+                  : l.problem === 'snapshot' || l.problem === 'write'
                   ? `ถ่ายไม่ได้: ${l.error ?? ''}`
                   : l.count > 0
                     ? `ถ่ายล่าสุด ${l.lastAt} · ${l.count} ภาพ${l.video === false ? ' · ไม่มีภาพวิดีโอ (ไลฟ์ยังไม่เริ่ม หรือจอคอมล็อก/ดับอยู่)' : ''}${l.fallback ? ' · เก็บในโฟลเดอร์ของแอป' : ''}`

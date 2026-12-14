@@ -368,16 +368,18 @@ async fn collect_one(
         .unwrap_or(hub_handle)
         .trim_start_matches('@')
         .to_string();
-    if !sendable(&handle, sid) {
+    let live = lock(&shell.onair).live(sid);
+    if !sendable(&handle, &live.key) {
         return;
     }
-    let started_at = resp
-        .get("startedAt")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
+    let started_at = live.started_at.or_else(|| {
+        resp.get("startedAt")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    });
     let fresh = new_comments(&resp, seen);
-    for e in comment_entries(&handle, sid, started_at, fresh) {
+    for e in comment_entries(&handle, &live.key, started_at, fresh) {
         if let Err(err) = outbox.put(&e) {
             eprintln!("cloud: outbox: {err}");
         }
@@ -389,7 +391,8 @@ async fn collect_one(
 /// Where a new snapshot goes into the outbox (called by the capture loop).
 pub struct SnapshotJob {
     pub handle: String,
-    pub session_id: String,
+    /// The broadcast (see `onair.rs`).
+    pub live: crate::onair::LiveRef,
     pub at: chrono::DateTime<chrono::Local>,
     pub video: bool,
 }
@@ -400,8 +403,8 @@ impl SnapshotJob {
             file,
             delete_after,
             handle: self.handle.clone(),
-            live: self.session_id.clone(),
-            started_at: None,
+            live: self.live.key.clone(),
+            started_at: self.live.started_at.clone(),
             taken_at: self
                 .at
                 .with_timezone(&chrono::Utc)
@@ -739,7 +742,10 @@ mod tests {
         let jpeg = ob.put_file(&[0xff, 0xd8, 1]).unwrap();
         let job = SnapshotJob {
             handle: "shop".into(),
-            session_id: "s1".into(),
+            live: crate::onair::LiveRef {
+                key: "s1".into(),
+                started_at: None,
+            },
             at: chrono::Local::now(),
             video: true,
         };
@@ -771,7 +777,10 @@ mod tests {
             .unwrap();
         let job = SnapshotJob {
             handle: "shop".into(),
-            session_id: "s1".into(),
+            live: crate::onair::LiveRef {
+                key: "s1".into(),
+                started_at: None,
+            },
             at,
             video: false,
         };
@@ -824,7 +833,10 @@ mod tests {
             let client = Client::new(url, device);
             let job = SnapshotJob {
                 handle: "phanglive.test".into(),
-                session_id: "rust-test-1".into(),
+                live: crate::onair::LiveRef {
+                key: "rust-test-1".into(),
+                started_at: None,
+            },
                 at: chrono::Local::now(),
                 video: false,
             };
