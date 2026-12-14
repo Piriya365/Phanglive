@@ -692,10 +692,12 @@ function CaptureCard() {
             <span className="muted small">ยังไม่มีไลฟ์ที่กำลังถ่าย: จะเริ่มเมื่อช่องไลฟ์และบัญชีกลางเข้าห้องได้</span>
           ) : lives.map((l) => (
             <div key={l.sessionId} className="capture-live">
-              <span className={`dot ${l.waiting ? 'muted' : l.problem === 'snapshot' || l.problem === 'write' ? 'warn' : l.count > 0 ? 'ok' : 'muted'}`} />
+              <span className={`dot ${l.problem === 'elsewhere' || l.problem === 'snapshot' || l.problem === 'write' ? 'warn' : l.waiting ? 'muted' : l.count > 0 ? 'ok' : 'muted'}`} />
               <span className="capture-handle">@{l.handle || 'ไลฟ์'}</span>
               <span className="muted small">
-                {l.waiting
+                {l.problem === 'elsewhere'
+                  ? `TikTok พาหน้าไลฟ์ไปที่อื่น (${l.error ?? ''}) · หยุดถ่ายภาพ เก็บคอมเมนต์ และตอบ จนกว่าจะกลับมาที่ @${l.handle} · กำลังพากลับ`
+                  : l.waiting
                   ? `รอช่องเริ่มไลฟ์ (ยังไม่ถ่าย)${l.count > 0 ? ` · ถ่ายไปแล้ว ${l.count} ภาพ ล่าสุด ${l.lastAt}` : ''}`
                   : l.problem === 'snapshot' || l.problem === 'write'
                   ? `ถ่ายไม่ได้: ${l.error ?? ''}`

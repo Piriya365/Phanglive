@@ -92,11 +92,29 @@ pub fn frame_bytes(body: &InvokeBody) -> Option<Vec<u8>> {
 /// keeper.js `onFrame` for a hub page: decode, and when there is anything, the body for
 /// `POST /api/keeper/chat` (`via: "hub"`). Undecodable frames are dropped silently, like keeper.js.
 pub fn chat_body(session_id: &str, bytes: &[u8], kind: FrameKind) -> Option<Value> {
+    chat_frame(session_id, bytes, kind).map(|f| f.body)
+}
+
+/// A decoded frame: the keeper body, plus what `onair.rs` needs.
+#[derive(Debug, PartialEq)]
+pub struct Frame {
+    pub body: Value,
+    /// Room ids of its messages.
+    pub rooms: Vec<String>,
+    /// TikTok said the stream ended.
+    pub ended: bool,
+}
+
+/// [`chat_body`] with the frame's room ids and live-ended flag.
+pub fn chat_frame(session_id: &str, bytes: &[u8], kind: FrameKind) -> Option<Frame> {
     let decoded = phang_webcast::decode(bytes, kind).ok()?;
     if decoded.is_empty() {
         return None;
     }
-    serde_json::to_value(ChatPost::new(session_id, true, decoded)).ok()
+    let rooms = decoded.rooms.clone();
+    let ended = decoded.ended;
+    let body = serde_json::to_value(ChatPost::new(session_id, true, decoded)).ok()?;
+    Some(Frame { body, rooms, ended })
 }
 
 #[cfg(test)]

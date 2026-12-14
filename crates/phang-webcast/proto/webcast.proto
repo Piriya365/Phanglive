@@ -86,6 +86,12 @@ message WebcastRoomUserSeqMessage {
   int32 total_user = 7;
 }
 
+// ControlAction: 1 PAUSED, 2 UNPAUSED, 3 STREAM_ENDED, 4 STREAM_SUSPENDED.
+message WebcastControlMessage {
+  Common common = 1;
+  int32 action = 2;
+}
+
 // Not in the package: field 1 of any message type listed in ROOM_ID_TYPES.
 message CommonOnly {
   Common common = 1;

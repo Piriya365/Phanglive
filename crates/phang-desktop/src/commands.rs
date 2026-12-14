@@ -36,12 +36,19 @@ pub async fn phang_ingest_frame(
 ) -> Result<(), String> {
     let label = webview.label().to_string();
     let n = INGEST_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let Some(sid) = hub::session_for_label(&shell, &label) else {
+    let Some((sid, handle)) = hub::hub_for_label(&shell, &label) else {
         if n < 5 {
             eprintln!("ingest: forbidden for {label}");
         }
         return Err("forbidden".into());
     };
+    // Another channel's live (TikTok moved the page): its chat is not this channel's.
+    if !webview
+        .url()
+        .is_ok_and(|u| ids::is_channel_live_page(&u, &handle))
+    {
+        return Ok(());
+    }
     let kind = ingest::frame_kind(
         request
             .headers()
@@ -54,13 +61,19 @@ pub async fn phang_ingest_frame(
         return Err("dropped".into());
     }
     let sid2 = sid.clone();
-    let body = tauri::async_runtime::spawn_blocking(move || ingest::chat_body(&sid2, &bytes, kind))
-        .await
-        .map_err(|e| e.to_string())?;
-    if let Some(b) = &body {
-        let room = b.get("roomId").and_then(Value::as_str);
-        lock(&shell.onair).frame(&sid, room, Instant::now(), chrono::Utc::now());
+    let frame =
+        tauri::async_runtime::spawn_blocking(move || ingest::chat_frame(&sid2, &bytes, kind))
+            .await
+            .map_err(|e| e.to_string())?;
+    if let Some(f) = &frame {
+        let mut onair = lock(&shell.onair);
+        // Another room than the one the page's data named: not this channel's chat.
+        if !onair.accept(&sid, &f.rooms) {
+            return Ok(());
+        }
+        onair.frame(&sid, &f.rooms, f.ended, Instant::now(), chrono::Utc::now());
     }
+    let body = frame.map(|f| f.body);
     let chats = body
         .as_ref()
         .and_then(|b| b.get("messages"))

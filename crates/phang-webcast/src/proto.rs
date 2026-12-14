@@ -75,6 +75,16 @@ pub struct WebcastRoomUserSeqMessage {
     pub total_user: i32,
 }
 
+/// `WebcastControlMessage`: `action` (`ControlAction`) 3 = stream ended, 4 = stream suspended
+/// (1 paused, 2 unpaused). Same package version as the rest (see `proto/webcast.proto`).
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct WebcastControlMessage {
+    #[prost(message, optional, tag = "1")]
+    pub common: Option<Common>,
+    #[prost(int32, tag = "2")]
+    pub action: i32,
+}
+
 /// Field 1 (`common`) of any message type in [`crate::ROOM_ID_TYPES`].
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct CommonOnly {

@@ -6,9 +6,9 @@
 //! engine's queued replies: `GET /api/keeper/outbox?via=hub` → [`phang_native::type_comment`] →
 //! `POST /api/keeper/result`. The engine spaces comments across all lives (its pacer).
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -133,6 +133,84 @@ pub struct HubEntry {
     pub busy: Arc<AtomicBool>,
     /// The seller asked to see it (showHub); otherwise it is stowed.
     pub shown: Arc<AtomicBool>,
+    /// When the page was last (re)loaded on the channel's live.
+    pub navigated_at: Arc<Mutex<Instant>>,
+}
+
+/// Wait this long between sending a page that wandered off back to its channel.
+pub const RETURN_EVERY: Duration = Duration::from_secs(60);
+/// A channel added by @handle that is not live: load its page again this often, so a live that
+/// starts later is found (the ended page doesn't turn into the new live by itself).
+pub const RELOAD_IDLE_EVERY: Duration = Duration::from_secs(300);
+/// How often the page's own data is read (see `onair.rs`).
+pub const PAGE_EVERY: Duration = Duration::from_secs(15);
+
+/// Loads the channel's live page again, at most every `gap`, never while the seller has it
+/// open (they may be logging in or solving a check). The previous load's page data is dropped.
+fn reload(shell: &Shell, e: &HubEntry, gap: Duration, why: &str) {
+    if e.shown.load(Ordering::SeqCst) {
+        return;
+    }
+    {
+        let mut last = lock(&e.navigated_at);
+        if last.elapsed() < gap {
+            return;
+        }
+        *last = Instant::now();
+    }
+    let at = e.window.url().map(|u| u.to_string()).unwrap_or_default();
+    eprintln!("hub {}: {why} ({at}), loading @{} again", e.label, e.handle);
+    lock(&shell.onair).page(&e.session_id, &e.handle, None, chrono::Utc::now());
+    if let Some(url) = ids::live_url(&e.handle) {
+        let _ = e.window.navigate(url);
+    }
+}
+
+/// Every [`PAGE_EVERY`] while the window is open, for a channel added by @handle: reads the
+/// page's data, and loads the page again when the channel is not live.
+async fn watch_page(shell: Arc<Shell>, e: HubEntry) {
+    if !crate::onair::watches_channel(&e.session_id) {
+        return;
+    }
+    loop {
+        tokio::time::sleep(PAGE_EVERY).await;
+        if shell.quitting.load(Ordering::SeqCst)
+            || !lock(&shell.hubs).values().any(|x| x.label == e.label)
+        {
+            return;
+        }
+        if !on_channel(&e.window, &e.handle) {
+            continue; // the hub loop brings it back
+        }
+        let page = match phang_native::eval_json(e.window.as_ref(), scripts::PAGE_ROOM_JS).await {
+            Ok(v) => serde_json::from_value::<Option<crate::onair::PageRoom>>(v)
+                .ok()
+                .flatten(),
+            Err(err) if err == "webview closed" => return,
+            Err(_) => None,
+        };
+        let on_air = {
+            let mut onair = lock(&shell.onair);
+            onair.page(&e.session_id, &e.handle, page.as_ref(), chrono::Utc::now());
+            onair.on_air(&e.session_id, Instant::now())
+        };
+        if !on_air {
+            reload(&shell, &e, RELOAD_IDLE_EVERY, "not live");
+        }
+    }
+}
+
+/// The hub page still shows this channel's live. When not (TikTok took it to another channel's
+/// live, or elsewhere), nothing on it is read, captured or answered.
+pub fn on_channel(window: &WebviewWindow, handle: &str) -> bool {
+    window
+        .url()
+        .is_ok_and(|u| ids::is_channel_live_page(&u, handle))
+}
+
+/// Sends a page that wandered off back to its channel's live, at most every [`RETURN_EVERY`].
+fn bring_back(shell: &Shell, e: &HubEntry) {
+    reload(shell, e, RETURN_EVERY, "page left the channel");
 }
 
 /// The loop keeper.js runs with `setInterval(tick, POLL_MS)`.
@@ -175,6 +253,9 @@ async fn tick(app: &AppHandle, shell: &Arc<Shell>) {
     }
     let entries: Vec<HubEntry> = lock(&shell.hubs).values().cloned().collect();
     for e in entries {
+        if !on_channel(&e.window, &e.handle) {
+            bring_back(shell, &e);
+        }
         // Runs on its own; the engine spaces comments across every live.
         let shell = Arc::clone(shell);
         tauri::async_runtime::spawn(async move { drain_hub(&shell, &e).await });
@@ -282,8 +363,12 @@ fn ensure_hub(app: &AppHandle, shell: &Arc<Shell>, it: &HubItem) -> Result<(), S
             window,
             busy: Arc::new(AtomicBool::new(false)),
             shown: Arc::new(AtomicBool::new(false)),
+            navigated_at: Arc::new(Mutex::new(Instant::now())),
         },
     );
+    if let Some(e) = lock(&shell.hubs).get(&it.session_id).cloned() {
+        tauri::async_runtime::spawn(watch_page(Arc::clone(shell), e));
+    }
     Ok(())
 }
 
@@ -313,7 +398,14 @@ async fn drain_hub(shell: &Shell, e: &HubEntry) {
             }
             let text = it.get("text").and_then(Value::as_str).unwrap_or("");
             let id = it.get("id").cloned().unwrap_or(Value::Null);
-            let res = phang_native::type_comment(e.window.as_ref(), text).await;
+            // Checked right before typing each one: the page may have moved since.
+            let res = if !on_channel(&e.window, &e.handle) {
+                Err("หน้าไลฟ์ไม่ได้อยู่ที่ช่องนี้ จึงไม่ส่ง".to_string())
+            } else if !lock(&shell.onair).may_reply(&e.session_id, Instant::now()) {
+                Err("ยังยืนยันไม่ได้ว่าหน้านี้เป็นไลฟ์ของช่องนี้ที่กำลังไลฟ์อยู่ จึงไม่ส่ง".to_string())
+            } else {
+                phang_native::type_comment(e.window.as_ref(), text).await
+            };
             let _ = shell
                 .api
                 .post("/api/keeper/result", &result_body(&e.session_id, &id, &res))
@@ -367,6 +459,17 @@ async fn reveal(w: &WebviewWindow) {
 }
 
 /// The live a hub window label belongs to (for the frame ingest command).
+/// The session id and channel of a hub window label.
+pub fn hub_for_label(shell: &Shell, label: &str) -> Option<(String, String)> {
+    if !label.starts_with(ids::HUB_PREFIX) {
+        return None;
+    }
+    lock(&shell.hubs)
+        .values()
+        .find(|e| e.label == label)
+        .map(|e| (e.session_id.clone(), e.handle.clone()))
+}
+
 pub fn session_for_label(shell: &Shell, label: &str) -> Option<String> {
     if !label.starts_with(ids::HUB_PREFIX) {
         return None;

@@ -65,6 +65,14 @@ pub fn live_url(handle: &str) -> Option<Url> {
     .ok()
 }
 
+/// The page is still `tiktok.com/@<handle>/live` (any query; case and a trailing `/` ignored).
+/// TikTok may take a page whose channel is not live somewhere else, such as another channel's
+/// live: then nothing on it belongs to this channel.
+pub fn is_channel_live_page(url: &Url, handle: &str) -> bool {
+    let want = format!("/@{}/live", handle.trim_start_matches('@'));
+    is_tiktok_url(url) && url.path().trim_end_matches('/').eq_ignore_ascii_case(&want)
+}
+
 /// monitor.js guard: `/^https:\/\/([a-z0-9-]+\.)*tiktok\.com\//i`.
 pub fn is_tiktok_url(url: &Url) -> bool {
     if url.scheme() != "https" || url.port().is_some() || !url.username().is_empty() {
@@ -165,5 +173,22 @@ mod tests {
         assert!(webview_proxy("http://1.2.3.4:8080").is_some());
         assert!(webview_proxy("https://1.2.3.4:8080").is_none());
         assert!(webview_proxy("  ").is_none());
+    }
+
+    #[test]
+    fn channel_live_page() {
+        let ok = |u: &str, h: &str| is_channel_live_page(&Url::parse(u).unwrap(), h);
+        assert!(ok("https://www.tiktok.com/@shop.th/live", "shop.th"));
+        assert!(ok(
+            "https://www.tiktok.com/@Shop.TH/live/?enter_from=x",
+            "@shop.th"
+        ));
+        assert!(!ok("https://www.tiktok.com/@other/live", "shop.th"));
+        assert!(!ok("https://www.tiktok.com/@shop.th", "shop.th"));
+        assert!(!ok("https://www.tiktok.com/live", "shop.th"));
+        assert!(!ok("https://www.tiktok.com/@shop.th/live/extra", "shop.th"));
+        assert!(!ok("https://www.tiktok.com/@shop.thx/live", "shop.th"));
+        assert!(!ok("https://evil.com/@shop.th/live", "shop.th"));
+        assert!(!ok("http://www.tiktok.com/@shop.th/live", "shop.th"));
     }
 }

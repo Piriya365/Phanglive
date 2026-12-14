@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::proto::{
     BaseProtoMessage, Common, CommonOnly, ProtoMessageFetchResult, WebcastChatMessage,
-    WebcastPushFrame, WebcastRoomUserSeqMessage, lossy,
+    WebcastControlMessage, WebcastPushFrame, WebcastRoomUserSeqMessage, lossy,
 };
 
 /// Largest frame the page script forwards (`MAX` in `electron/preload-webcast.js`, `MAX_FRAME` in
@@ -86,6 +86,7 @@ pub const ROOM_ID_TYPES: &[&str] = &[
 ];
 
 const CHAT_TYPE: &[u8] = b"WebcastChatMessage";
+const CONTROL_TYPE: &[u8] = b"WebcastControlMessage";
 const VIEWERS_TYPE: &[u8] = b"WebcastRoomUserSeqMessage";
 
 /// Where the bytes came from (the IPC channel in keeper.js).
@@ -114,6 +115,14 @@ pub struct Decoded {
     /// From the last `WebcastRoomUserSeqMessage` in the frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub viewers: Option<Viewers>,
+    /// Every distinct non-zero `common.roomId` in the frame, chat messages included, in frame
+    /// order. Not part of the keeper body: the app uses it to drop another room's frames.
+    #[serde(skip)]
+    pub rooms: Vec<String>,
+    /// A `WebcastControlMessage` with action 3 (stream ended) or 4 (suspended). Not part of the
+    /// keeper body.
+    #[serde(skip)]
+    pub ended: bool,
 }
 
 impl Decoded {
@@ -251,12 +260,27 @@ fn extract(messages: &[BaseProtoMessage]) -> Decoded {
     for m in messages {
         let payload = m.payload.as_slice();
         let common = if m.r#type == CHAT_TYPE {
-            if let Ok(chat) = WebcastChatMessage::decode(payload)
-                && let Some(c) = simplify_chat(&chat)
-            {
-                out.messages.push(c);
+            if let Ok(chat) = WebcastChatMessage::decode(payload) {
+                if let Some(Common { room_id, .. }) = chat.common
+                    && room_id != 0
+                {
+                    note_room(&mut out.rooms, room_id);
+                }
+                if let Some(c) = simplify_chat(&chat) {
+                    out.messages.push(c);
+                }
             }
             None
+        } else if m.r#type == CONTROL_TYPE {
+            match WebcastControlMessage::decode(payload) {
+                Ok(c) => {
+                    if matches!(c.action, 3 | 4) {
+                        out.ended = true;
+                    }
+                    c.common
+                }
+                Err(_) => None,
+            }
         } else if m.r#type == VIEWERS_TYPE {
             match WebcastRoomUserSeqMessage::decode(payload) {
                 Ok(seq) => {
@@ -273,14 +297,23 @@ fn extract(messages: &[BaseProtoMessage]) -> Decoded {
         } else {
             None
         };
-        if out.room_id.is_none()
-            && let Some(Common { room_id, .. }) = common
+        if let Some(Common { room_id, .. }) = common
             && room_id != 0
         {
-            out.room_id = Some(room_id.to_string());
+            note_room(&mut out.rooms, room_id);
+            if out.room_id.is_none() {
+                out.room_id = Some(room_id.to_string());
+            }
         }
     }
     out
+}
+
+fn note_room(rooms: &mut Vec<String>, room_id: i64) {
+    let r = room_id.to_string();
+    if !rooms.contains(&r) {
+        rooms.push(r);
+    }
 }
 
 fn is_room_id_type(name: &[u8]) -> bool {
@@ -334,6 +367,58 @@ mod tests {
                 comment: comment.to_vec(),
             }),
         }
+    }
+
+    fn chat_in(room: i64, msg_id: i64) -> BaseProtoMessage {
+        BaseProtoMessage {
+            r#type: CHAT_TYPE.to_vec(),
+            payload: enc(&WebcastChatMessage {
+                common: Some(Common {
+                    msg_id,
+                    room_id: room,
+                }),
+                user: None,
+                comment: b"hi".to_vec(),
+            }),
+        }
+    }
+
+    fn control(room: i64, action: i32) -> BaseProtoMessage {
+        BaseProtoMessage {
+            r#type: CONTROL_TYPE.to_vec(),
+            payload: enc(&WebcastControlMessage {
+                common: Some(Common {
+                    msg_id: 9,
+                    room_id: room,
+                }),
+                action,
+            }),
+        }
+    }
+
+    #[test]
+    fn rooms_of_every_message_and_live_end() {
+        let d = extract(&[
+            chat_in(11, 1),
+            chat_in(22, 2),
+            chat_in(11, 3),
+            chat_in(0, 4),
+        ]);
+        assert_eq!(d.rooms, ["11", "22"]);
+        assert_eq!(
+            d.room_id, None,
+            "keeper's roomId still comes from non-chat messages only"
+        );
+        assert!(!d.ended);
+        for (action, ended) in [(1, false), (2, false), (3, true), (4, true)] {
+            let d = extract(&[control(33, action)]);
+            assert_eq!(d.ended, ended, "action {action}");
+            assert_eq!(d.room_id.as_deref(), Some("33"));
+            assert_eq!(d.rooms, ["33"]);
+        }
+        // Neither goes into the keeper body.
+        let v = serde_json::to_value(extract(&[control(33, 3)])).unwrap();
+        assert_eq!(v, serde_json::json!({"roomId": "33", "messages": []}));
     }
 
     #[test]

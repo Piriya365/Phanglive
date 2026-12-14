@@ -431,7 +431,7 @@ export interface CaptureLiveStatus {
   video?: boolean | null;
   /** The last snapshot went to the app's folder because the picked one failed. */
   fallback: boolean;
-  problem?: 'permission' | 'missing' | 'write' | 'snapshot' | null;
+  problem?: 'permission' | 'missing' | 'write' | 'snapshot' | 'elsewhere' | null;
   /** A channel added by @handle that is not live now: no snapshots until it is. */
   waiting?: boolean;
   error?: string | null;

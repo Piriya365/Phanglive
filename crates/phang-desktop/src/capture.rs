@@ -178,7 +178,8 @@ pub struct LiveStatus {
     /// The last snapshot went to the app's folder instead of the picked one.
     pub fallback: bool,
     /// `permission` (the system refused the picked folder) · `missing` (picked folder gone) ·
-    /// `write` (another write error) · `snapshot` (the page could not be captured).
+    /// `write` (another write error) · `snapshot` (the page could not be captured) ·
+    /// `elsewhere` (the page is not this channel's live: nothing captured).
     pub problem: Option<&'static str>,
     pub error: Option<String>,
     /// A channel added by @handle that is not live now: no snapshots until it is.
@@ -295,6 +296,20 @@ async fn run_inner(
         }
         let s = lock(&shell.capture).clone();
         if !s.enabled {
+            continue;
+        }
+        // The page must still be this channel's live (TikTok may move it to another channel's).
+        let here = crate::hub::on_channel(window, handle);
+        if let Some(st) = lock(&shell.capture_status).get_mut(label) {
+            if !here {
+                st.problem = Some("elsewhere");
+                st.error = window.url().ok().map(|u| u.path().to_string());
+            } else if st.problem == Some("elsewhere") {
+                st.problem = None;
+                st.error = None;
+            }
+        }
+        if !here {
             continue;
         }
         // A channel added by @handle: only while it is live (no pictures of an empty page).

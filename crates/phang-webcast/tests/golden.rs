@@ -57,7 +57,13 @@ fn check(case: &Case) -> Result<(), String> {
                 ));
             }
             let back: Decoded = serde_json::from_str(&json).map_err(|e| e.to_string())?;
-            if back != d {
+            // `rooms` and `ended` are for the app only and never serialized.
+            let sent = Decoded {
+                rooms: Vec::new(),
+                ended: false,
+                ..d.clone()
+            };
+            if back != sent {
                 return Err("Decoded does not round-trip through JSON".into());
             }
             let session = case.session_id.clone().ok_or("fixture lacks sessionId")?;

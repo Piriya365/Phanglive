@@ -132,6 +132,13 @@ pub const HUB_WEBCAST_JS: &str = r#"(() => {
   } catch (_) {}
 })();"#;
 
+/// What the hub page's own data says about the room it loaded (`onair::PageRoom`), or `null`.
+/// `SIGI_STATE` is the JSON TikTok renders into the live page (`LiveRoom.liveRoomUserInfo`:
+/// `user.uniqueId`, `user.roomId`, `liveRoom.status` or `user.status`, 2 live / 4 ended; as
+/// parsed by TikTok-Live-Connector and TikTokLive). It is not updated when the page moves on by
+/// itself. A room id that is not a string of digits (a JSON number would lose digits) = `null`.
+pub const PAGE_ROOM_JS: &str = r#"(()=>{try{const el=document.getElementById('SIGI_STATE');if(!el)return null;const s=JSON.parse(el.textContent||'null');const info=s&&s.LiveRoom&&s.LiveRoom.liveRoomUserInfo;if(!info||!info.user)return null;const u=info.user,r=info.liveRoom||{};const room=u.roomId!=null?u.roomId:r.roomId;if(typeof room!=='string'||!/^\d{1,20}$/.test(room))return null;const st=typeof r.status==='number'?r.status:(typeof u.status==='number'?u.status:null);return{host:String(u.uniqueId||''),room:room,status:st};}catch(e){return null;}})()"#;
+
 /// Stand-in for Electron's `webContents.setAudioMuted`, which WKWebView lacks: every `<video>`/
 /// `<audio>` stays muted while `window.__phangSetMuted(true)` (the default). WebAudio is not
 /// covered. On Windows the native WebView2 mute is used as well.
