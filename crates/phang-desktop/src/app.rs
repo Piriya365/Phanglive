@@ -40,6 +40,8 @@ pub const MAIN_COMMANDS: &[&str] = &[
     "phang_open_captures",
     "phang_capture_settings",
     "phang_pick_capture_folder",
+    "phang_capture_status",
+    "phang_open_privacy_settings",
     "phang_save_comments",
     "phang_update_state",
     "phang_update_check",
@@ -57,6 +59,10 @@ pub struct Shell {
     pub gate: Mutex<ingest::FrameGate>,
     /// Live snapshot settings (see `capture.rs`).
     pub capture: Mutex<capture::Settings>,
+    /// How each live's snapshots are going, by hub window label.
+    pub capture_status: Mutex<capture::Statuses>,
+    /// The system's folder-permission page was opened this run (only once, not every 30 s).
+    pub privacy_page_opened: AtomicBool,
     /// The live monitor panel docked in the main window, if open.
     pub panel: Mutex<Option<monitor::Panel>>,
     /// Self-test only: the local page the panel shows instead of TikTok (see `selftest.rs`).
@@ -103,6 +109,8 @@ pub fn run() {
             commands::phang_open_captures,
             commands::phang_capture_settings,
             commands::phang_pick_capture_folder,
+            commands::phang_capture_status,
+            commands::phang_open_privacy_settings,
             commands::phang_save_comments,
             commands::phang_update_state,
             commands::phang_update_check,
@@ -162,6 +170,8 @@ fn setup(app: &mut tauri::App, selftest: Option<String>) -> Result<(), Box<dyn s
         hubs: Mutex::new(HashMap::new()),
         gate: Mutex::new(ingest::FrameGate::default()),
         capture: Mutex::new(capture_settings),
+        capture_status: Mutex::new(HashMap::new()),
+        privacy_page_opened: AtomicBool::new(false),
         panel: Mutex::new(None),
         panel_test_page: selftest
             .as_deref()

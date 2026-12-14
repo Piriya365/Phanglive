@@ -314,3 +314,9 @@ input[type=range] { padding: 0; accent-color: var(--primary); }
 .hub-more > summary { cursor: pointer; list-style: revert; padding: 2px 0; }
 .hub-more[open] > summary { margin-bottom: 12px; }
 @media (max-width: 1000px) { .comment-boxes { grid-template-columns: 1fr; } }
+
+.capture-alert { margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: var(--err-soft); color: var(--err); display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.capture-alert span { color: var(--text); }
+.capture-lives { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; }
+.capture-live { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.capture-handle { font-weight: 600; }

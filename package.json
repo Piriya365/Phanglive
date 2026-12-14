@@ -10,7 +10,7 @@
     "build:backend": "cd backend && go build -o ../bin/phanglive-backend .",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "build": "npm run typecheck && npm run build:web && npm run build:backend",
-    "bundle:mac": "cd crates/phang-desktop && tauri build --config tauri.bundle.json --target universal-apple-darwin --bundles app,dmg",
+    "bundle:mac": "cd crates/phang-desktop && tauri build --config tauri.bundle.json --config '{\"bundle\":{\"createUpdaterArtifacts\":false}}' --target universal-apple-darwin --bundles app,dmg",
     "release": "scripts/release.sh",
     "screenshot": "electron . --screenshot shots/now.png"
   },

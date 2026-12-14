@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, desktop, type Account, type CaptureSettings, type CaptureState, type HubTestRow, type ReplyHub } from '../api';
+import { api, desktop, type Account, type CaptureLiveStatus, type CaptureSettings, type CaptureState, type HubTestRow, type ReplyHub } from '../api';
 import { Badge, Icon, Modal, toast, usePoll } from '../ui';
 import { Toggle } from './AccountExtras';
 
@@ -594,10 +594,26 @@ const KEEP_LABELS: [number, string][] = [[0, 'เก็บไว้จนกว�
 function CaptureCard() {
   const d = desktop();
   const [s, setS] = useState<CaptureState | null>(null);
+  const [lives, setLives] = useState<CaptureLiveStatus[]>([]);
+  const [canSettings, setCanSettings] = useState(false);
   useEffect(() => {
     d?.captureSettings?.().then(setS).catch(() => {});
   }, [d]);
+  useEffect(() => {
+    if (!d?.captureStatus) return;
+    let alive = true;
+    const read = () => d.captureStatus!().then((r) => { if (alive) { setLives(r.lives); setCanSettings(r.canOpenSettings); } }).catch(() => {});
+    read();
+    const t = setInterval(read, 5000);
+    return () => { alive = false; clearInterval(t); };
+  }, [d]);
   if (!d?.captureSettings || !s) return null;
+  const openSettings = async () => {
+    const ok = await d.openPrivacySettings?.();
+    if (!ok) toast('เปิดหน้าตั้งค่าไม่ได้ ไปที่ System Settings → Privacy & Security → Files and Folders', 'error');
+  };
+  const denied = lives.some((l) => l.problem === 'permission');
+  const missing = lives.some((l) => l.problem === 'missing');
   const save = async (patch: Partial<CaptureSettings>, ok: string) => {
     try { setS(await d.captureSettings!(patch)); toast(ok); } catch (e) { toast(errMsg(e), 'error'); }
   };
@@ -641,7 +657,41 @@ function CaptureCard() {
         {d.pickCaptureFolder ? <button className="btn small" onClick={pick}>เปลี่ยนโฟลเดอร์…</button> : null}
         {s.customFolder ? <button className="btn small" onClick={() => save({ customFolder: null }, 'กลับไปเก็บที่โฟลเดอร์ของแอปแล้ว')}>ใช้โฟลเดอร์ของแอป</button> : null}
       </div>
-      <p className="muted small" style={{ margin: '6px 0 0' }}>ภาพละไม่ถึง 1 MB · ไลฟ์ 2 ชม. ที่ถ่ายทุก 30 วินาที ≈ 240 ภาพ</p>
+      {denied ? (
+        <div className="capture-alert">
+          <b>macOS ไม่อนุญาตให้บันทึกลงโฟลเดอร์ที่เลือก</b>
+          <span>ตอนนี้ภาพไปเก็บที่โฟลเดอร์ของแอปแทน (ไม่มีภาพหาย) ถ้าจะใช้โฟลเดอร์เดิม: เปิดสวิตช์ของ ผังไลฟ์ ในหน้าตั้งค่า</span>
+          <div className="row gap wrap">
+            {canSettings ? <button className="btn small primary" onClick={openSettings}>เปิดหน้าตั้งค่าสิทธิ์</button> : null}
+            <button className="btn small" onClick={() => save({ customFolder: null }, 'กลับไปเก็บที่โฟลเดอร์ของแอปแล้ว')}>ใช้โฟลเดอร์ของแอป</button>
+          </div>
+        </div>
+      ) : missing ? (
+        <div className="capture-alert">
+          <b>ไม่พบโฟลเดอร์ที่เลือก</b>
+          <span>อาจถอดไดรฟ์ออกอยู่ ตอนนี้ภาพไปเก็บที่โฟลเดอร์ของแอปแทน เสียบไดรฟ์กลับแล้วจะใช้โฟลเดอร์เดิมเอง</span>
+        </div>
+      ) : null}
+      {s.enabled ? (
+        <div className="capture-lives">
+          {lives.length === 0 ? (
+            <span className="muted small">ยังไม่มีไลฟ์ที่กำลังถ่าย: จะเริ่มเมื่อบัญชีกลางเข้าห้องไลฟ์ได้</span>
+          ) : lives.map((l) => (
+            <div key={l.sessionId} className="capture-live">
+              <span className={`dot ${l.problem === 'snapshot' || l.problem === 'write' ? 'warn' : l.count > 0 ? 'ok' : 'muted'}`} />
+              <span className="capture-handle">@{l.handle || 'ไลฟ์'}</span>
+              <span className="muted small">
+                {l.problem === 'snapshot' || l.problem === 'write'
+                  ? `ถ่ายไม่ได้: ${l.error ?? ''}`
+                  : l.count > 0
+                    ? `ถ่ายล่าสุด ${l.lastAt} · ${l.count} ภาพ${l.video === false ? ' · ไม่มีภาพวิดีโอ (ไลฟ์ยังไม่เริ่ม หรือจอคอมล็อก/ดับอยู่)' : ''}${l.fallback ? ' · เก็บในโฟลเดอร์ของแอป' : ''}`
+                    : 'รอถ่ายภาพแรก…'}
+              </span>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      <p className="muted small" style={{ margin: '6px 0 0' }}>ภาพละไม่ถึง 1 MB · ไลฟ์ 2 ชม. ที่ถ่ายทุก 30 วินาที ≈ 240 ภาพ · จอคอมต้องไม่ล็อกหรือดับ ภาพวิดีโอถึงจะติด</p>
     </section>
   );
 }

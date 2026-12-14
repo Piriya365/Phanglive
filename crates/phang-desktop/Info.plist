@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Shown in macOS's permission prompt when the seller picks one of these folders for live snapshots. -->
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>ผังไลฟ์ใช้โฟลเดอร์นี้เก็บภาพบันทึกหน้าไลฟ์ที่คุณเลือกไว้ กด "อนุญาต" เพื่อให้บันทึกภาพได้</string>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>ผังไลฟ์ใช้โฟลเดอร์นี้เก็บภาพบันทึกหน้าไลฟ์ที่คุณเลือกไว้ กด "อนุญาต" เพื่อให้บันทึกภาพได้</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>ผังไลฟ์ใช้โฟลเดอร์นี้เก็บภาพบันทึกหน้าไลฟ์ที่คุณเลือกไว้ กด "อนุญาต" เพื่อให้บันทึกภาพได้</string>
+  <key>NSRemovableVolumesUsageDescription</key>
+  <string>ผังไลฟ์ใช้ไดรฟ์นี้เก็บภาพบันทึกหน้าไลฟ์ที่คุณเลือกไว้ กด "อนุญาต" เพื่อให้บันทึกภาพได้</string>
+  <key>NSNetworkVolumesUsageDescription</key>
+  <string>ผังไลฟ์ใช้ไดรฟ์นี้เก็บภาพบันทึกหน้าไลฟ์ที่คุณเลือกไว้ กด "อนุญาต" เพื่อให้บันทึกภาพได้</string>
+</dict>
+</plist>

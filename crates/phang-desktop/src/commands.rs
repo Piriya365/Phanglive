@@ -315,9 +315,16 @@ pub async fn phang_pick_capture_folder(
     let writable = tauri::async_runtime::spawn_blocking(move || writable(&probe))
         .await
         .map_err(|e| e.to_string())?;
-    if let Err(e) = writable {
+    if let Err((denied, e)) = writable {
         let mut v = capture_settings_json(&shell, &cur)?;
-        v["error"] = json!(format!("โฟลเดอร์นี้บันทึกไฟล์ไม่ได้: {e}"));
+        // Refused by the system (macOS privacy): take the seller to the switch.
+        v["error"] = json!(if denied && capture::open_privacy_settings() {
+            "macOS ยังไม่อนุญาตให้ผังไลฟ์ใช้โฟลเดอร์นี้ เปิดหน้าตั้งค่าให้แล้ว: เปิดสวิตช์ของ ผังไลฟ์ แล้วเลือกโฟลเดอร์อีกครั้ง"
+                .to_string()
+        } else {
+            format!("โฟลเดอร์นี้บันทึกไฟล์ไม่ได้: {e}")
+        });
+        v["permission"] = json!(denied);
         return Ok(v);
     }
     // The app's own folder picked again = back to the default.
@@ -333,15 +340,42 @@ pub async fn phang_pick_capture_folder(
     .await
 }
 
-/// Whether a file can be created in `dir` (a test file, removed again).
-fn writable(dir: &std::path::Path) -> Result<(), String> {
+/// Whether a file can be created in `dir` (a test file, removed again). On macOS this is also
+/// what asks the seller for Desktop / Documents / Downloads / external drive access. The error
+/// says whether the system refused it.
+fn writable(dir: &std::path::Path) -> Result<(), (bool, String)> {
     if !dir.is_absolute() || !dir.is_dir() {
-        return Err("ไม่พบโฟลเดอร์".into());
+        return Err((false, "ไม่พบโฟลเดอร์".into()));
     }
     let probe = dir.join(format!(".phanglive-write-test-{}", std::process::id()));
-    std::fs::write(&probe, b"").map_err(|e| e.to_string())?;
+    std::fs::write(&probe, b"").map_err(|e| {
+        (
+            e.kind() == std::io::ErrorKind::PermissionDenied,
+            e.to_string(),
+        )
+    })?;
     let _ = std::fs::remove_file(&probe);
     Ok(())
+}
+
+/// How each live's snapshots are going: `{lives: [LiveStatus], canOpenSettings}`.
+#[tauri::command]
+pub async fn phang_capture_status(webview: Webview, shell: Shared<'_>) -> Result<Value, String> {
+    main_only(&webview)?;
+    let mut lives: Vec<capture::LiveStatus> =
+        lock(&shell.capture_status).values().cloned().collect();
+    lives.sort_by(|a, b| a.handle.cmp(&b.handle));
+    Ok(json!({
+        "lives": lives,
+        "canOpenSettings": capture::privacy_settings_url().is_some(),
+    }))
+}
+
+/// Opens the system page where the seller lets the app use a folder (macOS); whether it could.
+#[tauri::command]
+pub async fn phang_open_privacy_settings(webview: Webview) -> Result<Value, String> {
+    main_only(&webview)?;
+    Ok(json!(capture::open_privacy_settings()))
 }
 
 /// Puts `next` in force and saves it (pruning with the new rules) when it differs.

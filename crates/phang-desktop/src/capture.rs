@@ -5,7 +5,14 @@
 //! Files: `<root>/@<handle>/<YYYY-MM-DD>/<HH-MM-SS>.jpg` (local time), where `<root>` is the
 //! folder the seller picked or `<data>/captures`. Kept for the seller's chosen number of days, or
 //! until they delete them.
+//!
+//! A snapshot is never dropped because of the picked folder: when it is gone (an unplugged drive)
+//! or the system refuses it (macOS privacy: Desktop, Documents, Downloads, external drives), the
+//! snapshot goes to `<data>/captures` instead and the live's [`LiveStatus`] says why; the first
+//! refusal of a run opens the system page where the seller allows it.
 
+use std::collections::HashMap;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -148,6 +155,93 @@ pub fn file_path(channel: &Path, at: DateTime<Local>) -> PathBuf {
         .join(format!("{}.jpg", at.format("%H-%M-%S")))
 }
 
+/// How one live's snapshots are going (shown in the capture card).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveStatus {
+    pub handle: String,
+    pub session_id: String,
+    /// Snapshots saved since this live's window opened.
+    pub count: u64,
+    /// Local time of the last saved snapshot (`HH:MM:SS`).
+    pub last_at: Option<String>,
+    /// Whether the last snapshot had the live video in it (no: not started yet, or the screen is
+    /// locked / asleep, when macOS stops drawing video).
+    pub video: Option<bool>,
+    /// The last snapshot went to the app's folder instead of the picked one.
+    pub fallback: bool,
+    /// `permission` (the system refused the picked folder) · `missing` (picked folder gone) ·
+    /// `write` (another write error) · `snapshot` (the page could not be captured).
+    pub problem: Option<&'static str>,
+    pub error: Option<String>,
+}
+
+/// Status of every live with a capture loop, by hub window label.
+pub type Statuses = HashMap<String, LiveStatus>;
+
+/// Where a snapshot went.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Saved {
+    pub path: PathBuf,
+    /// In the app's folder because the picked one failed: `(problem, error)`.
+    pub fallback: Option<(&'static str, String)>,
+}
+
+/// Saves a snapshot under `picked` (the seller's folder) or `fallback_root` (the app's), see the
+/// module docs. Errs only when neither works.
+pub fn save_snapshot(
+    picked: Option<&Path>,
+    fallback_root: &Path,
+    handle: &str,
+    session_id: &str,
+    at: DateTime<Local>,
+    jpeg: &[u8],
+) -> Result<Saved, String> {
+    let problem = match picked {
+        None => None,
+        Some(root) if !root.is_dir() => {
+            Some(("missing", format!("ไม่พบโฟลเดอร์ {}", root.display())))
+        }
+        Some(root) => {
+            let path = file_path(&channel_dir(root, handle, session_id), at);
+            match save(&path, jpeg) {
+                Ok(()) => {
+                    return Ok(Saved {
+                        path,
+                        fallback: None,
+                    });
+                }
+                Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+                    Some(("permission", e.to_string()))
+                }
+                Err(e) => Some(("write", e.to_string())),
+            }
+        }
+    };
+    let path = file_path(&channel_dir(fallback_root, handle, session_id), at);
+    save(&path, jpeg).map_err(|e| e.to_string())?;
+    Ok(Saved {
+        path,
+        fallback: problem,
+    })
+}
+
+/// The system page where the seller lets the app use a folder, if this system has one:
+/// macOS Privacy & Security → Files and Folders.
+pub fn privacy_settings_url() -> Option<&'static str> {
+    cfg!(target_os = "macos").then_some(
+        "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders",
+    )
+}
+
+/// Opens [`privacy_settings_url`]; whether there was one to open.
+pub fn open_privacy_settings() -> bool {
+    match privacy_settings_url() {
+        Some(u) => tauri_plugin_opener::open_url(u, None::<&str>).is_ok(),
+        None => false,
+    }
+}
+
 /// The capture loop of one hub window; ends when the window is closed or replaced.
 pub async fn run(
     shell: Arc<Shell>,
@@ -156,8 +250,26 @@ pub async fn run(
     handle: String,
     session_id: String,
 ) {
+    lock(&shell.capture_status).insert(
+        label.clone(),
+        LiveStatus {
+            handle: handle.clone(),
+            session_id: session_id.clone(),
+            ..LiveStatus::default()
+        },
+    );
+    run_inner(&shell, &window, &label, &handle, &session_id).await;
+    lock(&shell.capture_status).remove(&label);
+}
+
+async fn run_inner(
+    shell: &Arc<Shell>,
+    window: &WebviewWindow,
+    label: &str,
+    handle: &str,
+    session_id: &str,
+) {
     let mut failures = 0u32;
-    let mut missing_logged = false;
     loop {
         let s = lock(&shell.capture).clone();
         // Switched off: look again in a few seconds, so switching on takes effect soon.
@@ -176,26 +288,8 @@ pub async fn run(
         if !s.enabled {
             continue;
         }
-        // A picked folder that is gone (an unplugged drive): skip rather than recreate it.
-        let root = s.root(&shell.data_dir);
-        if s.custom_folder.is_some() && !root.is_dir() {
-            if !missing_logged {
-                eprintln!("capture {label}: folder missing: {}", root.display());
-                missing_logged = true;
-            }
-            continue;
-        }
-        missing_logged = false;
-        let channel = channel_dir(&root, &handle, &session_id);
-        match snapshot_with_video(window.as_ref()).await {
-            Ok(jpeg) => {
-                let path = file_path(&channel, Local::now());
-                let res = tauri::async_runtime::spawn_blocking(move || save(&path, &jpeg)).await;
-                if let Ok(Err(e)) | Err(e) = res.map_err(|e| e.to_string()) {
-                    eprintln!("capture {label}: {e}");
-                }
-                failures = 0;
-            }
+        let (jpeg, video) = match snapshot_with_video(window.as_ref()).await {
+            Ok(shot) => shot,
             Err(e) if e == "webview closed" => return,
             Err(e) => {
                 failures += 1;
@@ -203,6 +297,68 @@ pub async fn run(
                 if failures <= 3 || failures.is_multiple_of(20) {
                     eprintln!("capture {label}: {e}");
                 }
+                if let Some(st) = lock(&shell.capture_status).get_mut(label) {
+                    st.problem = Some("snapshot");
+                    st.error = Some(e);
+                }
+                continue;
+            }
+        };
+        failures = 0;
+        let picked = s.custom_folder.clone();
+        let fallback_root = shell.data_dir.join(DIR);
+        let (h, sid) = (handle.to_string(), session_id.to_string());
+        let saved = tauri::async_runtime::spawn_blocking(move || {
+            save_snapshot(
+                picked.as_deref(),
+                &fallback_root,
+                &h,
+                &sid,
+                Local::now(),
+                &jpeg,
+            )
+        })
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|r| r);
+        let mut statuses = lock(&shell.capture_status);
+        let Some(st) = statuses.get_mut(label) else {
+            continue;
+        };
+        match saved {
+            Ok(saved) => {
+                st.count += 1;
+                st.last_at = Some(Local::now().format("%H:%M:%S").to_string());
+                st.video = Some(video);
+                st.fallback = saved.fallback.is_some();
+                let first_refusal = saved
+                    .fallback
+                    .as_ref()
+                    .is_some_and(|(k, _)| *k == "permission" && st.problem != Some("permission"));
+                if let Some((kind, e)) = saved.fallback {
+                    if st.problem != Some(kind) {
+                        eprintln!("capture {label}: picked folder failed ({kind}): {e}");
+                    }
+                    st.problem = Some(kind);
+                    st.error = Some(e);
+                } else {
+                    st.problem = None;
+                    st.error = None;
+                }
+                drop(statuses);
+                // Take the seller to the switch, once per run (not every 30 s during a live).
+                if first_refusal
+                    && !shell
+                        .privacy_page_opened
+                        .swap(true, std::sync::atomic::Ordering::SeqCst)
+                {
+                    open_privacy_settings();
+                }
+            }
+            Err(e) => {
+                eprintln!("capture {label}: {e}");
+                st.problem = Some("write");
+                st.error = Some(e);
             }
         }
     }
@@ -242,18 +398,21 @@ pub const VIDEO_STILL_CLEANUP_JS: &str = r#"(()=>{const w=document.getElementByI
 
 /// A JPEG of the page with its video in it (see [`VIDEO_STILL_JS`]); without the video still
 /// when it can't be had.
+/// The JPEG, and whether a video still made it in.
 pub async fn snapshot_with_video<R: tauri::Runtime>(
     webview: &tauri::Webview<R>,
-) -> Result<Vec<u8>, String> {
+) -> Result<(Vec<u8>, bool), String> {
     let still = phang_native::eval_json(webview, VIDEO_STILL_JS)
         .await
         .unwrap_or_default();
+    let mut video = false;
     if still == "overlay" {
         for _ in 0..15 {
             let s = phang_native::eval_json(webview, "window.__phangShot||''")
                 .await
                 .unwrap_or_default();
             if s != "pending" {
+                video = s == "ready";
                 break;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -265,7 +424,7 @@ pub async fn snapshot_with_video<R: tauri::Runtime>(
     if still == "overlay" {
         let _ = phang_native::eval_json(webview, VIDEO_STILL_CLEANUP_JS).await;
     }
-    shot
+    shot.map(|j| (j, video))
 }
 
 /// The video-still error is the same every 30 s: say it once per run.
@@ -371,11 +530,11 @@ pub fn jpeg_size(j: &[u8]) -> Option<(u16, u16)> {
     None
 }
 
-fn save(path: &Path, jpeg: &[u8]) -> Result<(), String> {
+fn save(path: &Path, jpeg: &[u8]) -> io::Result<()> {
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(path, jpeg).map_err(|e| e.to_string())
+    std::fs::write(path, jpeg)
 }
 
 #[cfg(test)]
@@ -511,6 +670,44 @@ mod tests {
         let path = file_path(&channel_dir(&dir.join(DIR), "shop", "s"), Local::now());
         save(&path, b"\xff\xd8jpeg").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"\xff\xd8jpeg");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn falls_back_to_the_app_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("phang-fallback-{}", std::process::id()));
+        let app = dir.join("app");
+        let picked = dir.join("picked");
+        std::fs::create_dir_all(&picked).unwrap();
+        let at = Local.with_ymd_and_hms(2026, 12, 14, 20, 5, 9).unwrap();
+
+        // The picked folder works.
+        let s = save_snapshot(Some(&picked), &app, "shop", "s1", at, b"j").unwrap();
+        assert_eq!(s.path, picked.join("@shop/2026-12-14/20-05-09.jpg"));
+        assert_eq!(s.fallback, None);
+        // No folder picked.
+        let s = save_snapshot(None, &app, "shop", "s1", at, b"j").unwrap();
+        assert_eq!(s.path, app.join("@shop/2026-12-14/20-05-09.jpg"));
+        assert_eq!(s.fallback, None);
+        // Gone (unplugged drive): the app's folder, and it is not recreated.
+        let gone = dir.join("gone");
+        let s = save_snapshot(Some(&gone), &app, "shop", "s1", at, b"j").unwrap();
+        assert_eq!(s.path, app.join("@shop/2026-12-14/20-05-09.jpg"));
+        assert_eq!(s.fallback.map(|f| f.0), Some("missing"));
+        assert!(!gone.exists());
+        // Refused (what macOS privacy does): the app's folder, kind "permission".
+        let locked = dir.join("locked");
+        std::fs::create_dir_all(&locked).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let s = save_snapshot(Some(&locked), &app, "shop", "s1", at, b"j").unwrap();
+        assert_eq!(s.fallback.map(|f| f.0), Some("permission"));
+        assert!(app.join("@shop/2026-12-14/20-05-09.jpg").is_file());
+        // Neither works.
+        let s = save_snapshot(Some(&locked), &locked, "shop", "s1", at, b"j");
+        assert!(s.is_err());
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

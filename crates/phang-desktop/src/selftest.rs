@@ -4,7 +4,7 @@
 //!
 //! Checks, printing one `SELFTEST …` line each, then `SELFTEST PASS` / `SELFTEST FAIL: …` and
 //! exits 0 / 1 (after the normal shutdown: lives stopped, database checkpointed):
-//! 1. the main window (hidden, incognito) got `window.phang` with preload.js's 11 functions (+ openCaptures, captureSettings, pickCaptureFolder, saveComments, updateState, updateCheck, updateInstall), and a
+//! 1. the main window (hidden, incognito) got `window.phang` with preload.js's 11 functions (+ openCaptures, captureSettings, pickCaptureFolder, captureStatus, openPrivacySettings, saveComments, updateState, updateCheck, updateInstall), and a
 //!    call goes through the ACL (`fetchStreamKey` → `ยังไม่รองรับในรุ่นนี้`);
 //! 2. a page on another origin, in a window labelled like a hub window, can reach neither a main
 //!    command nor the frame ingest command;
@@ -132,6 +132,18 @@ async fn checks(app: &AppHandle, shell: &Arc<Shell>, url: &str) -> Result<(), St
             && cs["folder"] == json!(shell.data_dir.join("captures").to_string_lossy())
             && crate::capture::Settings::load(&shell.data_dir).every_seconds == 60,
         "capture settings were not saved",
+    )?;
+    // Snapshot status: no hub windows here, so no lives; the permission page exists on macOS.
+    eval(
+        &main,
+        "(window.__cst=null,window.phang.captureStatus().then(r=>window.__cst=r,e=>window.__cst={rejected:String(e)}),true)",
+    )
+    .await?;
+    let cst = wait_for(&main, "window.__cst", Duration::from_secs(10)).await?;
+    println!("SELFTEST main captureStatus -> {cst}");
+    check(
+        cst["lives"] == json!([]) && cst["canOpenSettings"] == json!(cfg!(target_os = "macos")),
+        "capture status is wrong",
     )?;
     // Auto-update: a debug build says it doesn't update itself, and won't install anything.
     eval(
@@ -330,7 +342,9 @@ async fn checks(app: &AppHandle, shell: &Arc<Shell>, url: &str) -> Result<(), St
             playing.is_ok() && still == json!("overlay") && ready.is_ok(),
             "could not put a still of the video over it",
         )?;
-        let shot = crate::capture::snapshot_with_video(w.as_ref()).await;
+        let shot = crate::capture::snapshot_with_video(w.as_ref())
+            .await
+            .map(|(j, _video)| j);
         let left = eval(w.as_ref(), "!!document.getElementById('__phang_shot')").await?;
         if let Ok(j) = &shot {
             // `PHANGLIVE_SELFTEST_OUT=<folder>` keeps it for a look (run.sh deletes its scratch).

@@ -26,6 +26,8 @@ pub fn phang_shim(origin: &str) -> String {
     openCaptures: (handle) => call('phang_open_captures', {{ handle }}),
     captureSettings: (patch) => call('phang_capture_settings', {{ patch }}),
     pickCaptureFolder: () => call('phang_pick_capture_folder', {{}}),
+    captureStatus: () => call('phang_capture_status', {{}}),
+    openPrivacySettings: () => call('phang_open_privacy_settings', {{}}),
     saveComments: (sessionId, handle) => call('phang_save_comments', {{ sessionId, handle }}),
     updateState: () => call('phang_update_state', {{}}),
     updateCheck: () => call('phang_update_check', {{}}),
@@ -52,6 +54,8 @@ pub const SHIM_FUNCTIONS: &[&str] = &[
     "openCaptures",
     "captureSettings",
     "pickCaptureFolder",
+    "captureStatus",
+    "openPrivacySettings",
     "saveComments",
     "updateState",
     "updateCheck",
@@ -346,8 +350,9 @@ mod tests {
         }
         assert!(s.contains(r#"location.origin !== "http://127.0.0.1:5000""#));
         // Electron's preload exposed these 11; `openCaptures`, `captureSettings`,
-        // `pickCaptureFolder`, `saveComments` and the three `update*` are new.
-        assert_eq!(SHIM_FUNCTIONS.len(), 18);
+        // `pickCaptureFolder`, `captureStatus`, `openPrivacySettings`, `saveComments` and the
+        // three `update*` are new.
+        assert_eq!(SHIM_FUNCTIONS.len(), 20);
     }
 
     #[test]

@@ -379,7 +379,11 @@ export interface DesktopBridge {
   /** Reads (no patch) or changes the live snapshot settings. New in the Tauri build. */
   captureSettings?: (patch?: Partial<CaptureSettings>) => Promise<CaptureState>;
   /** Folder dialog for where snapshots go; nothing changes when cancelled or not writable. New in the Tauri build. */
-  pickCaptureFolder?: () => Promise<CaptureState & { cancelled?: boolean; error?: string }>;
+  pickCaptureFolder?: () => Promise<CaptureState & { cancelled?: boolean; error?: string; permission?: boolean }>;
+  /** How each live's snapshots are going. New in the Tauri build. */
+  captureStatus?: () => Promise<{ lives: CaptureLiveStatus[]; canOpenSettings: boolean }>;
+  /** Opens the system page where the app is allowed to use a folder (macOS); whether it could. */
+  openPrivacySettings?: () => Promise<boolean>;
   /** Saves every comment of a live as CSV (save dialog). New in the Tauri build. */
   saveComments?: (sessionId: string, handle: string) => Promise<{ ok: boolean; path?: string; count?: number; cancelled?: boolean; error?: string }>;
   /** Auto-update (Tauri build): current state, check now, install the version on offer. */
@@ -404,6 +408,19 @@ export interface CaptureSettings {
   keepDays: number;
   /** The folder the seller picked; null = the app's own folder. Can only be cleared (null) here. */
   customFolder: string | null;
+}
+
+export interface CaptureLiveStatus {
+  handle: string;
+  sessionId: string;
+  count: number;
+  lastAt?: string | null;
+  /** Whether the last snapshot had the live video in it. */
+  video?: boolean | null;
+  /** The last snapshot went to the app's folder because the picked one failed. */
+  fallback: boolean;
+  problem?: 'permission' | 'missing' | 'write' | 'snapshot' | null;
+  error?: string | null;
 }
 
 export type CaptureState = CaptureSettings & { /** Where snapshots go now. */ folder: string };
