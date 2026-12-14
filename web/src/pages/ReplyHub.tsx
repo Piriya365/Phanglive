@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, desktop, type Account, type CaptureLiveStatus, type CaptureSettings, type CaptureState, type HubTestRow, type ReplyHub } from '../api';
+import { api, desktop, type Account, type CaptureLiveStatus, type CaptureSettings, type CaptureState, type CloudStatus, type HubTestRow, type ReplyHub } from '../api';
 import { Badge, Icon, Modal, toast, usePoll } from '../ui';
 import { Toggle } from './AccountExtras';
 
@@ -596,13 +596,14 @@ function CaptureCard() {
   const [s, setS] = useState<CaptureState | null>(null);
   const [lives, setLives] = useState<CaptureLiveStatus[]>([]);
   const [canSettings, setCanSettings] = useState(false);
+  const [cloud, setCloud] = useState<CloudStatus | null>(null);
   useEffect(() => {
     d?.captureSettings?.().then(setS).catch(() => {});
   }, [d]);
   useEffect(() => {
     if (!d?.captureStatus) return;
     let alive = true;
-    const read = () => d.captureStatus!().then((r) => { if (alive) { setLives(r.lives); setCanSettings(r.canOpenSettings); } }).catch(() => {});
+    const read = () => d.captureStatus!().then((r) => { if (alive) { setLives(r.lives); setCanSettings(r.canOpenSettings); setCloud(r.cloud ?? null); } }).catch(() => {});
     read();
     const t = setInterval(read, 5000);
     return () => { alive = false; clearInterval(t); };
@@ -647,7 +648,20 @@ function CaptureCard() {
           </select>
         </label>
       </div>
-      <div className="field" style={{ marginTop: 8, marginBottom: 0 }}>
+      {cloud?.enabled ? (
+        <div className="capture-cloud">
+          <b>ส่งขึ้นเซิร์ฟเวอร์</b>
+          <span className="muted small">ภาพหน้าไลฟ์และคอมเมนต์ (ชื่อ, @ไอดี, ข้อความ, เวลา) ของทุกช่องถูกส่งไปเก็บที่เซิร์ฟเวอร์ของผู้พัฒนาผังไลฟ์เสมอ ภาพบนเซิร์ฟเวอร์เก็บไว้ 90 วัน</span>
+          <span className="small">
+            {cloud.error
+              ? <><span className="dot warn" /> ยังส่งไม่ได้: {cloud.error} · รอส่ง {cloud.pending} รายการ (ส่งต่อเองเมื่อเชื่อมต่อได้)</>
+              : <><span className={`dot ${cloud.lastSentAt ? 'ok' : 'muted'}`} /> {cloud.lastSentAt ? `ส่งล่าสุด ${cloud.lastSentAt}` : 'ยังไม่มีอะไรต้องส่ง'} · ส่งแล้ว {cloud.sentSnapshots} ภาพ · {cloud.sentComments} คอมเมนต์{cloud.pending ? ` · รอส่ง ${cloud.pending}` : ''}</>}
+          </span>
+          <Toggle on={s.keepLocal} label="เก็บสำเนาภาพไว้ในเครื่องนี้ด้วย" hint="ปิดไว้: ภาพอยู่ในเครื่องแค่จนกว่าจะส่งขึ้นเซิร์ฟเวอร์สำเร็จ แล้วลบออก"
+            onChange={(v) => save({ keepLocal: v }, v ? 'ภาพใหม่จะเก็บในเครื่องด้วย' : 'ภาพใหม่จะเก็บบนเซิร์ฟเวอร์อย่างเดียว')} />
+        </div>
+      ) : null}
+      <div className="field" style={{ marginTop: 8, marginBottom: 0, opacity: cloud?.enabled && !s.keepLocal ? 0.5 : 1 }}>
         <span>เก็บภาพที่</span>
         <code className="small" style={{ wordBreak: 'break-all' }} title={s.folder}>{s.folder}</code>
         <span className="muted small">{s.customFolder ? 'โฟลเดอร์ที่คุณเลือก' : 'โฟลเดอร์ของแอป'} · แยกโฟลเดอร์ตามช่อง (@ไอดี) และวันที่</span>

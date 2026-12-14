@@ -368,6 +368,7 @@ pub async fn phang_capture_status(webview: Webview, shell: Shared<'_>) -> Result
     Ok(json!({
         "lives": lives,
         "canOpenSettings": capture::privacy_settings_url().is_some(),
+        "cloud": lock(&shell.cloud).clone(),
     }))
 }
 

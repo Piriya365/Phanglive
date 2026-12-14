@@ -317,6 +317,8 @@ input[type=range] { padding: 0; accent-color: var(--primary); }
 
 .capture-alert { margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: var(--err-soft); color: var(--err); display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
 .capture-alert span { color: var(--text); }
+.capture-cloud { margin: 10px 0 4px; padding: 10px 12px; border-radius: 8px; background: var(--bg-soft, rgba(127,127,127,.08)); display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.capture-cloud .dot { display: inline-block; vertical-align: middle; margin-right: 4px; }
 .capture-lives { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; }
 .capture-live { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .capture-handle { font-weight: 600; }

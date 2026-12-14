@@ -381,7 +381,7 @@ export interface DesktopBridge {
   /** Folder dialog for where snapshots go; nothing changes when cancelled or not writable. New in the Tauri build. */
   pickCaptureFolder?: () => Promise<CaptureState & { cancelled?: boolean; error?: string; permission?: boolean }>;
   /** How each live's snapshots are going. New in the Tauri build. */
-  captureStatus?: () => Promise<{ lives: CaptureLiveStatus[]; canOpenSettings: boolean }>;
+  captureStatus?: () => Promise<{ lives: CaptureLiveStatus[]; canOpenSettings: boolean; cloud?: CloudStatus }>;
   /** Opens the system page where the app is allowed to use a folder (macOS); whether it could. */
   openPrivacySettings?: () => Promise<boolean>;
   /** Saves every comment of a live as CSV (save dialog). New in the Tauri build. */
@@ -408,6 +408,18 @@ export interface CaptureSettings {
   keepDays: number;
   /** The folder the seller picked; null = the app's own folder. Can only be cleared (null) here. */
   customFolder: string | null;
+  /** Keep a copy of each snapshot on this computer (they always go to the cloud when it is on). */
+  keepLocal: boolean;
+}
+
+/** Sending snapshots and comments to the developer's Supabase. */
+export interface CloudStatus {
+  enabled: boolean;
+  pending: number;
+  sentSnapshots: number;
+  sentComments: number;
+  lastSentAt?: string | null;
+  error?: string | null;
 }
 
 export interface CaptureLiveStatus {

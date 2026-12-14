@@ -18,7 +18,9 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use url::Url;
 
 use crate::engine::EngineApi;
-use crate::{capture, commands, hub, ids, ingest, monitor, paths, scripts, selftest, update};
+use crate::{
+    capture, cloud, commands, hub, ids, ingest, monitor, paths, scripts, selftest, update,
+};
 
 /// The main window, and the UI webview inside it (left part; the monitor panel's webviews sit on
 /// the right, see `monitor.rs`). Window and webview labels are separate namespaces in Tauri.
@@ -61,6 +63,8 @@ pub struct Shell {
     pub capture: Mutex<capture::Settings>,
     /// How each live's snapshots are going, by hub window label.
     pub capture_status: Mutex<capture::Statuses>,
+    /// Sending snapshots and comments to the cloud (see `cloud.rs`); `enabled` false when off.
+    pub cloud: Mutex<cloud::Status>,
     /// The system's folder-permission page was opened this run (only once, not every 30 s).
     pub privacy_page_opened: AtomicBool,
     /// The live monitor panel docked in the main window, if open.
@@ -171,6 +175,10 @@ fn setup(app: &mut tauri::App, selftest: Option<String>) -> Result<(), Box<dyn s
         gate: Mutex::new(ingest::FrameGate::default()),
         capture: Mutex::new(capture_settings),
         capture_status: Mutex::new(HashMap::new()),
+        cloud: Mutex::new(cloud::Status {
+            enabled: cloud::endpoint().is_some(),
+            ..cloud::Status::default()
+        }),
         privacy_page_opened: AtomicBool::new(false),
         panel: Mutex::new(None),
         panel_test_page: selftest
@@ -252,6 +260,10 @@ fn setup(app: &mut tauri::App, selftest: Option<String>) -> Result<(), Box<dyn s
         }
         None => {
             tauri::async_runtime::spawn(capture::prune_loop(Arc::clone(&shell)));
+            if let Some(url) = cloud::endpoint() {
+                tauri::async_runtime::spawn(cloud::send_loop(Arc::clone(&shell), url));
+                tauri::async_runtime::spawn(cloud::collect_loop(Arc::clone(&shell)));
+            }
             tauri::async_runtime::spawn(update::run_loop(handle.clone(), Arc::clone(&shell)));
             tauri::async_runtime::spawn(hub::run_loop(handle, shell));
         }

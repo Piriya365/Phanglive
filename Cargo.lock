@@ -3017,6 +3017,8 @@ dependencies = [
  "phang-server",
  "phang-webcast",
  "prost",
+ "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "tauri",

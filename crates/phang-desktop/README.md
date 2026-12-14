@@ -27,6 +27,7 @@ PHANGLIVE_DATA=/tmp/x cargo run -p phang-desktop # ใช้โฟลเดอ�
 | `src/ingest.rs` | รับเฟรมแชทจากหน้า TikTok (≤ 8 MiB/เฟรม, ≤ 40 เฟรม และ ≤ 16 MiB ต่อวินาทีต่อหน้าต่าง) → `phang-webcast` → `POST /api/keeper/chat` (`via:"hub"`) |
 | `src/monitor.rs` | แผงจอไลฟ์ทางขวาของหน้าต่างหลัก: ช่องเดียว / จอรวม (ย้ายจาก monitor.js) + คณิตการแบ่งพื้นที่ (ดูด้านล่าง) |
 | `src/login.rs` | ล็อกอินด้วยหน้า TikTok เอง ใน profile ของบัญชี, อ่าน cookie jar แล้วส่งให้เครื่องยนต์เข้ารหัสเก็บ, ล็อกเอาต์ = ลบ profile |
+| `src/cloud.rs` | ส่งภาพและคอมเมนต์ทุกไลฟ์ขึ้น Supabase (Edge Function `phanglive-ingest`, โค้ดและ migration อยู่ใน `supabase/`) · ทุกอย่างลงคิว `<data>/cloud/outbox` ก่อน แล้วค่อยส่ง (เน็ตหลุด/ปิดแอปไม่หาย) · ไม่มีล็อกอิน: รหัสเครื่องสุ่ม `<data>/cloud/device.json` · ปิดได้ด้วย `PHANGLIVE_CLOUD_URL=off` และปิดเองเมื่อมี `PHANGLIVE_DATA` (เทสต์/self-test) |
 | `src/update.rs` | อัปเดตอัตโนมัติ (tauri-plugin-updater): เช็ก `latest.json` หลังเปิด 20 วิ และทุก 6 ชม. · ติดตั้งเมื่อผู้ใช้กด และไม่ยอมถ้ามีไลฟ์หรือบัญชีกลางกำลังอ่านคอมเมนต์ · ปิดเครื่องยนต์แบบตอนปิดแอปก่อนติดตั้ง แล้วเปิดใหม่ · ลายเซ็นต้องระบุเวอร์ชันตรงกับที่ประกาศ (`requireSignedVersion`) · debug build และแอปที่รันจาก .dmg ไม่อัปเดตตัวเอง |
 | `src/scripts.rs` | สคริปต์ที่ฉีดในหน้า: `window.phang`, ตัวส่งเฟรมแชท (preload-webcast.js), ปิดเสียง, สคริปต์ล็อกอินจาก main.js |
 | `../phang-native` | `type_comment(webview, text)`: พิมพ์แบบ native (macOS WKWebView / Windows WebView2) |

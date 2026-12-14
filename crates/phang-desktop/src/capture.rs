@@ -43,6 +43,9 @@ pub struct Settings {
     /// The folder the seller picked for snapshots (absolute); `None` = `<data>/captures`. Set only
     /// through the folder picker, cleared with `{"customFolder": null}`.
     pub custom_folder: Option<PathBuf>,
+    /// Keep a copy of each snapshot on this computer too (they always go to the cloud when that
+    /// is on; with it off, they stay here only until sent).
+    pub keep_local: bool,
 }
 
 impl Default for Settings {
@@ -52,6 +55,7 @@ impl Default for Settings {
             every_seconds: 30,
             keep_days: 0,
             custom_folder: None,
+            keep_local: true,
         }
     }
 }
@@ -86,6 +90,9 @@ impl Settings {
         }
         if let Some(v) = patch.get("keepDays").and_then(Value::as_u64) {
             self.keep_days = v;
+        }
+        if let Some(v) = patch.get("keepLocal").and_then(Value::as_bool) {
+            self.keep_local = v;
         }
         // A path can't be set from the page (only the native folder picker sets one), only cleared.
         if patch.get("customFolder").is_some_and(Value::is_null) {
@@ -307,16 +314,36 @@ async fn run_inner(
         failures = 0;
         let picked = s.custom_folder.clone();
         let fallback_root = shell.data_dir.join(DIR);
+        let cloud_on = lock(&shell.cloud).enabled;
+        let job = (cloud_on && crate::cloud::sendable(handle, session_id)).then(|| {
+            crate::cloud::SnapshotJob {
+                handle: handle.to_string(),
+                session_id: session_id.to_string(),
+                at: Local::now(),
+                video,
+            }
+        });
+        let keep_local = s.keep_local || job.is_none();
+        let outbox = crate::cloud::Outbox::new(&shell.data_dir);
         let (h, sid) = (handle.to_string(), session_id.to_string());
         let saved = tauri::async_runtime::spawn_blocking(move || {
-            save_snapshot(
-                picked.as_deref(),
-                &fallback_root,
-                &h,
-                &sid,
-                Local::now(),
-                &jpeg,
-            )
+            let at = job.as_ref().map_or_else(Local::now, |j| j.at);
+            let saved = if keep_local {
+                save_snapshot(picked.as_deref(), &fallback_root, &h, &sid, at, &jpeg)?
+            } else {
+                // Only the cloud keeps it: wait in the outbox until sent.
+                let path = outbox.put_file(&jpeg).map_err(|e| e.to_string())?;
+                Saved {
+                    path,
+                    fallback: None,
+                }
+            };
+            if let Some(job) = &job
+                && let Err(e) = outbox.put(&job.entry(saved.path.clone(), !keep_local))
+            {
+                eprintln!("cloud: outbox: {e}");
+            }
+            Ok::<_, String>(saved)
         })
         .await
         .map_err(|e| e.to_string())
