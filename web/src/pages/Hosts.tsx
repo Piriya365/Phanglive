@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { desktop, type HostLive, type HostsRequest, type HostsState, type ReplyHub } from '../api';
-import { Confirm, Icon, toast, usePoll } from '../ui';
-import { Toggle } from './AccountExtras';
+import { Badge, Confirm, Icon, toast, usePoll } from '../ui';
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const ask = <T,>(r: HostsRequest) => desktop()!.hosts!(r) as Promise<T>;
@@ -28,9 +27,33 @@ async function toJpeg(file: File): Promise<string> {
   } finally { URL.revokeObjectURL(url); }
 }
 
-/** Who is on camera, for the live page: null outside the app. */
-export function useHosts(all: boolean) {
-  return usePoll<HostsState | null>(async () => (desktop()?.hosts ? ask<HostsState>({ op: 'state', all }) : null), 5000, [all]);
+/** The face part, for the page that holds it. */
+export interface HostsTool {
+  s: HostsState | null;
+  reload: () => Promise<void>;
+  all: boolean;
+  showAll: () => void;
+  isOn: (handle: string) => boolean;
+  setOn: (handle: string, on: boolean, quiet?: boolean) => Promise<void>;
+}
+
+/** Null outside the app. */
+export function useHosts(): HostsTool | null {
+  const [all, setAll] = useState(false);
+  const { data: s, reload } = usePoll<HostsState | null>(async () => (desktop()?.hosts ? ask<HostsState>({ op: 'state', all }) : null), 5000, [all]);
+  if (!desktop()?.hosts) return null;
+  return {
+    s, reload, all,
+    showAll: () => setAll(true),
+    isOn: (h) => !!s?.channels.includes(h.toLowerCase()),
+    setOn: async (handle, on, quiet) => {
+      try {
+        await ask({ op: 'channel', handle, on });
+        if (!quiet) toast(on ? `เริ่มจับหน้า @${handle} ตั้งแต่ภาพถัดไป` : `หยุดจับหน้า @${handle} แล้ว`);
+      } catch (e) { toast(errMsg(e), 'error'); }
+      await reload();
+    },
+  };
 }
 
 const namesOf = (s: HostsState) => new Map(s.hosts.map((h) => [h.id, h.name]));
@@ -42,52 +65,66 @@ export function HostsNow({ s, handle }: { s: HostsState | null; handle: string }
   return <div className="small host-live"><b>หน้ากล้อง: {who(l, namesOf(s))}</b> <span className="muted">· ภาพล่าสุด {clock(l.now!.t)} น.</span></div>;
 }
 
-/** The optional part of the live page: hosts, the channels it is on for, minutes per live. */
-export function HostsCard({ s, reload, hub, all, onAll }: { s: HostsState | null; reload: () => Promise<void> | void; hub: ReplyHub; all: boolean; onAll: () => void }) {
+/** Who is on now, the hosts and their photos, minutes per live. */
+export function HostsTab({ tool, hub }: { tool: HostsTool; hub: ReplyHub }) {
+  const { s, reload } = tool;
   const [gone, setGone] = useState<{ title: string; text: string; run: () => Promise<unknown> } | null>(null);
-  if (!s) return null;
+  const [capturing, setCapturing] = useState(true);
+  useEffect(() => { desktop()?.captureSettings?.().then((c) => setCapturing(c.enabled)).catch(() => {}); }, [s]);
+  if (!s) return <p className="muted">กำลังโหลด…</p>;
   const run = async (r: HostsRequest, ok?: string) => {
     try { await ask(r); if (ok) toast(ok); } catch (e) { toast(errMsg(e), 'error'); }
     await reload();
   };
-  const handles = [...new Set([...hub.monitor.map((m) => m.handle.replace(/^@/, '').toLowerCase()), ...s.channels])].filter(Boolean).sort();
   const names = namesOf(s);
+  const now = s.lives.filter((l) => l.now);
+  const looked = new Set(hub.monitor.map((m) => m.handle.toLowerCase()));
+  const idle = s.channels.filter((c) => !looked.has(c));
+  const manage = <a href="#/replies">จัดการช่อง</a>;
   return (
-    <details className="card hub-more">
-      <summary>
-        <b>ตัวเลือกเสริม: จับหน้าคนไลฟ์</b> <span className="muted small">(ไม่บังคับ · {s.channels.length ? `เปิดอยู่ ${s.channels.map((c) => '@' + c).join(', ')}` : 'ปิดอยู่'})</span>
-      </summary>
-      <p className="muted small" style={{ marginTop: 0 }}>ดูว่าใครอยู่หน้ากล้องระหว่างไลฟ์ และไลฟ์ไปกี่นาที โดยดูจากภาพหน้าไลฟ์ที่ถ่ายไว้ ต้องเปิด “ถ่ายภาพหน้าไลฟ์อัตโนมัติ” ด้วย</p>
-      {s.error ? <div className="capture-alert"><b>ตรวจภาพล่าสุดไม่ได้</b><span>{s.error}</span></div> : null}
-
-      <h4 className="host-h">ช่องที่ให้จับ</h4>
-      {handles.length === 0 ? <p className="muted small">ยังไม่มีช่อง เพิ่มช่องในข้อ 2 ก่อน</p> : handles.map((h) => (
-        <Toggle key={h} on={s.channels.includes(h)} label={`@${h}`}
-          onChange={(on) => run({ op: 'channel', handle: h, on }, on ? `เริ่มจับหน้า @${h} ตั้งแต่ภาพถัดไป` : `หยุดจับหน้า @${h} แล้ว`)} />
-      ))}
-
-      <h4 className="host-h">รายชื่อคนไลฟ์</h4>
-      <p className="muted small" style={{ marginTop: 0 }}>คนละ 3–5 รูป: หน้าตรง เอียงซ้าย เอียงขวา และก้มเล็กน้อย ถ้าใส่แว่นตอนไลฟ์ ให้มีรูปใส่แว่นด้วย</p>
-      {s.hosts.map((h) => (
-        <HostRow key={h.id} host={h} reload={reload}
-          onRemove={() => setGone({ title: `ลบ ${h.name}`, text: 'ลบรูป ข้อมูลใบหน้า และเวลาที่จับไว้ของคนนี้ออกจากทุกไลฟ์ กู้คืนไม่ได้', run: () => run({ op: 'removeHost', host: h.id }, `ลบ ${h.name} แล้ว`) })}
-          onRemovePhoto={(p) => run({ op: 'removePhoto', photo: p })} />
-      ))}
-      <AddHost onDone={reload} />
-
-      <h4 className="host-h">เวลาในแต่ละไลฟ์</h4>
-      {s.lives.length === 0
-        ? <p className="muted small">ยังไม่มีข้อมูล จะเริ่มเมื่อช่องที่เปิดไว้ขึ้นไลฟ์</p>
-        : s.lives.map((l) => (
-          <LiveRow key={l.live} l={l} s={s} names={names}
-            onCheck={() => run({ op: 'recheck', live: l.live })}
-            onRemove={() => setGone({ title: 'ลบผลของไลฟ์นี้', text: 'ลบเฉพาะเวลาที่จับไว้ ภาพหน้าไลฟ์ไม่ถูกลบ', run: () => run({ op: 'removeLive', live: l.live }, 'ลบแล้ว') })} />
+    <>
+      <section className="card host-now">
+        {now.map((l) => (
+          <div key={l.live} className="row gap wrap">
+            <Badge tone="live">● @{l.handle}</Badge>
+            <b className="host-who">{who(l, names)}</b>
+            <span className="muted small">เริ่ม {clock(l.summary.start)} น. · ภาพล่าสุด {clock(l.now!.t)} น.</span>
+          </div>
         ))}
-      {!all && s.more ? <button className="btn small" onClick={onAll}>ดูไลฟ์ก่อนหน้า</button> : null}
-      <p className="muted small">เวลานับจากภาพที่ถ่ายเป็นรอบ จึงคลาดเคลื่อนได้ราว 1–2 รอบต่อช่วง · หน้าถูกบังไม่เกิน 2 นาทียังนับต่อเนื่อง · ถ้าใช้คิดเงินหรือเวลางาน ควรมีคนตรวจซ้ำ</p>
-      <p className="muted small" style={{ marginBottom: 0 }}>รูปที่เพิ่ม ข้อมูลใบหน้า และเวลาที่จับได้อยู่ในเครื่องนี้เท่านั้น (ภาพหน้าไลฟ์ยังส่งขึ้นเซิร์ฟเวอร์ตามการ์ดด้านบน) · คนที่ไม่อยู่ในรายชื่อจะถูกนับแค่จำนวน</p>
+        {s.channels.length === 0 ? <div><b>ยังไม่ได้เปิดจับหน้าให้ช่องไหน</b><span className="muted block">ติ๊ก “จับหน้าคนไลฟ์” ที่ช่องของคุณก่อน · {manage}</span></div>
+          : now.length === 0 ? <div><b>ตอนนี้ยังไม่มีไลฟ์ที่จับอยู่</b><span className="muted block">เริ่มเองเมื่อ {s.channels.map((c) => '@' + c).join(', ')} ขึ้นไลฟ์ · {manage}</span></div> : null}
+        {!hub.enabled && s.channels.length ? <div className="host-stale">ผู้ช่วยไลฟ์ปิดอยู่ กด “เปิดใช้” มุมขวาบนก่อน</div> : null}
+        {!capturing && s.channels.length ? <div className="host-stale">ปิดถ่ายภาพอยู่ จึงยังจับหน้าไม่ได้ · <a href="#/replies/captures">เปิดถ่ายภาพ</a></div> : null}
+        {idle.length ? <div className="host-stale">ยังไม่ได้ติ๊ก “ดูแล” ให้ {idle.map((c) => '@' + c).join(', ')} จึงยังไม่จับหน้า · {manage}</div> : null}
+        {s.error ? <div className="form-error">ตรวจภาพล่าสุดไม่ได้: {s.error}</div> : null}
+      </section>
+
+      <h2 className="host-h2">รายชื่อคนไลฟ์</h2>
+      <p className="muted small host-sub">ใส่รูปได้คนละ 10 รูป เลือกที่ฉาก แสง และมุมหน้าต่างกัน · ลากรูปมาวางที่ชื่อคนได้เลย</p>
+      <div className="host-grid">
+        {s.hosts.map((h) => (
+          <HostRow key={h.id} host={h} reload={reload}
+            onRemove={() => setGone({ title: `ลบ ${h.name}`, text: 'ลบรูป ข้อมูลใบหน้า และเวลาที่จับไว้ของคนนี้ออกจากทุกไลฟ์ กู้คืนไม่ได้', run: () => run({ op: 'removeHost', host: h.id }, `ลบ ${h.name} แล้ว`) })}
+            onRemovePhoto={(p) => run({ op: 'removePhoto', photo: p })} />
+        ))}
+        <AddHost onDone={reload} />
+      </div>
+
+      <h2 className="host-h2">เวลาในแต่ละไลฟ์</h2>
+      <p className="muted small host-sub">นับจากภาพที่ถ่ายเป็นรอบ คลาดเคลื่อนได้ราว 1–2 รอบต่อช่วง · หน้าถูกบังไม่เกิน 2 นาทียังนับต่อเนื่อง · ถ้าใช้คิดเงินหรือเวลางาน ควรมีคนตรวจซ้ำ</p>
+      <div className="col gap">
+        {s.lives.length === 0
+          ? <section className="card muted">ยังไม่มีข้อมูล จะเริ่มเมื่อช่องที่เปิดไว้ขึ้นไลฟ์</section>
+          : s.lives.map((l) => (
+            <LiveRow key={l.live} l={l} s={s} names={names}
+              onCheck={() => run({ op: 'recheck', live: l.live })}
+              onRemove={() => setGone({ title: 'ลบผลของไลฟ์นี้', text: 'ลบเฉพาะเวลาที่จับไว้ ภาพหน้าไลฟ์ไม่ถูกลบ', run: () => run({ op: 'removeLive', live: l.live }, 'ลบแล้ว') })} />
+          ))}
+        {!tool.all && s.more ? <div><button className="btn" onClick={tool.showAll}>ดูไลฟ์ก่อนหน้า</button></div> : null}
+      </div>
+      <p className="muted small" style={{ marginTop: 20 }}>รูปที่เพิ่ม ข้อมูลใบหน้า และเวลาที่จับได้อยู่ในเครื่องนี้เท่านั้น (ภาพหน้าไลฟ์ยังส่งขึ้นเซิร์ฟเวอร์ตามปกติ) · คนที่ไม่อยู่ในรายชื่อจะถูกนับแค่จำนวน</p>
       {gone ? <Confirm title={gone.title} text={gone.text} confirmLabel="ลบ" danger onConfirm={async () => { await gone.run(); }} onClose={() => setGone(null)} /> : null}
-    </details>
+    </>
   );
 }
 
@@ -103,12 +140,13 @@ function AddHost({ onDone }: { onDone: () => Promise<void> | void }) {
   const [name, setName] = useState('');
   const [ok, setOk] = useState(false);
   return (
-    <form className="host-add" onSubmit={async (e) => {
+    <form className="card host-add" onSubmit={async (e) => {
       e.preventDefault();
       try { await ask({ op: 'addHost', name, consent: ok }); setName(''); setOk(false); } catch (x) { toast(errMsg(x), 'error'); }
       await onDone();
     }}>
-      <div className="row gap">
+      <b>เพิ่มคนใหม่</b>
+      <div className="row gap" style={{ marginTop: 10 }}>
         <input value={name} maxLength={60} onChange={(e) => setName(e.target.value)} placeholder="ชื่อคนไลฟ์" aria-label="ชื่อคนไลฟ์" />
         <button className="btn primary" disabled={!name.trim() || !ok}>เพิ่มคน</button>
       </div>
@@ -141,19 +179,19 @@ function HostRow({ host, reload, onRemove, onRemovePhoto }: {
     await reload();
   };
   return (
-    <div className={`host-row ${over ? 'over' : ''}`}
+    <div className={`card host-row ${over ? 'over' : ''}`}
       onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
       onDrop={(e) => { e.preventDefault(); setOver(false); add([...e.dataTransfer.files]); }}>
       <div className="row between gap">
-        <span><b>{host.name}</b> <span className="muted small">{host.photos.length ? `${host.photos.length} รูป` : 'ยังไม่มีรูป จึงยังจับเวลาไม่ได้'}</span></span>
+        <span><b>{host.name}</b> <span className="muted small">{host.photos.length ? `${host.photos.length}/10 รูป` : 'ยังไม่มีรูป จึงยังจับเวลาไม่ได้'}</span></span>
         <button className="btn ghost small" onClick={onRemove}>{Icon.trash} ลบคนนี้</button>
       </div>
       <div className="host-photos">
         {host.photos.map((p) => <HostPhoto key={p} id={p} name={host.name} onRemove={() => onRemovePhoto(p)} />)}
-        <label className="host-drop">
+        {host.photos.length < 10 ? <label className="host-drop">
           <input type="file" accept="image/*,.heic,.heif" multiple disabled={busy} onChange={(e) => { const f = [...(e.target.files ?? [])]; e.target.value = ''; add(f); }} />
           {busy ? 'กำลังเพิ่ม…' : '+ เพิ่มรูป'}
-        </label>
+        </label> : null}
       </div>
       {notes.map((n) => <div key={n} className="form-error small">{n}</div>)}
     </div>
@@ -186,7 +224,7 @@ function LiveRow({ l, s, names, onCheck, onRemove }: { l: HostLive; s: HostsStat
   ));
   const odd = [m.black && `ไม่มีวิดีโอ ${m.black} ภาพ`, m.noFace && `ไม่เห็นหน้า ${m.noFace} ภาพ`].filter(Boolean).join(' · ');
   return (
-    <section className="host-row">
+    <section className="card">
       <div className="row between wrap gap">
         <span><b>@{l.handle} · {day(m.start)} · {clock(m.start)} น.</b> <span className="muted small">{minutes(m.ms)} · หน้ากล้องพร้อมกันสูงสุด {m.most} คน</span></span>
         <span className="row gap">

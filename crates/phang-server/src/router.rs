@@ -83,6 +83,7 @@ pub enum H {
     PutHub,
     TestHub,
     AddHubChannel,
+    EditHubChannel,
     RemoveHubChannel,
     PromoNow,
     /// `mux.HandleFunc("/", …)` in main.go: the built UI with index.html fallback.
@@ -174,6 +175,7 @@ pub const ROUTES: &[(&str, &str, H)] = &[
     ("PUT", "/api/reply-hub", H::PutHub),
     ("POST", "/api/reply-hub/test", H::TestHub),
     ("POST", "/api/reply-hub/channels", H::AddHubChannel),
+    ("PUT", "/api/reply-hub/channels/{cid}", H::EditHubChannel),
     (
         "DELETE",
         "/api/reply-hub/channels/{cid}",

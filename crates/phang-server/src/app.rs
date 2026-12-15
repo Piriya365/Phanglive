@@ -357,6 +357,7 @@ impl App {
             H::PutHub => self.h_put_hub(r),
             H::TestHub => self.h_test_hub(r),
             H::AddHubChannel => self.h_add_hub_channel(r),
+            H::EditHubChannel => self.h_edit_hub_channel(r),
             H::RemoveHubChannel => self.h_remove_hub_channel(r.p(0)),
             H::PromoNow => self.h_promo_now(),
             H::Web => self.h_web(r),

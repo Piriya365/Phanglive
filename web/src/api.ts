@@ -342,6 +342,7 @@ export const api = {
   replyHub: () => call<ReplyHub>('GET', '/reply-hub'),
   saveReplyHub: (patch: Record<string, unknown>) => call<ReplyHub>('PUT', '/reply-hub', patch),
   addHubChannel: (c: { kind: 'app' | 'external'; name: string; handle: string; owned?: boolean }) => call<ReplyHub>('POST', '/reply-hub/channels', c),
+  editHubChannel: (id: string, c: { name: string; handle: string; owned?: boolean }) => call<ReplyHub>('PUT', `/reply-hub/channels/${id}`, c),
   removeHubChannel: (id: string) => call<ReplyHub>('DELETE', `/reply-hub/channels/${id}`),
   testReplyHub: (comments: string, script?: string, name?: string) =>
     call<{ results: HubTestRow[]; problems: HubProblem[]; lineCount: number }>('POST', '/reply-hub/test', { comments, script, name }),

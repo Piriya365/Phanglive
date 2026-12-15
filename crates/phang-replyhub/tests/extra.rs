@@ -601,3 +601,47 @@ fn test_script_box() {
         50
     );
 }
+
+#[test]
+fn editing_an_outside_channel() {
+    let mut c = HubCfg::default();
+    let one = c.add_external_channel("01", "หนึ่ง", "shop_one", "t");
+    let two = c.add_external_channel("02", "สอง", "shop_two", "t");
+    let input = |name: &str, handle: &str, owned| AddChannelInput {
+        name: name.into(),
+        handle: handle.into(),
+        owned,
+        ..Default::default()
+    };
+    // A new name only: the same channel, nothing to confirm.
+    c.edit_external_channel(&one, &input("ใหม่", "@Shop_One", false), "03")
+        .unwrap();
+    assert_eq!(
+        (c.extra[0].id.as_str(), c.extra[0].name.as_str()),
+        (one.as_str(), "ใหม่")
+    );
+    // Another @name: confirmed again, not one that is there already, and a new id in its place.
+    for (i, code) in [
+        (input("", "other", false), "NOT_OWNED"),
+        (input("", "SHOP_TWO", true), "DUPLICATE"),
+        (input("", "", true), "NO_HANDLE"),
+    ] {
+        assert_eq!(
+            c.edit_external_channel(&one, &i, "03").unwrap_err().code,
+            code
+        );
+    }
+    c.edit_external_channel(&one, &input("", "@other", true), "03")
+        .unwrap();
+    assert_eq!(c.channels, ["x-03", two.as_str()]);
+    assert_eq!(
+        (c.extra[0].id.as_str(), c.extra[0].handle.as_str()),
+        ("x-03", "other")
+    );
+    assert_eq!(
+        c.edit_external_channel("acc1", &input("", "a1", true), "04")
+            .unwrap_err()
+            .code,
+        "NOT_FOUND"
+    );
+}

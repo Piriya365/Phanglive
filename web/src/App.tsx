@@ -8,7 +8,7 @@ import { HistoryPage } from './pages/History';
 import { SettingsPage } from './pages/Settings';
 import { ReplyHubPage } from './pages/ReplyHub';
 
-// Hash routes: #/ · #/account/<id> · #/videos · #/replies · #/history · #/history/<sid> · #/settings
+// Hash routes: #/ · #/account/<id> · #/videos · #/replies/<tab> · #/history · #/history/<sid> · #/settings
 function useRoute(): string[] {
   const read = () => (window.location.hash.replace(/^#\/?/, '') || '').split('/').filter(Boolean);
   const [r, setR] = useState(read);
@@ -41,7 +41,7 @@ export function App() {
   else if (route[0] === 'videos') page = <VideosPage />;
   else if (route[0] === 'history') page = <HistoryPage sessionId={route[1]} />;
   else if (route[0] === 'settings') page = <SettingsPage />;
-  else if (route[0] === 'replies') page = <ReplyHubPage />;
+  else if (route[0] === 'replies') page = <ReplyHubPage tab={route[1] ?? ''} />;
   else page = <AccountsPage />;
 
   const ready = sys.data?.ffmpegFound;

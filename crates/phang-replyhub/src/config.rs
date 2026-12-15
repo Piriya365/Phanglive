@@ -499,6 +499,44 @@ impl HubCfg {
         id
     }
 
+    /// Renames an outside channel or gives it another @name, by the rules for adding one (another
+    /// @name is another channel: it has to be confirmed as the seller's own again). It then also
+    /// gets a new id, so that whatever runs for the old one stops as if it had been removed.
+    pub fn edit_external_channel(
+        &mut self,
+        id: &str,
+        input: &AddChannelInput,
+        new_id: &str,
+    ) -> Result<(), ApiError> {
+        let Some(at) = self.extra.iter().position(|x| is_ext_id(id) && x.id == id) else {
+            return Err(ApiError::new(404, "NOT_FOUND", "ไม่พบช่องนี้"));
+        };
+        let typed = input.handle.trim();
+        let same = typed
+            .strip_prefix('@')
+            .unwrap_or(typed)
+            .eq_ignore_ascii_case(&self.extra[at].handle);
+        let mut others = self.clone();
+        others.extra.remove(at);
+        let input = AddChannelInput {
+            kind: "external".into(),
+            owned: input.owned || same,
+            ..input.clone()
+        };
+        let (AddChannelPlan::App { name, handle } | AddChannelPlan::External { name, handle }) =
+            plan_add_channel(&others, &input)?;
+        if !same {
+            let fresh = format!("{EXT_PREFIX}{new_id}");
+            for c in self.channels.iter_mut().filter(|c| *c == id) {
+                c.clone_from(&fresh);
+            }
+            self.extra[at].id = fresh;
+        }
+        self.extra[at].name = name;
+        self.extra[at].handle = handle;
+        Ok(())
+    }
+
     /// `hRemoveHubChannel`: removes an outside channel and un-chooses it; 404 NOT_FOUND for an id
     /// that is not an added outside channel.
     pub fn remove_external_channel(&mut self, id: &str) -> Result<(), ApiError> {

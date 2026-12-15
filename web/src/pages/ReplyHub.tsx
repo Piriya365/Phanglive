@@ -1,24 +1,30 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, desktop, type Account, type CaptureLiveStatus, type CaptureSettings, type CaptureState, type CloudStatus, type HubTestRow, type ReplyHub } from '../api';
-import { Badge, Icon, Modal, toast, usePoll } from '../ui';
+import { Badge, Icon, toast, usePoll } from '../ui';
 import { Toggle } from './AccountExtras';
-import { HostsCard, HostsNow, useHosts } from './Hosts';
+import { HostsNow, HostsTab, useHosts } from './Hosts';
+import { ChannelsCard, WatchButton } from './HubChannels';
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const nameOf = (a: Account) => a.name || a.nickname || (a.handle ? '@' + a.handle : 'บัญชีไม่มีชื่อ');
 
 const SAMPLE_COMMENTS = ['ราคาเท่าไหร่คะ', 'สั่งยังไงคะ', 'มีเก็บปลายทางไหม', 'สวัสดีค่ะ', 'สวยมากเลย'].join('\n');
 
-// One TikTok account answers comments in several of the seller's own lives airing from this app.
-export function ReplyHubPage() {
+// The tabs (#/replies/<key>). All stay mounted, so text that is not saved yet survives a switch.
+const TABS = [
+  { key: '', label: 'ช่องและไลฟ์' },
+  { key: 'comments', label: 'คอมเมนต์' },
+  { key: 'hosts', label: 'คนไลฟ์' },
+  { key: 'captures', label: 'ภาพหน้าไลฟ์' },
+];
+
+export function ReplyHubPage({ tab }: { tab: string }) {
   const hub = usePoll(() => api.replyHub(), 3000);
   const accts = usePoll(() => api.accounts(), 5000);
   const [script, setScript] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [adding, setAdding] = useState(false);
   const [chatOf, setChatOf] = useState<string | null>(null);
-  const [allHosts, setAllHosts] = useState(false);
-  const hosts = useHosts(allHosts);
+  const hosts = useHosts();
   const fileRef = useRef<HTMLInputElement>(null);
   const h = hub.data;
   const list = accts.data ?? [];
@@ -70,13 +76,16 @@ export function ReplyHubPage() {
   const signedIn = list.filter((a) => a.hasCookie);
   const hubAcct = list.find((a) => a.id === h.accountId);
   const scriptDirty = script !== null && script !== h.script;
+  const reload = () => { hub.reload(); accts.reload(); };
+  const tabs = TABS.filter((t) => t.key !== 'hosts' || hosts).filter((t) => t.key !== 'captures' || desktop()?.captureSettings);
+  const cur = tabs.some((t) => t.key === tab) ? tab : '';
 
   return (
     <div className="page">
-      <header className="page-head">
+      <header className="page-head" style={{ marginBottom: 12 }}>
         <div>
           <h1>ผู้ช่วยไลฟ์</h1>
-          <p className="muted">ดูแลหลายไลฟ์ของคุณพร้อมกันด้วยบัญชี TikTok บัญชีเดียว: คอมเมนต์ตามสคริป เก็บคอมเมนต์ ถ่ายภาพหน้าไลฟ์ และจับเวลาคนไลฟ์</p>
+          <p className="muted">ดูแลหลายไลฟ์ของคุณพร้อมกัน: คอมเมนต์ตามสคริป เก็บคอมเมนต์ ถ่ายภาพ และจับเวลาคนไลฟ์</p>
         </div>
         <div className="row gap">
           {h.enabled ? <Badge tone="ok">เปิดใช้อยู่</Badge> : <Badge tone="muted">ปิดอยู่</Badge>}
@@ -86,94 +95,16 @@ export function ReplyHubPage() {
         </div>
       </header>
 
-      <SetupList hub={h} accounts={list} />
-      <CommentCard hub={h} busy={busy} save={save} />
+      <nav className="tabs">
+        {tabs.map((t) => <a key={t.key} className={`tab ${cur === t.key ? 'active' : ''}`} aria-current={cur === t.key ? 'page' : undefined} href={`#/replies${t.key ? '/' + t.key : ''}`}>{t.label}</a>)}
+      </nav>
 
-      <div className="two-col">
+      <div hidden={cur !== ''}>
+        <SetupList hub={h} accounts={list} />
         <div className="col gap">
-          <section className="card">
-            <h3>1. บัญชีตอบกลาง</h3>
-            <p className="muted small">บัญชีนี้จะเข้าไปในไลฟ์ที่เลือกในฐานะผู้ชม แล้วพิมพ์ตอบคอมเมนต์ให้ ต้องเข้าสู่ระบบ TikTok ในแอปนี้ก่อน (หน้าบัญชี → เชื่อม TikTok)</p>
-            {signedIn.length === 0 ? (
-              <p className="small"><Badge tone="warn">ยังไม่มีบัญชีที่เข้าสู่ระบบ TikTok</Badge> <a href="#/">ไปที่บัญชีไลฟ์</a></p>
-            ) : (
-              <select value={h.accountId} disabled={busy} onChange={(e) => save({ accountId: e.target.value })}>
-                <option value="">— เลือกบัญชี —</option>
-                {signedIn.map((a) => (
-                  <option key={a.id} value={a.id}>{nameOf(a)}{a.handle ? ` (@${a.handle})` : ''}</option>
-                ))}
-              </select>
-            )}
-            {hubAcct && hubAcct.cookieStatus === 'expired' ? <p className="small"><Badge tone="error">การเข้าสู่ระบบของบัญชีนี้หมดอายุ — เชื่อม TikTok ใหม่</Badge></p> : null}
-            {h.accountId && hubAcct && !hubAcct.hasCookie ? <p className="small"><Badge tone="error">บัญชีนี้ยังไม่ได้เข้าสู่ระบบ TikTok</Badge></p> : null}
-            <div className="row gap wrap" style={{ marginTop: 10 }}>
-              {hubAcct && (!hubAcct.hasCookie || hubAcct.cookieStatus === 'expired') ? (
-                <button className="btn dark small" disabled={busy} onClick={() => signIn(hubAcct.id, false)}>เข้าสู่ระบบ TikTok ให้บัญชีนี้</button>
-              ) : null}
-              <button className="btn small" disabled={busy} onClick={() => signIn('', true)}>{Icon.plus} เพิ่มบัญชีกลางใหม่ แล้วเข้าสู่ระบบ</button>
-            </div>
-          </section>
-
-          <section className="card">
-            <div className="row between">
-              <h3>2. ช่องที่ให้ตอบ</h3>
-              <div className="row gap">
-                <button className="btn small" disabled={!h.monitor.length} title={h.monitor.length ? '' : 'ยังไม่มีช่องที่รู้ชื่อ @'} onClick={() => monitorWall()}>{Icon.film} จอมอนิเตอร์รวม</button>
-                <button className="btn small primary" onClick={() => setAdding(true)}>{Icon.plus} เพิ่มช่อง</button>
-              </div>
-            </div>
-            <p className="muted small">ติ๊กช่องที่ให้บัญชีกลางตอบ บัญชีกลางจะตอบเมื่อช่องนั้นกำลังไลฟ์อยู่ · เพิ่มได้ทั้งช่องที่ไลฟ์จากแอปนี้ และช่องของคุณที่ไลฟ์จากที่อื่น</p>
-            <div className="rule-list">
-              {list.length === 0 && h.extra.length === 0 ? <p className="muted small">ยังไม่มีช่อง — กด “เพิ่มช่อง”</p> : null}
-              {list.map((a) => {
-                const on = h.channels.includes(a.id);
-                const needHandle = on && !a.handle && a.id !== h.accountId;
-                return (
-                  <div key={a.id} className="hub-ch">
-                    <div className="row between gap">
-                    <label className="switch-row">
-                      <input type="checkbox" checked={on} disabled={busy}
-                        onChange={(e) => save({ channels: e.target.checked ? [...h.channels, a.id] : h.channels.filter((x) => x !== a.id) })} />
-                      <span>
-                        <b>{nameOf(a)}</b> <span className="muted small">{a.handle ? '@' + a.handle : ''}</span>
-                        {a.live ? <> <Badge tone="live">LIVE</Badge></> : null}
-                        {a.id === h.accountId ? <span className="muted small block">บัญชีเดียวกับบัญชีกลาง — ตอบในฐานะเจ้าของไลฟ์</span> : null}
-                      </span>
-                    </label>
-                    <WatchButton hub={h} id={a.id} />
-                    </div>
-                    {needHandle ? <HandleInput value={h.handles[a.id] ?? ''} onSave={(v) => save({ handles: { [a.id]: v } }, 'บันทึกชื่อช่องแล้ว')} /> : null}
-                  </div>
-                );
-              })}
-              {h.extra.map((x) => {
-                const on = h.channels.includes(x.id);
-                return (
-                  <div key={x.id} className="hub-ch row between">
-                    <label className="switch-row">
-                      <input type="checkbox" checked={on} disabled={busy}
-                        onChange={(e) => save({ channels: e.target.checked ? [...h.channels, x.id] : h.channels.filter((c) => c !== x.id) })} />
-                      <span>
-                        <b>{x.name}</b> <span className="muted small">@{x.handle}</span>
-                        <span className="muted small block">ไลฟ์จากที่อื่น — บัญชีกลางเฝ้าห้องนี้ไว้ และตอบเมื่อช่องเริ่มไลฟ์</span>
-                      </span>
-                    </label>
-                    <div className="row gap">
-                    <WatchButton hub={h} id={x.id} />
-                    <button className="icon-btn" title="ลบช่องนี้" disabled={busy} onClick={async () => {
-                      try { await api.removeHubChannel(x.id); toast(`ลบช่อง ${x.name} แล้ว`); hub.reload(); } catch (e) { toast(errMsg(e), 'error'); }
-                    }}>{Icon.trash}</button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-          {adding ? <AddChannel onClose={() => setAdding(false)} onDone={() => { hub.reload(); accts.reload(); }} /> : null}
-
           {h.live.length ? (
             <section className="card">
-              <h3>กำลังทำงานอยู่</h3>
+              <h3>ไลฟ์ตอนนี้</h3>
               <div className="rule-list">
                 {h.live.map((l) => {
                   const ok = l.hubSeen && Date.now() - new Date(l.hubSeen).getTime() < 30000;
@@ -183,7 +114,7 @@ export function ReplyHubPage() {
                         <b>{l.nickname || '@' + l.handle}</b>{' '}
                         {l.hubNote ? <Badge tone="warn">{l.hubNote}</Badge> : ok ? <Badge tone="ok">อ่านแชทได้</Badge> : <Badge tone="info">{l.external ? 'รอช่องเริ่มไลฟ์ / กำลังเข้าห้อง…' : 'กำลังเข้าห้อง…'}</Badge>}
                         <div className="muted small">คอมเมนต์ลูกค้า {l.chatCount} · โพสต์แล้ว {l.repliesSent} (ประกาศ {l.promoCount}) · รอส่ง {l.pending}{l.repliesFailed ? ` · ส่งไม่สำเร็จ ${l.repliesFailed}` : ''}{h.promo.enabled && l.promoNextIn >= 0 ? ` · ประกาศถัดไปใน ${fmtWait(l.promoNextIn)}` : ''}</div>
-                        <HostsNow s={hosts.data ?? null} handle={l.handle} />
+                        <HostsNow s={hosts?.s ?? null} handle={l.handle} />
                       </div>
                       <div className="row gap">
                         {l.external ? (
@@ -213,15 +144,38 @@ export function ReplyHubPage() {
               {chatOf && h.live.some((l) => l.sessionId === chatOf) ? <MiniChat sessionId={chatOf} /> : null}
             </section>
           ) : null}
+          <ChannelsCard hub={h} accounts={list} busy={busy} save={save} hosts={hosts} reload={reload} />
+          <section className="card">
+            <h3>บัญชีกลาง</h3>
+            <p className="muted small" style={{ marginTop: -6 }}>บัญชี TikTok ที่เข้าไปในไลฟ์แทนคุณ ในฐานะผู้ชม ใช้บัญชีเดียวกับทุกช่อง</p>
+            {signedIn.length === 0 ? (
+              <p className="small"><Badge tone="warn">ยังไม่มีบัญชีที่เข้าสู่ระบบ TikTok</Badge> </p>
+            ) : (
+              <select value={h.accountId} disabled={busy} onChange={(e) => save({ accountId: e.target.value })}>
+                <option value="">— เลือกบัญชี —</option>
+                {signedIn.map((a) => (
+                  <option key={a.id} value={a.id}>{nameOf(a)}{a.handle ? ` (@${a.handle})` : ''}</option>
+                ))}
+              </select>
+            )}
+            {hubAcct && hubAcct.cookieStatus === 'expired' ? <p className="small"><Badge tone="error">การเข้าสู่ระบบของบัญชีนี้หมดอายุ — เชื่อม TikTok ใหม่</Badge></p> : null}
+            {h.accountId && hubAcct && !hubAcct.hasCookie ? <p className="small"><Badge tone="error">บัญชีนี้ยังไม่ได้เข้าสู่ระบบ TikTok</Badge></p> : null}
+            <div className="row gap wrap" style={{ marginTop: 10 }}>
+              {hubAcct && (!hubAcct.hasCookie || hubAcct.cookieStatus === 'expired') ? (
+                <button className="btn dark small" disabled={busy} onClick={() => signIn(hubAcct.id, false)}>เข้าสู่ระบบ TikTok ให้บัญชีนี้</button>
+              ) : null}
+              <button className="btn small" disabled={busy} onClick={() => signIn('', true)}>{Icon.plus} เข้าสู่ระบบด้วยบัญชีใหม่</button>
+            </div>
+          </section>
         </div>
+      </div>
 
-        <div className="col gap">
-          <CaptureCard />
-          <HostsCard s={hosts.data ?? null} reload={hosts.reload} hub={h} all={allHosts} onAll={() => setAllHosts(true)} />
-          <details className="card hub-more">
-            <summary>
-              <b>ตัวเลือกเสริม: ตอบคอมเมนต์ลูกค้าตามคำค้น</b> <span className="muted small">(ไม่บังคับ · {h.noReplies ? 'ปิดอยู่' : `เปิดอยู่ ${h.lines.length} บรรทัด`})</span>
-            </summary>
+      <div hidden={cur !== 'comments'}>
+        <CommentCard hub={h} busy={busy} save={save} />
+        <details className="card hub-more">
+          <summary>
+            <b>ตอบคอมเมนต์ลูกค้าตามคำค้น</b> <span className="muted small">(ไม่บังคับ · {h.noReplies ? 'ปิดอยู่' : `เปิดอยู่ ${h.lines.length} บรรทัด`})</span>
+          </summary>
             <Toggle on={!h.noReplies} label="ตอบเมื่อลูกค้าพิมพ์คำที่ตรงกับสคริป" onChange={(v) => save({ noReplies: !v })} />
             <Toggle on={h.mention} label="ใส่ @ชื่อลูกค้านำหน้าคำตอบ" hint="ใช้กับคำตอบที่ไม่ได้ใส่ {name} เอง" onChange={(v) => save({ mention: v })} />
             <p className="muted small" style={{ margin: '8px 0 8px' }}>
@@ -244,20 +198,11 @@ export function ReplyHubPage() {
             </div>
             {scriptDirty ? <ScriptCheck script={script ?? ''} /> : h.problems.length ? <Problems list={h.problems} /> : null}
             <TestBox hub={h} script={script ?? ''} dirty={scriptDirty} />
-          </details>
-        </div>
+        </details>
       </div>
-    </div>
-  );
-}
 
-function HandleInput({ value, onSave }: { value: string; onSave: (v: string) => void }) {
-  const [v, setV] = useState(value);
-  return (
-    <div className="row gap" style={{ margin: '6px 0 4px 28px' }}>
-      <input value={v} onChange={(e) => setV(e.target.value)} placeholder="ชื่อช่องบน TikTok เช่น @myshop" style={{ maxWidth: 260 }} />
-      <button className="btn small" disabled={v.trim() === value} onClick={() => onSave(v.trim())}>บันทึก</button>
-      <span className="muted small">บัญชีนี้ยังไม่ได้เชื่อม TikTok จึงต้องบอกชื่อช่อง</span>
+      {hosts ? <div hidden={cur !== 'hosts'}><HostsTab tool={hosts} hub={h} /></div> : null}
+      <div hidden={cur !== 'captures'}><CaptureCard /></div>
     </div>
   );
 }
@@ -361,54 +306,6 @@ function TestBox({ hub, script, dirty }: { hub: ReplyHub; script: string; dirty:
   );
 }
 
-function AddChannel({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
-  const [kind, setKind] = useState<'app' | 'external'>('app');
-  const [name, setName] = useState('');
-  const [handle, setHandle] = useState('');
-  const [owned, setOwned] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const ready = kind === 'app' ? name.trim() !== '' : handle.trim() !== '' && owned;
-  const submit = async () => {
-    setBusy(true);
-    try {
-      await api.addHubChannel({ kind, name, handle, owned });
-      toast(kind === 'app' ? `เพิ่มช่อง ${name} แล้ว — ตั้ง Stream key และเพลย์ลิสต์ได้ที่หน้าบัญชีไลฟ์` : `เพิ่มช่อง @${handle.replace(/^@/, '')} แล้ว`);
-      onDone();
-      onClose();
-    } catch (e) {
-      toast(errMsg(e), 'error');
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <Modal title="เพิ่มช่องให้บัญชีกลางตอบ" onClose={onClose}>
-      <div className="col gap" style={{ gap: 8 }}>
-        <label className="switch-row hub-ch">
-          <input type="radio" checked={kind === 'app'} onChange={() => setKind('app')} />
-          <span><b>ช่องที่จะไลฟ์จากแอปนี้</b><span className="muted small block">สร้างบัญชีไลฟ์ใหม่ในแอป แล้วไปใส่ Stream key / เพลย์ลิสต์ที่หน้าบัญชีไลฟ์</span></span>
-        </label>
-        <label className="switch-row hub-ch">
-          <input type="radio" checked={kind === 'external'} onChange={() => setKind('external')} />
-          <span><b>ช่องของฉันที่ไลฟ์จากที่อื่น</b><span className="muted small block">เช่น ไลฟ์จากมือถือ หรือ TikTok LIVE Studio — บอกแค่ชื่อ @ ของช่อง</span></span>
-        </label>
-      </div>
-      <label className="field"><span>ชื่อช่อง{kind === 'external' ? ' (ไม่บังคับ)' : ''}</span><input value={name} onChange={(e) => setName(e.target.value)} placeholder="เช่น ร้านเสื้อ ช่อง 3" maxLength={60} /></label>
-      <label className="field"><span>ชื่อ @ บน TikTok{kind === 'app' ? ' (ไม่บังคับ ถ้าจะเชื่อม TikTok ทีหลัง)' : ''}</span><input value={handle} onChange={(e) => setHandle(e.target.value)} placeholder="@myshop" /></label>
-      {kind === 'external' ? (
-        <label className="switch-row" style={{ margin: '4px 0 12px' }}>
-          <input type="checkbox" checked={owned} onChange={(e) => setOwned(e.target.checked)} />
-          <span className="small">ยืนยันว่าเป็นช่องของฉันเอง หรือฉันเป็นผู้ดูแล (moderator) ของช่องนี้ — ระบบไม่ให้ไปคอมเมนต์ในไลฟ์ของคนอื่น เพราะ TikTok ถือเป็นสแปม</span>
-        </label>
-      ) : null}
-      <div className="row end gap">
-        <button className="btn ghost" onClick={onClose} disabled={busy}>ยกเลิก</button>
-        <button className="btn primary" disabled={busy || !ready} onClick={submit}>เพิ่มช่อง</button>
-      </div>
-    </Modal>
-  );
-}
-
 function MiniChat({ sessionId }: { sessionId: string }) {
   const { data } = usePoll(() => api.room(sessionId), 2000, [sessionId]);
   const chat = data?.chat.slice(-12) ?? [];
@@ -422,27 +319,6 @@ function MiniChat({ sessionId }: { sessionId: string }) {
         </div>
       ))}
     </div>
-  );
-}
-
-async function monitorWall() {
-  const b = desktop();
-  if (!b?.monitorWall) return toast('ดูจอไลฟ์ได้ในแอปผังไลฟ์บนเครื่องเท่านั้น', 'info');
-  const r = await b.monitorWall();
-  if (!r.ok) toast(r.error ?? 'เปิดจอมอนิเตอร์ไม่ได้', 'error');
-}
-
-// Opens one channel's live screen in its own window (with sound).
-function WatchButton({ hub, id }: { hub: ReplyHub; id: string }) {
-  const ch = hub.monitor.find((m) => m.id === id);
-  if (!ch) return null;
-  return (
-    <button className="btn small" title={`ดูจอไลฟ์ @${ch.handle}`} onClick={async () => {
-      const b = desktop();
-      if (!b?.monitorLive) return toast('ดูจอไลฟ์ได้ในแอปผังไลฟ์บนเครื่องเท่านั้น', 'info');
-      const r = await b.monitorLive(ch.handle);
-      if (!r.ok) toast(r.error ?? 'เปิดจอไลฟ์ไม่ได้', 'error');
-    }}>{Icon.play} ดูจอไลฟ์</button>
   );
 }
 
@@ -562,17 +438,17 @@ function SetupList({ hub, accounts }: { hub: ReplyHub; accounts: Account[] }) {
   const promo = hub.promo.enabled && hub.promoLines.length > 0;
   const replies = !hub.noReplies && hub.lines.length > 0;
   const steps: { ok: boolean; text: string; hint?: string }[] = [
-    { ok: signed, text: 'บัญชี TikTok สำหรับคอมเมนต์ เข้าสู่ระบบในแอปนี้แล้ว', hint: acct ? (signed ? '' : 'กด “เข้าสู่ระบบ TikTok ให้บัญชีนี้” ในข้อ 1') : 'เลือกหรือเพิ่มบัญชีในข้อ 1' },
-    { ok: chans > 0 && needHandle === 0, text: 'เลือกช่องที่จะไปคอมเมนต์', hint: chans === 0 ? 'ติ๊กหรือเพิ่มช่องในข้อ 2' : needHandle ? `ใส่ชื่อ @ ของช่องอีก ${needHandle} ช่อง` : '' },
+    { ok: signed, text: 'บัญชี TikTok สำหรับคอมเมนต์ เข้าสู่ระบบในแอปนี้แล้ว', hint: acct ? (signed ? '' : 'กด “เข้าสู่ระบบ TikTok ให้บัญชีนี้” ในการ์ดบัญชีกลาง') : 'เลือกหรือเพิ่มบัญชีในการ์ดบัญชีกลาง' },
+    { ok: chans > 0 && needHandle === 0, text: 'เลือกช่องที่จะดูแล', hint: chans === 0 ? 'ติ๊ก “ดูแล” ในรายการช่องของฉัน' : needHandle ? `ใส่ชื่อ @ ของช่องอีก ${needHandle} ช่อง` : '' },
     { ok: true, text: promo || replies ? 'มีข้อความให้โพสต์' : 'ข้อความให้โพสต์ (ไม่บังคับ) — ตอนนี้ไม่มี: แอปจะเก็บคอมเมนต์และถ่ายภาพอย่างเดียว ไม่โพสต์อะไร', hint: '' },
     { ok: hub.enabled, text: 'กด “เปิดใช้” มุมขวาบน', hint: '' },
   ];
-  const done = steps.every((x) => x.ok);
+  if (steps.every((x) => x.ok)) return null;
   return (
     <section className="card" style={{ marginBottom: 16 }}>
       <div className="row between wrap gap">
         <h3 style={{ margin: 0 }}>สิ่งที่ต้องตั้งค่า</h3>
-        {done ? <Badge tone="ok">{promo || replies ? 'พร้อมโพสต์เมื่อช่องขึ้นไลฟ์' : 'พร้อมเก็บคอมเมนต์และภาพเมื่อช่องขึ้นไลฟ์'}</Badge> : <Badge tone="warn">ยังตั้งค่าไม่ครบ</Badge>}
+        <Badge tone="warn">ยังตั้งค่าไม่ครบ</Badge>
       </div>
       <p className="muted small" style={{ margin: '6px 0 10px' }}>
         ไม่ต้องใช้ API key หรือ Stream key สำหรับคอมเมนต์ — ใช้แค่การเข้าสู่ระบบ TikTok ของบัญชีคอมเมนต์ (เหมือนเข้าเว็บ TikTok ปกติ) · Stream key ใช้เฉพาะตอนเปิดไลฟ์จากแอปนี้ · API key ของ AI ใช้เฉพาะถ้าเปิดตอบด้วย AI

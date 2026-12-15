@@ -309,10 +309,9 @@ impl App {
         resp::json(200, &self.hub_view())
     }
 
-    pub fn h_add_hub_channel(&self, r: &Req) -> Resp {
-        let Ok(v) = r.json() else {
-            return resp::invalid_request();
-        };
+    /// The body of a request that adds or edits a channel.
+    fn channel_input(r: &Req) -> Option<AddChannelInput> {
+        let v = r.json().ok()?;
         let mut err = false;
         let mut input = AddChannelInput::default();
         for (i, val) in Fields::of(&v, &["kind", "name", "handle", "owned"], &mut err).items {
@@ -323,9 +322,13 @@ impl App {
                 _ => gojson::set_bool(val, &mut input.owned, &mut err),
             }
         }
-        if err {
+        (!err).then_some(input)
+    }
+
+    pub fn h_add_hub_channel(&self, r: &Req) -> Resp {
+        let Some(input) = Self::channel_input(r) else {
             return resp::invalid_request();
-        }
+        };
         let mut c = self.hub_config();
         let name = match plan_add_channel(&c, &input) {
             Err(e) => return api_error(&e),
@@ -356,6 +359,22 @@ impl App {
         }
         self.audit("replyhub.channel.add", "", &name);
         resp::json(201, &self.hub_view())
+    }
+
+    /// New in the Rust engine: the Go one could only remove and add again.
+    pub fn h_edit_hub_channel(&self, r: &Req) -> Resp {
+        let Some(input) = Self::channel_input(r) else {
+            return resp::invalid_request();
+        };
+        let mut c = self.hub_config();
+        if let Err(e) = c.edit_external_channel(r.p(0), &input, &phang_core::new_id()) {
+            return api_error(&e);
+        }
+        if let Err(e) = self.save_hub(&c) {
+            return resp::api_err(500, "DB", &sql_err(&e));
+        }
+        self.audit("replyhub.channel.edit", r.p(0), &input.handle);
+        resp::json(200, &self.hub_view())
     }
 
     pub fn h_remove_hub_channel(&self, id: &str) -> Resp {
