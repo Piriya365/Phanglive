@@ -95,7 +95,7 @@ export function HostsTab({ tool, hub }: { tool: HostsTool; hub: ReplyHub }) {
           : now.length === 0 ? <div><b>ตอนนี้ยังไม่มีไลฟ์ที่จับอยู่</b><span className="muted block">เริ่มเองเมื่อ {s.channels.map((c) => '@' + c).join(', ')} ขึ้นไลฟ์ · {manage}</span></div> : null}
         {!hub.enabled && s.channels.length ? <div className="host-stale">ผู้ช่วยไลฟ์ปิดอยู่ กด “เปิดใช้” มุมขวาบนก่อน</div> : null}
         {!capturing && s.channels.length ? <div className="host-stale">ปิดถ่ายภาพอยู่ จึงยังจับหน้าไม่ได้ · <a href="#/replies/captures">เปิดถ่ายภาพ</a></div> : null}
-        {idle.length ? <div className="host-stale">ยังไม่ได้ติ๊ก “ดูแล” ให้ {idle.map((c) => '@' + c).join(', ')} จึงยังไม่จับหน้า · {manage}</div> : null}
+        {idle.length ? <div className="host-stale">ยังไม่ได้ติ๊ก “เข้าไลฟ์ช่องนี้” ให้ {idle.map((c) => '@' + c).join(', ')} จึงยังไม่จับหน้า · {manage}</div> : null}
         {s.error ? <div className="form-error">ตรวจภาพล่าสุดไม่ได้: {s.error}</div> : null}
       </section>
 

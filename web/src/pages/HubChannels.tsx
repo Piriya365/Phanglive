@@ -27,23 +27,23 @@ export function ChannelsCard({ hub, accounts, busy, save, hosts, reload }: {
     ...hub.extra.map((x) => ({ id: x.id, name: x.name, handle: x.handle, live: running.has(x.id) })),
     ...accounts.map((a) => ({ id: a.id, name: a.name || a.nickname || 'บัญชีไม่มีชื่อ', handle: a.handle || hub.handles[a.id] || '', account: a, live: !!a.live || running.has(a.id) })),
   ];
-  const look = (r: Row, on: boolean) => save({ channels: on ? [...hub.channels, r.id] : hub.channels.filter((c) => c !== r.id) }, on ? `ดูแล ${r.name} แล้ว` : `หยุดดูแล ${r.name} แล้ว`);
+  const look = (r: Row, on: boolean) => save({ channels: on ? [...hub.channels, r.id] : hub.channels.filter((c) => c !== r.id) }, on ? `จะเข้าไลฟ์ ${r.name} เมื่อช่องขึ้นไลฟ์` : `เลิกเข้าไลฟ์ ${r.name} แล้ว`);
   return (
     <section className="card flush">
       <div className="row between wrap gap hub-list-head">
         <div>
           <h3>ช่องของฉัน</h3>
-          <span className="muted small">ติ๊ก “ดูแล” ให้บัญชีกลางเข้าไปเก็บคอมเมนต์ ถ่ายภาพ และคอมเมนต์ตามสคริปเมื่อช่องขึ้นไลฟ์</span>
+          <span className="muted small">ติ๊ก “เข้าไลฟ์ช่องนี้” แล้วบัญชีกลางจะเข้าไปเองเมื่อช่องขึ้นไลฟ์ เพื่อเก็บคอมเมนต์ ถ่ายภาพ และคอมเมนต์ตามสคริป</span>
         </div>
         <div className="row gap">
-          <button className="btn" disabled={!hub.monitor.length} title={hub.monitor.length ? '' : 'ติ๊ก “ดูแล” อย่างน้อยหนึ่งช่องก่อน'} onClick={monitorWall}>{Icon.film} ดูทุกจอ</button>
+          <button className="btn" disabled={!hub.monitor.length} title={hub.monitor.length ? '' : 'ติ๊ก “เข้าไลฟ์ช่องนี้” อย่างน้อยหนึ่งช่องก่อน'} onClick={monitorWall}>{Icon.film} ดูทุกจอ</button>
           <button className="btn primary" onClick={() => setEdit('new')}>{Icon.plus} เพิ่มช่อง</button>
         </div>
       </div>
       {rows.length === 0 ? <Empty icon={Icon.grid} title="ยังไม่มีช่อง" text="กด “เพิ่มช่อง” แล้วใส่ชื่อ @ ของช่องบน TikTok" /> : (
         <div className="table-wrap">
           <table className="hub-table">
-            <thead><tr><th>ช่อง</th><th className="c">ดูแล</th>{hosts ? <th className="c">จับหน้าคนไลฟ์</th> : null}<th /></tr></thead>
+            <thead><tr><th>ช่อง</th><th className="c">เข้าไลฟ์ช่องนี้</th>{hosts ? <th className="c">จับหน้าคนไลฟ์</th> : null}<th /></tr></thead>
             <tbody>
               {rows.map((r) => {
                 const on = hub.channels.includes(r.id);
@@ -56,11 +56,11 @@ export function ChannelsCard({ hub, accounts, busy, save, hosts, reload }: {
                         {r.handle ? '@' + r.handle : <button className="link" onClick={() => setEdit(r)}>ใส่ชื่อ @ ของช่อง</button>} · {r.account ? 'ไลฟ์จากแอปนี้' : 'ไลฟ์จากที่อื่น'}
                       </span>
                     </td>
-                    <td className="c"><input type="checkbox" aria-label={`ดูแล ${r.name}`} checked={on} disabled={busy} onChange={(e) => look(r, e.target.checked)} /></td>
+                    <td className="c"><input type="checkbox" aria-label={`เข้าไลฟ์ ${r.name}`} checked={on} disabled={busy} onChange={(e) => look(r, e.target.checked)} /></td>
                     {hosts ? (
                       <td className="c">
                         <input type="checkbox" aria-label={`จับหน้าคนไลฟ์ของ ${r.name}`} checked={!!r.handle && hosts.isOn(r.handle)} disabled={!r.handle || (!on && !hosts.isOn(r.handle))}
-                          title={!r.handle ? 'ใส่ชื่อ @ ของช่องก่อน' : on ? '' : 'ติ๊ก “ดูแล” ก่อน'} onChange={(e) => hosts.setOn(r.handle, e.target.checked)} />
+                          title={!r.handle ? 'ใส่ชื่อ @ ของช่องก่อน' : on ? '' : 'ติ๊ก “เข้าไลฟ์ช่องนี้” ก่อน'} onChange={(e) => hosts.setOn(r.handle, e.target.checked)} />
                       </td>
                     ) : null}
                     <td>
@@ -81,7 +81,7 @@ export function ChannelsCard({ hub, accounts, busy, save, hosts, reload }: {
       {edit === 'new' ? <AddChannel onClose={() => setEdit(null)} onDone={reload} /> : null}
       {edit && edit !== 'new' ? <EditChannel row={edit} hosts={hosts} save={save} onClose={() => setEdit(null)} onDone={reload} /> : null}
       {gone ? (
-        <Confirm title={`ลบช่อง ${gone.name}`} text="บัญชีกลางจะเลิกดูแลช่องนี้ ภาพและคอมเมนต์ที่เก็บไว้แล้วไม่ถูกลบ" confirmLabel="ลบช่อง" danger onClose={() => setGone(null)}
+        <Confirm title={`ลบช่อง ${gone.name}`} text="บัญชีกลางจะเลิกเข้าไลฟ์ช่องนี้ ภาพและคอมเมนต์ที่เก็บไว้แล้วไม่ถูกลบ" confirmLabel="ลบช่อง" danger onClose={() => setGone(null)}
           onConfirm={async () => {
             try {
               await api.removeHubChannel(gone.id);

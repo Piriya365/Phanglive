@@ -439,7 +439,7 @@ function SetupList({ hub, accounts }: { hub: ReplyHub; accounts: Account[] }) {
   const replies = !hub.noReplies && hub.lines.length > 0;
   const steps: { ok: boolean; text: string; hint?: string }[] = [
     { ok: signed, text: 'บัญชี TikTok สำหรับคอมเมนต์ เข้าสู่ระบบในแอปนี้แล้ว', hint: acct ? (signed ? '' : 'กด “เข้าสู่ระบบ TikTok ให้บัญชีนี้” ในการ์ดบัญชีกลาง') : 'เลือกหรือเพิ่มบัญชีในการ์ดบัญชีกลาง' },
-    { ok: chans > 0 && needHandle === 0, text: 'เลือกช่องที่จะดูแล', hint: chans === 0 ? 'ติ๊ก “ดูแล” ในรายการช่องของฉัน' : needHandle ? `ใส่ชื่อ @ ของช่องอีก ${needHandle} ช่อง` : '' },
+    { ok: chans > 0 && needHandle === 0, text: 'เลือกช่องที่จะให้เข้าไลฟ์', hint: chans === 0 ? 'ติ๊ก “เข้าไลฟ์ช่องนี้” ในรายการช่องของฉัน' : needHandle ? `ใส่ชื่อ @ ของช่องอีก ${needHandle} ช่อง` : '' },
     { ok: true, text: promo || replies ? 'มีข้อความให้โพสต์' : 'ข้อความให้โพสต์ (ไม่บังคับ) — ตอนนี้ไม่มี: แอปจะเก็บคอมเมนต์และถ่ายภาพอย่างเดียว ไม่โพสต์อะไร', hint: '' },
     { ok: hub.enabled, text: 'กด “เปิดใช้” มุมขวาบน', hint: '' },
   ];
