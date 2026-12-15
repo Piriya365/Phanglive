@@ -12,14 +12,15 @@ use std::sync::{Arc, Mutex};
 use block2::RcBlock;
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, Bool};
+use objc2::runtime::{AnyObject, Bool, ProtocolObject};
 use objc2::{msg_send, sel};
 use objc2_app_kit::{
     NSBitmapImageFileType, NSBitmapImageRep, NSEvent, NSEventModifierFlags, NSEventType, NSImage,
     NSImageCompressionFactor, NSWindow,
 };
 use objc2_foundation::{
-    NSDictionary, NSError, NSNumber, NSPoint, NSProcessInfo, NSRange, NSString,
+    NSActivityOptions, NSDictionary, NSError, NSNumber, NSObjectProtocol, NSPoint, NSProcessInfo,
+    NSRange, NSString,
 };
 use objc2_web_kit::{WKSnapshotConfiguration, WKWebView};
 use tauri::webview::PlatformWebview;
@@ -305,4 +306,22 @@ fn jpeg(image: &NSImage) -> Result<Vec<u8>, String> {
         unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::JPEG, &props) }
             .ok_or_else(|| "JPEG encoding failed".to_string())?;
     Ok(data.to_vec())
+}
+
+/// What `beginActivity` gives back; ending it lets the computer sleep again.
+pub type AwakeToken = Retained<ProtocolObject<dyn NSObjectProtocol>>;
+
+/// "PreventUserIdleSystemSleep" in `pmset -g assertions`; also keeps App Nap away.
+pub fn begin_awake() -> Option<AwakeToken> {
+    Some(
+        NSProcessInfo::processInfo().beginActivityWithOptions_reason(
+            NSActivityOptions::UserInitiated,
+            &NSString::from_str("TikTok live in progress"),
+        ),
+    )
+}
+
+pub fn end_awake(held: AwakeToken) {
+    // SAFETY: the token came from beginActivity of the same (only) NSProcessInfo.
+    unsafe { NSProcessInfo::processInfo().endActivity(&held) };
 }

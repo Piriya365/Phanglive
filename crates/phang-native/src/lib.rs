@@ -23,7 +23,10 @@ use std::time::Duration;
 use serde_json::Value;
 use tauri::{Runtime, Webview};
 
+mod awake;
 mod native;
+
+pub use awake::Awake;
 
 /// Finds the live page's comment box (TikTok's own page), clears it and focuses it.
 /// Verbatim from `electron/keeper.js` (`FOCUS_COMMENT_JS`).

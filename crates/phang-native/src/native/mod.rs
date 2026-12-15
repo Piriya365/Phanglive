@@ -1,5 +1,6 @@
 //! One file per OS behind the same four async functions:
-//! `prepare_focus`, `eval_string`, `insert_text`, `press_enter` (+ `set_muted`).
+//! `prepare_focus`, `eval_string`, `insert_text`, `press_enter` (+ `set_muted`), and `begin_awake` / `end_awake`
+//! for [`crate::Awake`].
 
 use tauri::webview::PlatformWebview;
 use tauri::{Runtime, Webview};

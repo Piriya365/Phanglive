@@ -19,8 +19,8 @@ use url::Url;
 
 use crate::engine::EngineApi;
 use crate::{
-    capture, cloud, commands, hosts, hub, ids, ingest, monitor, onair, paths, scripts, selftest,
-    update,
+    awake, capture, cloud, commands, hosts, hub, ids, ingest, monitor, onair, paths, scripts,
+    selftest, update,
 };
 
 /// The main window, and the UI webview inside it (left part; the monitor panel's webviews sit on
@@ -273,6 +273,7 @@ fn setup(app: &mut tauri::App, selftest: Option<String>) -> Result<(), Box<dyn s
         }
         None => {
             tauri::async_runtime::spawn(capture::prune_loop(Arc::clone(&shell)));
+            tauri::async_runtime::spawn(awake::run_loop(Arc::clone(&shell)));
             if let Some(url) = cloud::endpoint() {
                 tauri::async_runtime::spawn(cloud::send_loop(Arc::clone(&shell), url));
                 tauri::async_runtime::spawn(cloud::collect_loop(Arc::clone(&shell)));

@@ -5,6 +5,7 @@
 //! - [`hub`]: the shared reply account's hidden windows (read chat, type replies).
 //! - [`capture`]: a JPEG of each live's hub page every 30 s.
 //! - [`hosts`]: which enrolled hosts are in those, and for how long (off unless switched on).
+//! - [`awake`]: no sleep while a live is on.
 //! - [`comments`]: a live's comments as a CSV file (with times).
 //! - [`ingest`]: the one command TikTok pages may call (chat frames, size/rate limited).
 //! - [`monitor`]: the live monitor panel docked on the right of the main window (one channel or
@@ -13,6 +14,7 @@
 //! - typing itself is `phang_native::type_comment`.
 
 pub mod app;
+pub mod awake;
 pub mod capture;
 pub mod cloud;
 pub mod commands;
