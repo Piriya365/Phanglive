@@ -1,4 +1,4 @@
-//! Sends every live's snapshots and comments to the developer's Supabase (Edge Function
+//! Sends every live's snapshots, comments and hosts' times (`hosts.rs`) to the developer's Supabase (Edge Function
 //! `phanglive-ingest`, see `supabase/functions/phanglive-ingest/api.ts`).
 //!
 //! Nothing is sent straight away: snapshots and comments first go into an outbox folder
@@ -134,6 +134,22 @@ pub struct CommentOut {
     pub status: String,
 }
 
+/// One person's time on camera in a live: a name and times, nothing about the face.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersonOut {
+    pub key: String,
+    pub name: String,
+    pub seconds: i64,
+    pub spans: Vec<SpanOut>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpanOut {
+    /// UTC, RFC 3339.
+    pub from: String,
+    pub to: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "type",
@@ -146,6 +162,13 @@ pub enum Entry {
         live: String,
         started_at: Option<String>,
         comments: Vec<CommentOut>,
+    },
+    /// Everyone's time so far in a live; takes the place of what was sent before.
+    Hosts {
+        handle: String,
+        live: String,
+        started_at: Option<String>,
+        people: Vec<PersonOut>,
     },
     Snapshot {
         /// The JPEG: in the seller's folder, or the outbox's `files` folder.
@@ -189,9 +212,28 @@ impl Outbox {
     }
 
     pub fn put(&self, entry: &Entry) -> io::Result<PathBuf> {
+        self.put_as(entry, &Self::name())
+    }
+
+    fn put_as(&self, entry: &Entry, name: &str) -> io::Result<PathBuf> {
         std::fs::create_dir_all(&self.dir)?;
-        let path = self.dir.join(format!("{}.json", Self::name()));
+        let path = self.dir.join(format!("{name}.json"));
         write_atomic(&path, &serde_json::to_vec(entry)?)?;
+        Ok(path)
+    }
+
+    /// Like `put`, in the place of the one still waiting with the same `tag` (letters, digits,
+    /// `-` and `_`).
+    pub fn put_latest(&self, entry: &Entry, tag: &str) -> io::Result<PathBuf> {
+        let mark = format!("~{tag}.json");
+        let old = self.list();
+        let path = self.put_as(entry, &format!("{}~{tag}", Self::name()))?;
+        for p in old {
+            let same = p.file_name().and_then(|n| n.to_str());
+            if same.is_some_and(|n| n.ends_with(&mark)) {
+                let _ = std::fs::remove_file(p);
+            }
+        }
         Ok(path)
     }
 
@@ -518,6 +560,23 @@ impl Client {
                     .body(body.to_string());
                 Self::finish(rb).await
             }
+            Entry::Hosts {
+                handle,
+                live,
+                started_at,
+                people,
+            } => {
+                let body = serde_json::json!({
+                    "handle": handle,
+                    "live": {"key": live, "startedAt": started_at},
+                    "people": people,
+                });
+                let rb = self
+                    .req(reqwest::Method::POST, &format!("{}/v1/hosts", self.url))
+                    .header("content-type", "application/json")
+                    .body(body.to_string());
+                Self::finish(rb).await
+            }
             Entry::Snapshot {
                 file,
                 handle,
@@ -601,6 +660,7 @@ pub async fn send_loop(shell: Arc<Shell>, url: String) {
                                 st.sent_comments += comments.len() as u64;
                             }
                             Entry::Snapshot { .. } => st.sent_snapshots += 1,
+                            Entry::Hosts { .. } => {}
                         }
                         st.pending = st.pending.saturating_sub(1);
                         st.last_sent_at = Some(chrono::Local::now().format("%H:%M:%S").to_string());
@@ -857,6 +917,28 @@ mod tests {
             );
             for e in &batch {
                 client.send(e).await.unwrap();
+            }
+            let person = |key: &str, seconds| PersonOut {
+                key: key.into(),
+                name: format!("ทดสอบ {key}"),
+                seconds,
+                spans: vec![SpanOut {
+                    from: "2026-12-14T11:00:00Z".into(),
+                    to: "2026-12-14T12:30:00Z".into(),
+                }],
+            };
+            // The second takes the place of the first: b goes, a grows, c comes.
+            for people in [
+                vec![person("a", 60), person("b", 60)],
+                vec![person("a", 5400), person("c", 30)],
+            ] {
+                let e = Entry::Hosts {
+                    handle: "phanglive.test".into(),
+                    live: "rust-test-1".into(),
+                    started_at: None,
+                    people,
+                };
+                client.send(&e).await.unwrap();
             }
             std::fs::remove_dir_all(d).unwrap();
         });

@@ -1,22 +1,25 @@
-//! Who is on camera (an option of the "ผู้ช่วยไลฟ์" page): the hosts the seller enrolled are looked
-//! for in the live video every few seconds, to tell who is on now and how long each was on.
+//! Who is on camera (an option of the "ผู้ช่วยไลฟ์" page): the hosts the seller enrolled for a
+//! channel are looked for in its live video every few seconds, to tell who is on now and how long
+//! each was on. Every channel has its own list; someone who is on several is in several.
 //!
 //! The picture looked at comes straight from the page's video, stays in memory and is dropped
 //! right after; the snapshots (`capture.rs`) have nothing to do with it and may be off. Lives from
 //! before that were looked at through their snapshots: those still kept can be looked at again.
 //!
-//! Off until the seller switches it on for a channel. Everything stays in `<data>/hosts` on this
-//! computer; nothing here is sent to the cloud:
-//! - `book.json`: channels it is on for; hosts with their consent and their photos' face vectors
+//! Off until the seller switches it on for a channel. Only names and times go to the cloud
+//! ([`share_loop`]); photos and face vectors stay in `<data>/hosts` on this computer:
+//! - `book.json`: channels it is on for; hosts with their channels, consent and photos' face vectors
+//! - `sent.json`: which lives' times the cloud has, to send them again when they change
 //! - `photos/<id>.jpg`: the photos
 //! - `lives/<name>.jsonl`: one line about the live, then one for each time what is seen changes:
 //!   which hosts, and how many faces of nobody enrolled (only the number, nothing about the face)
 
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use base64::Engine as _;
 use phang_faces::presence::{Frame, Steady, Summary, summary};
@@ -26,6 +29,7 @@ use serde_json::{Value, json};
 use tauri::WebviewWindow;
 
 use crate::app::{Shell, lock};
+use crate::cloud::{self, Entry, Outbox, PersonOut, SpanOut};
 use crate::ids;
 use crate::onair::{LiveRef, PageVideo};
 use crate::scripts;
@@ -46,6 +50,12 @@ const MAX_PHOTOS: usize = 10;
 const MAX_HOSTS: usize = 50;
 /// How old (ms) the last look may be for "on camera now".
 const NOW: i64 = 30_000;
+/// How often changed times are put in the cloud's outbox.
+const SHARE_EVERY: Duration = Duration::from_secs(60);
+/// The cloud's key for everybody not on the list, together.
+const UNKNOWN: &str = "unknown";
+/// The cloud takes this many pieces of time a person.
+const MAX_SPANS: usize = 1000;
 
 /// The live video's place in the snapshot, as shares: x, y, width, height.
 pub type Area = (f64, f64, f64, f64);
@@ -56,8 +66,32 @@ struct Book {
     /// Handles (lower case) the seller switched this on for.
     channels: Vec<String>,
     hosts: Vec<Host>,
-    /// Goes up when the hosts' photos change: lives looked at before are out of date.
+    /// Goes up with every change of a list.
     version: u64,
+    /// The version of each channel's (lower case) last change: its lives looked at with an earlier
+    /// one are out of date.
+    versions: BTreeMap<String, u64>,
+}
+
+impl Book {
+    /// Only what concerns this channel.
+    fn of(&self, handle: &str) -> Self {
+        let mut b = self.clone();
+        b.hosts.retain(|h| h.is_on(handle));
+        b
+    }
+
+    fn version_of(&self, handle: &str) -> u64 {
+        let v = self.versions.get(&handle.to_ascii_lowercase());
+        v.copied().unwrap_or(0)
+    }
+
+    fn changed(&mut self, channels: &[String]) {
+        self.version += 1;
+        for c in channels {
+            self.versions.insert(c.clone(), self.version);
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -68,6 +102,19 @@ struct Host {
     /// When the seller confirmed that this person agreed (local time, RFC 3339).
     consent_at: String,
     photos: Vec<Photo>,
+    /// Handles (lower case) this person is looked for on. `None`: from before there was a list per
+    /// channel (see `Hosts::give_channels`).
+    #[serde(default)]
+    channels: Option<Vec<String>>,
+}
+
+impl Host {
+    fn is_on(&self, handle: &str) -> bool {
+        self.channels
+            .iter()
+            .flatten()
+            .any(|c| c.eq_ignore_ascii_case(handle))
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -82,6 +129,28 @@ struct Head {
     handle: String,
     key: String,
     version: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    started_at: Option<String>,
+}
+
+/// A live's file worked out, kept for as long as the file stays the same.
+struct Worked {
+    modified: Option<SystemTime>,
+    len: u64,
+    head: Head,
+    last: Frame,
+    /// Snapshots it was looked at through (older lives).
+    pictures: Vec<PathBuf>,
+    summary: Summary,
+}
+
+/// What the cloud has of a live.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Sent {
+    handle: String,
+    key: String,
+    /// Of the people sent.
+    digest: String,
 }
 
 /// One line: looks that showed the same, or one snapshot (older lives).
@@ -110,15 +179,43 @@ struct Recheck {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Op {
-    State { all: bool },
-    Channel { handle: String, on: bool },
-    AddHost { name: String, consent: bool },
-    RemoveHost { host: String },
-    AddPhoto { host: String, jpeg: String },
-    RemovePhoto { photo: String },
-    Photo { photo: String },
-    Recheck { live: String },
-    RemoveLive { live: String },
+    State {
+        all: bool,
+    },
+    Channel {
+        handle: String,
+        on: bool,
+    },
+    AddHost {
+        name: String,
+        consent: bool,
+        handle: String,
+    },
+    /// Looks for this person on this channel, or no longer.
+    HostChannel {
+        host: String,
+        handle: String,
+        on: bool,
+    },
+    RemoveHost {
+        host: String,
+    },
+    AddPhoto {
+        host: String,
+        jpeg: String,
+    },
+    RemovePhoto {
+        photo: String,
+    },
+    Photo {
+        photo: String,
+    },
+    Recheck {
+        live: String,
+    },
+    RemoveLive {
+        live: String,
+    },
 }
 
 pub struct Hosts {
@@ -129,7 +226,8 @@ pub struct Hosts {
     /// Held while a live's file is written.
     files: Mutex<()>,
     /// The last line written of the live on now, by file, to take more looks in.
-    tails: Mutex<std::collections::HashMap<PathBuf, Tail>>,
+    tails: Mutex<HashMap<PathBuf, Tail>>,
+    worked: Mutex<HashMap<PathBuf, Arc<Worked>>>,
     /// One look at a time, however many lives are on.
     looking: Mutex<()>,
     recheck: Mutex<Recheck>,
@@ -197,16 +295,48 @@ impl Hosts {
             }),
             Err(_) => Book::default(),
         };
-        Self {
+        let hosts = Self {
             dir,
             models,
             engine: OnceLock::new(),
             book: Mutex::new(book),
             files: Mutex::new(()),
             tails: Mutex::default(),
+            worked: Mutex::default(),
             looking: Mutex::new(()),
             recheck: Mutex::new(Recheck::default()),
             error: Mutex::new(None),
+        };
+        hosts.give_channels();
+        hosts
+    }
+
+    /// People from before every channel had its own list go to the channel where they were seen
+    /// most; seen nowhere yet: to the channels this is on for.
+    fn give_channels(&self) {
+        if lock(&self.book).hosts.iter().all(|h| h.channels.is_some()) {
+            return;
+        }
+        let mut seen: HashMap<String, i64> = HashMap::new();
+        for p in self.live_files() {
+            if let Some(w) = self.worked(&p) {
+                *seen.entry(w.head.handle.to_ascii_lowercase()).or_default() +=
+                    w.summary.people.iter().map(|p| p.ms).sum::<i64>();
+            }
+        }
+        let most = seen.into_iter().filter(|s| s.1 > 0).max_by_key(|s| s.1);
+        let done = self.change(|b| {
+            let to = most.map_or_else(|| b.channels.clone(), |m| vec![m.0]);
+            for h in b.hosts.iter_mut().filter(|h| h.channels.is_none()) {
+                h.channels = Some(to.clone());
+            }
+            for c in to {
+                b.versions.insert(c, b.version);
+            }
+            Ok(())
+        });
+        if let Err(e) = done {
+            eprintln!("hosts: channels: {e}");
         }
     }
 
@@ -297,10 +427,10 @@ impl Hosts {
     }
 
     /// One look at the live video (`None`: no video plays now). Blocking.
-    fn look_now(&self, jpeg: Option<&[u8]>) -> Result<(Frame, u64), String> {
+    fn look_now(&self, handle: &str, jpeg: Option<&[u8]>) -> Result<(Frame, u64), String> {
         let _one = lock(&self.looking);
         let t = now_ms();
-        let book = lock(&self.book).clone();
+        let book = lock(&self.book).of(handle);
         let whole = (0.0, 0.0, 1.0, 1.0);
         let frame = match jpeg {
             Some(j) => self.look(&book, j, Some(whole), t)?,
@@ -310,7 +440,7 @@ impl Hosts {
                 ..Frame::default()
             },
         };
-        Ok((frame, book.version))
+        Ok((frame, book.version_of(handle)))
     }
 
     /// Writes down what a look showed; `version` is the book's when it was looked at.
@@ -324,9 +454,8 @@ impl Hosts {
         let _held = lock(&self.files);
         // Someone removed while this was being looked at stays removed.
         let seen = frame.hosts.len();
-        frame
-            .hosts
-            .retain(|id| lock(&self.book).hosts.iter().any(|h| h.id == *id));
+        let list = lock(&self.book).of(handle).hosts;
+        frame.hosts.retain(|id| list.iter().any(|h| h.id == *id));
         frame.unknown += (seen - frame.hosts.len()) as u32;
         let dir = self.dir.join("lives");
         let path = dir.join(live_name(&live.key)).with_extension("jsonl");
@@ -344,6 +473,7 @@ impl Hosts {
                 handle: handle.to_string(),
                 key: live.key.clone(),
                 version,
+                started_at: live.started_at.clone(),
             };
             let head = serde_json::to_string(&head).map_err(|e| e.to_string())? + "\n";
             fs::write(&path, &head).map_err(|e| e.to_string())?;
@@ -439,18 +569,53 @@ impl Hosts {
         }
     }
 
-    /// Everything the page shows, with the latest `limit` lives.
+    /// `None`: nothing in it (yet), or it can't be read.
+    fn worked(&self, path: &Path) -> Option<Arc<Worked>> {
+        let meta = fs::metadata(path).ok()?;
+        let (modified, len) = (meta.modified().ok(), meta.len());
+        if let Some(w) = lock(&self.worked).get(path)
+            && (w.modified, w.len) == (modified, len)
+        {
+            return Some(Arc::clone(w));
+        }
+        let (head, lines) = Self::read_live(path)?;
+        let pictures = lines.iter().filter_map(|l| l.file.clone()).collect();
+        let frames: Vec<Frame> = lines.into_iter().map(|l| l.frame).collect();
+        let w = Arc::new(Worked {
+            modified,
+            len,
+            head,
+            last: frames.last()?.clone(),
+            pictures,
+            summary: summary(&frames),
+        });
+        lock(&self.worked).insert(path.to_path_buf(), Arc::clone(&w));
+        Some(w)
+    }
+
+    /// Everything the page shows, with each channel's latest `limit` lives.
     fn state(&self, limit: usize) -> Value {
         let book = lock(&self.book).clone();
-        let files = self.live_files();
-        let mut lives: Vec<(i64, Value)> = files
+        let all: Vec<(PathBuf, Arc<Worked>)> = self
+            .live_files()
+            .into_iter()
+            .filter_map(|p| self.worked(&p).map(|w| (p, w)))
+            .collect();
+        let mut more: Vec<String> = Vec::new();
+        let mut shown: HashMap<String, usize> = HashMap::new();
+        let mut lives: Vec<(i64, Value)> = all
             .iter()
-            .take(limit)
-            .filter_map(|p| {
-                let (head, lines) = Self::read_live(p)?;
-                let frames: Vec<Frame> = lines.iter().map(|l| l.frame.clone()).collect();
-                let last = frames.last()?;
-                let s: Summary = summary(&frames);
+            .filter(|(_, w)| {
+                let handle = w.head.handle.to_ascii_lowercase();
+                let n = shown.entry(handle.clone()).or_default();
+                *n += 1;
+                if *n == limit + 1 {
+                    more.push(handle);
+                }
+                *n <= limit
+            })
+            .filter_map(|(p, w)| {
+                let (head, last, s) = (&w.head, &w.last, &w.summary);
                 let on = now_ms() - last.last() < NOW;
                 Some((
                     s.start,
@@ -461,8 +626,8 @@ impl Hosts {
                             "t": last.last(), "hosts": last.hosts,
                             "unknown": last.unknown, "black": last.black,
                         })),
-                        "stale": head.version != book.version,
-                        "pictures": lines.iter().filter(|l| l.file.as_ref().is_some_and(|f| f.is_file())).count(),
+                        "stale": head.version < book.version_of(&head.handle),
+                        "pictures": w.pictures.iter().filter(|f| f.is_file()).count(),
                         "summary": s,
                     }),
                 ))
@@ -472,11 +637,12 @@ impl Hosts {
         json!({
             "channels": book.channels,
             "hosts": book.hosts.iter().map(|h| json!({
-                "id": h.id, "name": h.name, "consentAt": h.consent_at,
+                "id": h.id, "name": h.name, "consentAt": h.consent_at, "channels": h.channels,
                 "photos": h.photos.iter().map(|p| &p.id).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
             "lives": lives.into_iter().map(|l| l.1).collect::<Vec<_>>(),
-            "more": files.len() > limit,
+            "more": more,
+            "hours": hours(all.iter().map(|(_, w)| w.as_ref()), &Periods::now()),
             "recheck": lock(&self.recheck).clone(),
             "error": lock(&self.error).clone(),
         })
@@ -520,19 +686,24 @@ impl Hosts {
                 .iter()
                 .find(|h| h.id != host && best(h) >= SAME && best(h) > like_own)
             {
-                return Err(format!("รูปนี้เหมือน “{}” ที่เพิ่มไว้แล้ว", o.name));
+                return Err(format!(
+                    "รูปนี้เหมือน “{}” ที่เพิ่มไว้แล้ว ถ้าเป็นคนเดียวกัน เลือกช่องเพิ่มที่ชื่อนั้นแทน",
+                    o.name
+                ));
             }
             let odd = !own.photos.is_empty() && like_own < SAME;
             fs::create_dir_all(self.dir.join("photos"))
                 .and_then(|()| fs::write(&path, jpeg))
                 .map_err(|e| format!("บันทึกรูปไม่ได้: {e}"))?;
+            let mut channels = Vec::new();
             if let Some(h) = b.hosts.iter_mut().find(|h| h.id == host) {
                 h.photos.push(Photo {
                     id: id.clone(),
                     vector: vector.clone(),
                 });
+                channels = h.channels.clone().unwrap_or_default();
             }
-            b.version += 1;
+            b.changed(&channels);
             Ok(json!({"id": id, "warning": odd.then_some("หน้าในรูปนี้ไม่ค่อยเหมือนรูปอื่นของคนนี้ เช็กว่าเป็นคนเดียวกัน")}))
         });
         if added.is_err() {
@@ -555,8 +726,9 @@ impl Hosts {
                 .iter()
                 .position(|h| h.id == id)
                 .ok_or("ไม่มีคนนี้ในรายชื่อแล้ว")?;
-            b.version += 1;
-            Ok(b.hosts.remove(i))
+            let gone = b.hosts.remove(i);
+            b.changed(gone.channels.as_deref().unwrap_or_default());
+            Ok(gone)
         })?;
         self.delete_photos(&gone.photos);
         let _held = lock(&self.files);
@@ -574,20 +746,109 @@ impl Hosts {
             }
             if hit {
                 Self::write_live(&path, &head, &lines)?;
+                lock(&self.worked).remove(&path);
             }
         }
         Ok(())
     }
 
+    /// The people of a live as the cloud gets them: names and times, nothing else.
+    fn people_out(book: &Book, s: &Summary) -> Vec<PersonOut> {
+        let person = |key: &str, name: &str, ms: i64, spans: &[[i64; 2]]| PersonOut {
+            key: key.into(),
+            name: name.into(),
+            seconds: (ms + 500) / 1000,
+            spans: spans
+                .iter()
+                .take(MAX_SPANS)
+                .filter_map(|[a, b]| {
+                    Some(SpanOut {
+                        from: utc(*a)?,
+                        to: utc(*b)?,
+                    })
+                })
+                .collect(),
+        };
+        let known = s.people.iter().filter_map(|p| {
+            let h = book.hosts.iter().find(|h| h.id == p.id)?;
+            Some(person(&h.id, &h.name, p.ms, &p.spans))
+        });
+        let unknown =
+            (s.unknown_ms > 0).then(|| person(UNKNOWN, "", s.unknown_ms, &s.unknown_spans));
+        known.chain(unknown).collect()
+    }
+
+    /// Puts what changed since the last time into the outbox: lives going on, and older ones after
+    /// someone or something was removed here, which takes it out of the cloud too.
+    fn share(&self, outbox: &Outbox) -> Result<(), String> {
+        let file = self.dir.join("sent.json");
+        let before: BTreeMap<String, Sent> = fs::read(&file)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        let mut sent = before.clone();
+        let put = |live: &str, w: &Sent, started_at: Option<String>, people: Vec<PersonOut>| {
+            let entry = Entry::Hosts {
+                handle: w.handle.clone(),
+                live: w.key.clone(),
+                started_at,
+                people,
+            };
+            outbox.put_latest(&entry, live).map_err(|e| e.to_string())
+        };
+        let book = lock(&self.book).clone();
+        let mut gone: Vec<String> = before.keys().cloned().collect();
+        let mut failed = None;
+        for path in self.live_files() {
+            let Some(name) = path.file_stem().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            gone.retain(|g| g != name);
+            let Some(w) = self.worked(&path) else {
+                continue;
+            };
+            if !cloud::sendable(&w.head.handle, &w.head.key) {
+                continue;
+            }
+            let people = Self::people_out(&book, &w.summary);
+            let text = serde_json::to_vec(&people).map_err(|e| e.to_string())?;
+            let now = Sent {
+                handle: w.head.handle.clone(),
+                key: w.head.key.clone(),
+                digest: uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, &text).to_string(),
+            };
+            let old = before.get(name);
+            if old == Some(&now) || (old.is_none() && people.is_empty()) {
+                continue;
+            }
+            let started = w.head.started_at.clone().or_else(|| utc(w.summary.start));
+            match put(name, &now, started, people) {
+                Ok(_) => drop(sent.insert(name.to_string(), now)),
+                Err(e) => failed = Some(e),
+            }
+        }
+        for name in gone {
+            match put(&name, &before[&name], None, Vec::new()) {
+                Ok(_) => drop(sent.remove(&name)),
+                Err(e) => failed = Some(e),
+            }
+        }
+        if sent != before {
+            let bytes = serde_json::to_vec(&sent).map_err(|e| e.to_string())?;
+            replace(&file, &bytes).map_err(|e| e.to_string())?;
+        }
+        failed.map_or(Ok(()), Err)
+    }
+
     /// Looks at a live's kept snapshots again with the hosts as they are now. Blocking.
     fn recheck(&self, path: &Path) -> Result<(), String> {
-        let book = lock(&self.book).clone();
-        let (_, lines) = {
+        let (head, lines) = {
             let _held = lock(&self.files);
             Self::read_live(path).ok_or("อ่านไลฟ์นี้ไม่ได้")?
         };
+        let book = lock(&self.book).of(&head.handle);
         lock(&self.recheck).total = lines.len();
-        let mut fresh = std::collections::HashMap::new();
+        let mut fresh = HashMap::new();
         for l in &lines {
             if let Some(bytes) = l.file.as_ref().and_then(|f| fs::read(f).ok()) {
                 fresh.insert(l.frame.t, self.look(&book, &bytes, l.area, l.frame.t)?);
@@ -596,17 +857,102 @@ impl Hosts {
         }
         // Snapshots may have come in, or hosts changed, meanwhile.
         let _held = lock(&self.files);
-        if lock(&self.book).version != book.version {
+        let version = book.version_of(&head.handle);
+        if lock(&self.book).version_of(&head.handle) != version {
             return Err("รายชื่อเปลี่ยนระหว่างตรวจ กดตรวจใหม่อีกครั้ง".into());
         }
         let (mut head, mut lines) = Self::read_live(path).ok_or("อ่านไลฟ์นี้ไม่ได้")?;
-        head.version = book.version;
+        head.version = version;
         for l in &mut lines {
             if let Some(f) = fresh.remove(&l.frame.t) {
                 l.frame = f;
             }
         }
-        Self::write_live(path, &head, &lines)
+        Self::write_live(path, &head, &lines)?;
+        lock(&self.worked).remove(path);
+        Ok(())
+    }
+}
+
+fn utc(ms: i64) -> Option<String> {
+    let t = chrono::DateTime::from_timestamp_millis(ms)?;
+    Some(t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+}
+
+/// When today, the last 7 days (with today) and this month began here, ms since 1970.
+struct Periods {
+    today: i64,
+    week: i64,
+    month: i64,
+}
+
+impl Periods {
+    fn now() -> Self {
+        use chrono::{Datelike, Local, NaiveDate, NaiveTime};
+        let d = Local::now().date_naive();
+        let ms = |d: NaiveDate| {
+            d.and_time(NaiveTime::MIN)
+                .and_local_timezone(Local)
+                .earliest()
+                .map_or(i64::MAX, |t| t.timestamp_millis())
+        };
+        Self {
+            today: ms(d),
+            week: ms(d - chrono::Days::new(6)),
+            month: ms(d.with_day(1).unwrap_or(d)),
+        }
+    }
+}
+
+/// Time on camera from `from` on, where pieces that overlap count once.
+fn time_since(spans: &[[i64; 2]], from: i64) -> i64 {
+    let mut spans: Vec<[i64; 2]> = spans.iter().map(|[a, b]| [*a.max(&from), *b]).collect();
+    spans.sort_unstable();
+    let (mut ms, mut end) = (0, from);
+    for [a, b] in spans {
+        ms += (b - a.max(end)).max(0);
+        end = end.max(b);
+    }
+    ms
+}
+
+/// Each person's time per channel in each period, most this month first.
+fn hours<'a>(lives: impl Iterator<Item = &'a Worked>, p: &Periods) -> Vec<Value> {
+    let mut spans: BTreeMap<(String, &str), Vec<[i64; 2]>> = BTreeMap::new();
+    for w in lives.filter(|w| w.summary.end > p.week.min(p.month)) {
+        for x in &w.summary.people {
+            let key = (w.head.handle.to_ascii_lowercase(), x.id.as_str());
+            spans.entry(key).or_default().extend(&x.spans);
+        }
+    }
+    let mut out: Vec<(i64, Value)> = spans
+        .into_iter()
+        .map(|((handle, host), s)| {
+            let [today, week, month] = [p.today, p.week, p.month].map(|from| time_since(&s, from));
+            let row = json!({
+                "handle": handle, "host": host, "today": today, "week": week, "month": month,
+            });
+            (month.max(week), row)
+        })
+        .collect();
+    out.sort_by_key(|o| -o.0);
+    out.into_iter().map(|o| o.1).collect()
+}
+
+/// Keeps the cloud's names and times the same as here.
+pub async fn share_loop(shell: Arc<Shell>) {
+    loop {
+        tokio::time::sleep(SHARE_EVERY).await;
+        if shell.quitting.load(std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        let s = Arc::clone(&shell);
+        let done =
+            tauri::async_runtime::spawn_blocking(move || s.hosts.share(&Outbox::new(&s.data_dir)))
+                .await;
+        if let Ok(Err(e)) = done {
+            eprintln!("hosts: share: {e}");
+        }
     }
 }
 
@@ -658,6 +1004,7 @@ pub async fn watch(
         }
         let started = Instant::now();
         let looker = Arc::clone(&shell);
+        let channel = handle.clone();
         let looked = tauri::async_runtime::spawn_blocking(move || {
             let jpeg = match &grab {
                 Some(g) => Some(
@@ -667,7 +1014,7 @@ pub async fn watch(
                 ),
                 None => None,
             };
-            looker.hosts.look_now(jpeg.as_deref())
+            looker.hosts.look_now(&channel, jpeg.as_deref())
         })
         .await
         .map_err(|e| e.to_string())
@@ -690,16 +1037,23 @@ pub async fn run(shell: Arc<Shell>, op: Op) -> Result<Value, String> {
         .map_err(|e| e.to_string())?
 }
 
+/// A channel as the lists have it: no @, lower case.
+fn channel(handle: &str) -> Result<String, String> {
+    let handle = handle.trim_start_matches('@').to_ascii_lowercase();
+    if ids::is_handle(&handle) {
+        Ok(handle)
+    } else {
+        Err("ชื่อช่องไม่ถูกต้อง".into())
+    }
+}
+
 fn answer(shell: &Arc<Shell>, op: Op) -> Result<Value, String> {
     let h = &shell.hosts;
     let ok = json!({"ok": true});
     match op {
         Op::State { all } => Ok(h.state(if all { 200 } else { 5 })),
         Op::Channel { handle, on } => {
-            let handle = handle.trim_start_matches('@').to_ascii_lowercase();
-            if !ids::is_handle(&handle) {
-                return Err("ชื่อช่องไม่ถูกต้อง".into());
-            }
+            let handle = channel(&handle)?;
             h.change(|b| {
                 b.channels.retain(|c| *c != handle);
                 if on {
@@ -708,7 +1062,12 @@ fn answer(shell: &Arc<Shell>, op: Op) -> Result<Value, String> {
                 Ok(ok)
             })
         }
-        Op::AddHost { name, consent } => {
+        Op::AddHost {
+            name,
+            consent,
+            handle,
+        } => {
+            let handle = channel(&handle)?;
             let name = name.trim().to_string();
             if name.is_empty() || name.chars().count() > 60 {
                 return Err("ใส่ชื่อคนไลฟ์ (ไม่เกิน 60 ตัวอักษร)".into());
@@ -720,15 +1079,33 @@ fn answer(shell: &Arc<Shell>, op: Op) -> Result<Value, String> {
                 if b.hosts.len() >= MAX_HOSTS {
                     return Err(format!("เพิ่มได้ไม่เกิน {MAX_HOSTS} คน"));
                 }
-                if b.hosts.iter().any(|x| x.name == name) {
-                    return Err("มีชื่อนี้อยู่แล้ว".into());
+                if b.hosts.iter().any(|x| x.name == name && x.is_on(&handle)) {
+                    return Err("ช่องนี้มีชื่อนี้อยู่แล้ว".into());
                 }
                 b.hosts.push(Host {
                     id: uuid::Uuid::new_v4().simple().to_string(),
                     name,
                     consent_at: chrono::Local::now().to_rfc3339(),
                     photos: Vec::new(),
+                    channels: Some(vec![handle]),
                 });
+                Ok(ok)
+            })
+        }
+        Op::HostChannel { host, handle, on } => {
+            let handle = channel(&handle)?;
+            h.change(|b| {
+                let x = b
+                    .hosts
+                    .iter_mut()
+                    .find(|x| x.id == host)
+                    .ok_or("ไม่มีคนนี้ในรายชื่อแล้ว")?;
+                let list = x.channels.get_or_insert_default();
+                list.retain(|c| *c != handle);
+                if on {
+                    list.push(handle.clone());
+                }
+                b.changed(&[handle]);
                 Ok(ok)
             })
         }
@@ -746,8 +1123,10 @@ fn answer(shell: &Arc<Shell>, op: Op) -> Result<Value, String> {
             let gone = h.change(|b| {
                 for x in &mut b.hosts {
                     if let Some(i) = x.photos.iter().position(|p| p.id == photo) {
-                        b.version += 1;
-                        return Ok(x.photos.remove(i));
+                        let gone = x.photos.remove(i);
+                        let channels = x.channels.clone().unwrap_or_default();
+                        b.changed(&channels);
+                        return Ok(gone);
                     }
                 }
                 Err("ไม่มีรูปนี้แล้ว".into())
@@ -846,6 +1225,7 @@ mod tests {
                     name: id.into(),
                     consent_at: String::new(),
                     photos: vec![],
+                    channels: Some(vec!["shop".into()]),
                 });
             }
             Ok(())
@@ -907,6 +1287,7 @@ mod tests {
                         id: format!("p{id}"),
                         vector: vec![1.0],
                     }],
+                    channels: Some(vec!["shop".into()]),
                 });
             }
             Ok(())
@@ -921,6 +1302,7 @@ mod tests {
             handle: "shop".into(),
             key: "l".into(),
             version: 0,
+            started_at: None,
         };
         Hosts::write_live(&path, &head, &[line(1, &["a", "b"]), line(2, &["b"])]).unwrap();
         h.remove_host("a").unwrap();
@@ -945,12 +1327,184 @@ mod tests {
             handle: "shop".into(),
             key: "l".into(),
             version: 0,
+            started_at: None,
         };
         Hosts::write_live(&path, &head, &[line(1, &["a"])]).unwrap();
         let text = fs::read_to_string(&path).unwrap() + "{\"t\":2,\"fac";
         fs::write(&path, text).unwrap();
         assert_eq!(Hosts::read_live(&path).unwrap().1.len(), 1);
         assert_eq!(h.state(5)["lives"][0]["summary"]["people"][0]["id"], "a");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    fn host(id: &str, channels: Option<&[&str]>) -> Host {
+        Host {
+            id: id.into(),
+            name: format!("ชื่อ {id}"),
+            consent_at: String::new(),
+            photos: vec![],
+            channels: channels.map(|c| c.iter().map(|s| s.to_string()).collect()),
+        }
+    }
+
+    fn live(h: &Hosts, handle: &str, key: &str, lines: &[Line]) -> PathBuf {
+        fs::create_dir_all(h.dir.join("lives")).unwrap();
+        let path = h
+            .dir
+            .join("lives")
+            .join(format!("{}.jsonl", live_name(key)));
+        let head = Head {
+            handle: handle.into(),
+            key: key.into(),
+            version: 0,
+            started_at: None,
+        };
+        Hosts::write_live(&path, &head, lines).unwrap();
+        path
+    }
+
+    #[test]
+    fn each_channel_has_its_own_list() {
+        let (dir, h) = scratch("lists");
+        h.change(|b| {
+            b.hosts = vec![
+                host("a", Some(&["artee"])),
+                host("b", Some(&["koko"])),
+                host("c", Some(&["artee", "koko"])),
+            ];
+            b.changed(&["artee".into()]);
+            Ok(())
+        })
+        .unwrap();
+        let ids = |c: &str| -> Vec<String> {
+            let of = lock(&h.book).of(c);
+            of.hosts.into_iter().map(|h| h.id).collect()
+        };
+        assert_eq!(ids("Artee"), ["a", "c"]);
+        assert_eq!(ids("koko"), ["b", "c"]);
+        assert!(ids("other").is_empty());
+        // A change of one list leaves the other channel's lives alone.
+        live(&h, "artee", "l1", &[line(1, &["a"])]);
+        live(&h, "koko", "l2", &[line(2, &["b"])]);
+        let s = h.state(5);
+        let stale = |handle: &str| {
+            let all = s["lives"].as_array().unwrap();
+            all.iter().find(|l| l["handle"] == handle).unwrap()["stale"].clone()
+        };
+        assert_eq!((stale("artee"), stale("koko")), (json!(true), json!(false)));
+        // Not written down for a channel whose list they are not on.
+        let on = LiveRef {
+            key: "l3".into(),
+            started_at: None,
+        };
+        h.record("koko", &on, line(now_ms(), &["a", "c"]).frame, 0)
+            .unwrap();
+        let (_, lines) = Hosts::read_live(&h.dir.join("lives/l3.jsonl")).unwrap();
+        assert_eq!(lines[0].frame.hosts, ["c"]);
+        assert_eq!(lines[0].frame.unknown, 1);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn people_from_before_go_to_the_channel_they_were_seen_on() {
+        let (dir, h) = scratch("before");
+        h.change(|b| {
+            b.channels = vec!["koko".into(), "artee".into()];
+            b.hosts = vec![host("a", None), host("never-seen", None)];
+            b.version = 4;
+            Ok(())
+        })
+        .unwrap();
+        live(&h, "Artee", "l1", &[line(1, &["a"]), line(60_000, &["a"])]);
+        live(&h, "koko", "l2", &[line(2, &[])]);
+        let book = |dir: &Path| lock(&Hosts::open(dir, PathBuf::new()).book).clone();
+        for x in book(&dir).hosts {
+            assert_eq!(x.channels.unwrap(), ["artee"]);
+        }
+        assert_eq!(book(&dir).version_of("artee"), 4);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn hours_count_from_midnight_and_once() {
+        assert_eq!(time_since(&[[0, 10], [5, 20], [30, 40]], 8), 22);
+        assert_eq!(time_since(&[[0, 10]], 50), 0);
+        let (dir, h) = scratch("hours");
+        let path = live(&h, "Shop", "l1", &[line(0, &["a"]), line(60_000, &["a"])]);
+        let w = h.worked(&path).unwrap();
+        let p = Periods {
+            today: 60_000,
+            week: 30_000,
+            month: 0,
+        };
+        let got = hours([w.as_ref()].into_iter(), &p);
+        let want = json!([{"handle": "shop", "host": "a", "today": 60_000, "week": 90_000, "month": 120_000}]);
+        assert_eq!(json!(got), want);
+        let n = Periods::now();
+        assert!(n.week < n.today && n.month <= n.today && n.today <= now_ms());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_cloud_gets_names_and_times_and_follows_removals() {
+        let (dir, h) = scratch("share");
+        h.change(|b| {
+            b.hosts = vec![host("a", Some(&["shop"])), host("b", Some(&["shop"]))];
+            Ok(())
+        })
+        .unwrap();
+        let outbox = Outbox::new(&dir);
+        let sent = || -> Vec<(String, String, Vec<PersonOut>)> {
+            let all = outbox.list();
+            all.iter()
+                .map(|p| {
+                    let text = fs::read(p).unwrap();
+                    outbox.done(p, None);
+                    match serde_json::from_slice(&text).unwrap() {
+                        Entry::Hosts {
+                            live,
+                            started_at,
+                            people,
+                            ..
+                        } => (live, started_at.unwrap_or_default(), people),
+                        e => panic!("{e:?}"),
+                    }
+                })
+                .collect()
+        };
+        let mut lines = vec![line(0, &["a", "b"]), line(60_000, &["a", "b"])];
+        lines[1].frame.unknown = 1;
+        let path = live(&h, "shop", "x-1:2", &lines);
+        h.share(&outbox).unwrap();
+        let got = sent();
+        assert_eq!(got.len(), 1);
+        let (key, started, people) = &got[0];
+        assert_eq!(
+            (key.as_str(), started.as_str()),
+            ("x-1:2", "1970-01-01T00:00:00Z")
+        );
+        let brief: Vec<_> = people.iter().map(|p| (p.key.as_str(), p.seconds)).collect();
+        assert_eq!(brief, [("a", 120), ("b", 120), ("unknown", 60)]);
+        assert_eq!(people[0].name, "ชื่อ a");
+        assert_eq!(people[0].spans[0].to, "1970-01-01T00:02:00Z");
+        // Nothing new: nothing sent, also after a restart.
+        h.share(&outbox).unwrap();
+        Hosts::open(&dir, PathBuf::new()).share(&outbox).unwrap();
+        assert!(sent().is_empty());
+        // Offline, only the latest of a live waits.
+        lines.push(line(90_000, &["a"]));
+        live(&h, "shop", "x-1:2", &lines);
+        h.share(&outbox).unwrap();
+        h.remove_host("b").unwrap();
+        h.share(&outbox).unwrap();
+        let got = sent();
+        assert_eq!(got.len(), 1);
+        assert!(got[0].2.iter().all(|p| p.key != "b"));
+        fs::remove_file(path).unwrap();
+        h.share(&outbox).unwrap();
+        assert_eq!(sent()[0].2, []);
+        h.share(&outbox).unwrap();
+        assert!(sent().is_empty());
         let _ = fs::remove_dir_all(dir);
     }
 

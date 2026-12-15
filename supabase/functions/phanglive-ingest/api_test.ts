@@ -8,6 +8,7 @@ function fake() {
   const comments = new Map<string, Comment>();
   const snaps: { id: number; live: number; takenAt: string; path: string }[] = [];
   const objects = new Map<string, number>();
+  const people = new Map<string, unknown>();
   let registered = 0;
   const deps: Deps = {
     random: () => 1,
@@ -34,6 +35,7 @@ function fake() {
         }
         return n;
       },
+      hosts: async (_d, h, key, _s, rows) => { people.set(`${h}|${key}`, rows); },
       recent: async () => ({ comments: comments.size, snapshots: snaps.length }),
       snapshot: async (live, takenAt, path) => {
         if (snaps.some((s) => s.live === live && s.takenAt === takenAt)) return false;
@@ -54,7 +56,7 @@ function fake() {
       remove: async (paths) => paths.forEach((p) => objects.delete(p)),
     },
   };
-  return { deps, devices, comments, snaps, objects };
+  return { deps, devices, comments, snaps, objects, people };
 }
 
 const DEV = "0b9c1d2e-3f40-4152-8637-48596a7b8c9d";
@@ -104,6 +106,24 @@ Deno.test("snapshots: JPEG only, path from the app's local time, duplicates are 
   assertEquals((await handle(shot(Q, new Uint8Array([1, 2, 3, 4])), f.deps)).status, 400);
   assertEquals((await handle(shot(Q.replace("local=2026-12-14/18-00-00", "local=../../x")), f.deps)).status, 400);
   assertEquals((await handle(shot(Q, new Uint8Array(LIMITS.snapshotBytes + 1).fill(0xff)), f.deps)).status, 413);
+});
+
+Deno.test("hosts' times replace the earlier ones; only names and times are taken", async () => {
+  const f = fake();
+  const body = (people: unknown) => ({ handle: "@shop.th", live: { key: "x-abc:1", startedAt: "2026-12-14T10:00:00Z" }, people });
+  const span = { from: "2026-12-14T10:00:00Z", to: "2026-12-14T11:30:00Z" };
+  const p = { key: "a1", name: "อาร์ม", seconds: 5400, spans: [span], photo: "x", vector: [1] };
+  assertEquals((await handle(post("/v1/hosts", body([p])), f.deps)).status, 401);
+  await handle(post("/v1/hello", {}), f.deps);
+  const r = await handle(post("/v1/hosts", body([p, { ...p, key: "unknown", name: "" }])), f.deps);
+  assertEquals(await r.json(), { people: 2 });
+  const iso = { from: "2026-12-14T10:00:00.000Z", to: "2026-12-14T11:30:00.000Z" };
+  assertEquals((f.people.get("shop.th|x-abc:1") as unknown[])[0], { key: "a1", name: "อาร์ม", seconds: 5400, spans: [iso] });
+  await handle(post("/v1/hosts", body([])), f.deps);
+  assertEquals(f.people.get("shop.th|x-abc:1"), []);
+  for (const bad of [null, [{ ...p, key: "../x" }], [p, p], [{ ...p, seconds: -1 }], [{ ...p, seconds: "x" }], [{ ...p, spans: [{ from: "nope", to: "nope" }] }], [null]]) {
+    assertEquals((await handle(post("/v1/hosts", body(bad)), f.deps)).status, 400);
+  }
 });
 
 Deno.test("old snapshots expire from storage and the table", async () => {

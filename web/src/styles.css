@@ -349,6 +349,13 @@ input[type=range] { padding: 0; accent-color: var(--primary); }
 .host-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 16px; align-items: start; }
 .host-row.over { border-color: var(--primary); background: var(--primary-soft); }
 .host-live { margin-top: 2px; }
+.host-pick { margin-top: 24px; overflow-x: auto; }
+.host-on { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin-top: 12px; }
+.host-on label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+.host-hours { margin-top: 10px; overflow-x: auto; }
+.host-hours table { width: 100%; border-collapse: collapse; }
+.host-hours th, .host-hours td { text-align: right; padding: 8px 10px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.host-hours th:first-child, .host-hours td:first-child { text-align: left; }
 a.tab:hover { text-decoration: none; color: var(--text); }
 .hub-list-head { padding: 16px 18px; }
 .hub-list-head h3 { margin: 0 0 2px; }

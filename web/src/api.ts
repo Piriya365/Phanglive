@@ -398,7 +398,8 @@ export interface DesktopBridge {
 export type HostsRequest =
   | { op: 'state'; /** every live, not only the latest */ all: boolean }
   | { op: 'channel'; handle: string; on: boolean }
-  | { op: 'addHost'; name: string; consent: boolean }
+  | { op: 'addHost'; name: string; consent: boolean; /** the channel they are looked for on */ handle: string }
+  | { op: 'hostChannel'; host: string; handle: string; on: boolean }
   | { op: 'removeHost'; host: string }
   | { op: 'addPhoto'; host: string; /** base64 */ jpeg: string }
   | { op: 'removePhoto' | 'photo'; photo: string }
@@ -410,7 +411,7 @@ export interface HostLive {
   handle: string;
   /** What the last look at the video showed, when the live is on now. */
   now?: { t: number; hosts: string[]; unknown: number; black: boolean } | null;
-  /** The hosts' photos changed after this live was looked at. */
+  /** The channel's people or their photos changed after this live was looked at. */
   stale: boolean;
   /** Older lives: snapshots still on this computer (they can be looked at again). */
   pictures: number;
@@ -423,10 +424,14 @@ export interface HostLive {
 
 export interface HostsState {
   channels: string[];
-  hosts: { id: string; name: string; consentAt: string; photos: string[] }[];
+  /** `channels`: lower case, where this person is looked for. */
+  hosts: { id: string; name: string; consentAt: string; photos: string[]; channels: string[] }[];
+  /** Each channel's latest ones. */
   lives: HostLive[];
-  /** There are older lives than these. */
-  more: boolean;
+  /** Channels (lower case) with older lives than these. */
+  more: string[];
+  /** Time on camera (ms) today, in the last 7 days and this month; `handle` in lower case. */
+  hours: { handle: string; host: string; today: number; week: number; month: number }[];
   recheck: { live: string; done: number; total: number; running: boolean; error?: string | null };
   error?: string | null;
 }

@@ -3,7 +3,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.5";
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
-import { type Comment, type Deps, type Files, handle, type Store } from "./api.ts";
+import { type Comment, type Deps, type Files, handle, type Person, type Store } from "./api.ts";
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 3, idle_timeout: 20 });
 const secret = (() => {
@@ -58,6 +58,30 @@ const store: Store = {
       inserted += r.filter((x) => x.fresh).length;
     }
     return inserted;
+  },
+  async hosts(device, handle, key, startedAt, people: Person[]) {
+    await sql.begin(async (tx) => {
+      if (!people.length) {
+        await tx`delete from phanglive.host_times t using phanglive.lives l, phanglive.channels ch
+          where l.id = t.live_id and ch.id = l.channel_id
+            and ch.device_id = ${device} and ch.handle = ${handle} and l.session_key = ${key}`;
+        return;
+      }
+      // Not `live()`: an older live sent again must not look as if it was on just now.
+      await tx`insert into phanglive.channels (device_id, handle) values (${device}, ${handle})
+        on conflict (device_id, handle) do nothing`;
+      const [ch] = await tx`select id from phanglive.channels where device_id = ${device} and handle = ${handle}`;
+      await tx`insert into phanglive.lives (channel_id, session_key, started_at) values (${ch.id}, ${key}, ${startedAt})
+        on conflict (channel_id, session_key) do nothing`;
+      const [lv] = await tx`select id from phanglive.lives where channel_id = ${ch.id} and session_key = ${key} for update`;
+      await tx`delete from phanglive.host_times where live_id = ${lv.id} and not (host_key = any(${people.map((p) => p.key)}))`;
+      for (const p of people) {
+        await tx`insert into phanglive.host_times (live_id, host_key, name, seconds, spans)
+          values (${lv.id}, ${p.key}, ${p.name}, ${p.seconds}, ${tx.json(p.spans)})
+          on conflict (live_id, host_key) do update
+            set name = excluded.name, seconds = excluded.seconds, spans = excluded.spans, updated_at = now()`;
+      }
+    });
   },
   async recent(device) {
     const [r] = await sql`

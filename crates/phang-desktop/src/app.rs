@@ -277,6 +277,7 @@ fn setup(app: &mut tauri::App, selftest: Option<String>) -> Result<(), Box<dyn s
             if let Some(url) = cloud::endpoint() {
                 tauri::async_runtime::spawn(cloud::send_loop(Arc::clone(&shell), url));
                 tauri::async_runtime::spawn(cloud::collect_loop(Arc::clone(&shell)));
+                tauri::async_runtime::spawn(hosts::share_loop(Arc::clone(&shell)));
             }
             tauri::async_runtime::spawn(update::run_loop(handle.clone(), Arc::clone(&shell)));
             tauri::async_runtime::spawn(hub::run_loop(handle, shell));

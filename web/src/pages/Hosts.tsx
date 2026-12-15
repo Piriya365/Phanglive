@@ -62,12 +62,13 @@ const namesOf = (s: HostsState) => new Map(s.hosts.map((h) => [h.id, h.name]));
 export function HostsNow({ s, handle }: { s: HostsState | null; handle: string }) {
   const l = s?.lives.find((x) => x.now && x.handle.toLowerCase() === handle.toLowerCase());
   if (!s || !l) return null;
-  return <div className="small host-live"><b>หน้ากล้อง: {who(l, namesOf(s))}</b> <span className="muted">· จากวิดีโอสด</span></div>;
+  return <div className="small host-live"><b>หน้ากล้อง: {who(l, namesOf(s), s)}</b> <span className="muted">· จากวิดีโอสด</span></div>;
 }
 
 /** Who is on now, the hosts and their photos, minutes per live. */
 export function HostsTab({ tool, hub }: { tool: HostsTool; hub: ReplyHub }) {
   const { s, reload } = tool;
+  const [picked, setPicked] = useState('');
   const [gone, setGone] = useState<{ title: string; text: string; run: () => Promise<unknown> } | null>(null);
   if (!s) return <p className="muted">กำลังโหลด…</p>;
   const run = async (r: HostsRequest, ok?: string) => {
@@ -78,6 +79,20 @@ export function HostsTab({ tool, hub }: { tool: HostsTool; hub: ReplyHub }) {
   const now = s.lives.filter((l) => l.now);
   const looked = new Set(hub.monitor.map((m) => m.handle.toLowerCase()));
   const idle = s.channels.filter((c) => !looked.has(c));
+  // Every channel with something to show, in the order of the channel list.
+  const all = [...new Set([...hub.monitor.map((m) => m.handle.toLowerCase()).filter((h) => s.channels.includes(h)), ...s.channels, ...s.hosts.flatMap((h) => h.channels), ...s.lives.map((l) => l.handle.toLowerCase())])];
+  const on = all.includes(picked) ? picked : (now[0]?.handle.toLowerCase() ?? all[0] ?? '');
+  const here = s.hosts.filter((h) => h.channels.includes(on));
+  const nowhere = s.hosts.filter((h) => !h.channels.length);
+  const lives = s.lives.filter((l) => l.handle.toLowerCase() === on);
+  const hours = s.hours.filter((x) => x.handle === on);
+  const choices = [...new Set([...all, ...hub.monitor.map((m) => m.handle.toLowerCase())])].filter(Boolean);
+  const row = (h: Host) => (
+    <HostRow key={h.id} host={h} reload={reload} choices={choices}
+      onChannel={(handle, to) => run({ op: 'hostChannel', host: h.id, handle, on: to }, to ? `จับหน้า ${h.name} ใน @${handle} แล้ว` : `ไม่จับหน้า ${h.name} ใน @${handle} แล้ว`)}
+      onRemove={() => setGone({ title: `ลบ ${h.name}`, text: 'ลบรูป ข้อมูลใบหน้า และเวลาของคนนี้ออกจากทุกไลฟ์ ทั้งในเครื่องนี้และบน Supabase กู้คืนไม่ได้', run: () => run({ op: 'removeHost', host: h.id }, `ลบ ${h.name} แล้ว`) })}
+      onRemovePhoto={(p) => run({ op: 'removePhoto', photo: p })} />
+  );
   const manage = <a href="#/replies">จัดการช่อง</a>;
   return (
     <>
@@ -85,7 +100,7 @@ export function HostsTab({ tool, hub }: { tool: HostsTool; hub: ReplyHub }) {
         {now.map((l) => (
           <div key={l.live} className="row gap wrap">
             <Badge tone="live">● @{l.handle}</Badge>
-            <b className="host-who">{who(l, names)}</b>
+            <b className="host-who">{who(l, names, s)}</b>
             <span className="muted small">เริ่ม {clock(l.summary.start)} น. · ดูจากวิดีโอสดทุก 3 วินาที</span>
           </div>
         ))}
@@ -96,67 +111,91 @@ export function HostsTab({ tool, hub }: { tool: HostsTool; hub: ReplyHub }) {
         {s.error ? <div className="form-error">จับหน้าไม่ได้: {s.error}</div> : null}
       </section>
 
-      <h2 className="host-h2">รายชื่อคนไลฟ์</h2>
-      <p className="muted small host-sub">ใส่รูปได้คนละ 10 รูป เลือกที่ฉาก แสง และมุมหน้าต่างกัน · ลากรูปมาวางที่ชื่อคนได้เลย</p>
+      {all.length > 1 ? (
+        <div className="host-pick">
+          <span className="seg">{all.map((c) => <button key={c} className={c === on ? 'on' : ''} aria-pressed={c === on} onClick={() => setPicked(c)}>@{c}</button>)}</span>
+        </div>
+      ) : null}
+
+      {on ? <>
+      <h2 className="host-h2">คนไลฟ์ของ @{on}</h2>
+      <p className="muted small host-sub">ช่องนี้จะจับเฉพาะคนในรายชื่อนี้ · ใส่รูปได้คนละ 10 รูป เลือกที่ฉาก แสง และมุมหน้าต่างกัน · ลากรูปมาวางที่ชื่อคนได้เลย</p>
       <div className="host-grid">
-        {s.hosts.map((h) => (
-          <HostRow key={h.id} host={h} reload={reload}
-            onRemove={() => setGone({ title: `ลบ ${h.name}`, text: 'ลบรูป ข้อมูลใบหน้า และเวลาที่จับไว้ของคนนี้ออกจากทุกไลฟ์ กู้คืนไม่ได้', run: () => run({ op: 'removeHost', host: h.id }, `ลบ ${h.name} แล้ว`) })}
-            onRemovePhoto={(p) => run({ op: 'removePhoto', photo: p })} />
-        ))}
-        <AddHost onDone={reload} />
+        {here.map(row)}
+        <AddHost key={on} handle={on} onDone={reload} />
       </div>
+
+      <h2 className="host-h2">ชั่วโมงรวม</h2>
+      {hours.length === 0 ? <p className="muted small host-sub">ยังไม่มีเวลาของคนในรายชื่อ</p> : (
+        <section className="card host-hours">
+          <table>
+            <thead><tr><th>ชื่อ</th><th>วันนี้</th><th>7 วันล่าสุด</th><th>เดือนนี้</th></tr></thead>
+            <tbody>{hours.map((x) => <tr key={x.host}><td>{names.get(x.host) ?? '?'}</td>{[x.today, x.week, x.month].map((ms, i) => <td key={i}>{ms ? minutes(ms) : '–'}</td>)}</tr>)}</tbody>
+          </table>
+        </section>
+      )}
 
       <h2 className="host-h2">เวลาในแต่ละไลฟ์</h2>
       <p className="muted small host-sub">ดูจากวิดีโอสดทุก 3 วินาทีแล้วทิ้งทันที ไม่เก็บภาพ · หน้าถูกบังไม่เกิน 2 นาทียังนับต่อเนื่อง · ถ้าใช้คิดเงินหรือเวลางาน ควรมีคนตรวจซ้ำ</p>
       <div className="col gap">
-        {s.lives.length === 0
+        {lives.length === 0
           ? <section className="card muted">ยังไม่มีข้อมูล จะเริ่มเมื่อช่องที่เปิดไว้ขึ้นไลฟ์</section>
-          : s.lives.map((l) => (
+          : lives.map((l) => (
             <LiveRow key={l.live} l={l} s={s} names={names}
               onCheck={() => run({ op: 'recheck', live: l.live })}
-              onRemove={() => setGone({ title: 'ลบผลของไลฟ์นี้', text: 'ลบเฉพาะเวลาที่จับไว้ ภาพหน้าไลฟ์ไม่ถูกลบ', run: () => run({ op: 'removeLive', live: l.live }, 'ลบแล้ว') })} />
+              onRemove={() => setGone({ title: 'ลบผลของไลฟ์นี้', text: 'ลบเวลาที่จับไว้ ทั้งในเครื่องนี้และบน Supabase · ภาพหน้าไลฟ์ไม่ถูกลบ', run: () => run({ op: 'removeLive', live: l.live }, 'ลบแล้ว') })} />
           ))}
-        {!tool.all && s.more ? <div><button className="btn" onClick={tool.showAll}>ดูไลฟ์ก่อนหน้า</button></div> : null}
+        {!tool.all && s.more.includes(on) ? <div><button className="btn" onClick={tool.showAll}>ดูไลฟ์ก่อนหน้า</button></div> : null}
       </div>
-      <p className="muted small" style={{ marginTop: 20 }}>รูปที่เพิ่ม ข้อมูลใบหน้า และเวลาที่จับได้อยู่ในเครื่องนี้เท่านั้น · การจับหน้าไม่เกี่ยวกับ <a href="#/replies/captures">ถ่ายภาพหน้าไลฟ์</a> ซึ่งเปิดปิดแยกกัน · คนที่ไม่อยู่ในรายชื่อจะถูกนับแค่จำนวน</p>
+      </> : null}
+
+      {nowhere.length ? <>
+        <h2 className="host-h2">ยังไม่ได้เลือกช่อง</h2>
+        <p className="muted small host-sub">คนเหล่านี้ยังไม่ถูกจับหน้า เลือกช่องให้ก่อน</p>
+        <div className="host-grid">{nowhere.map(row)}</div>
+      </> : null}
+      <p className="muted small" style={{ marginTop: 20 }}>รูปที่เพิ่มและข้อมูลใบหน้าอยู่ในเครื่องนี้เท่านั้น · ส่งขึ้น Supabase เฉพาะชื่อกับเวลา · การจับหน้าไม่เกี่ยวกับ <a href="#/replies/captures">ถ่ายภาพหน้าไลฟ์</a> ซึ่งเปิดปิดแยกกัน · คนที่ไม่อยู่ในรายชื่อจะถูกนับแค่จำนวน</p>
       {gone ? <Confirm title={gone.title} text={gone.text} confirmLabel="ลบ" danger onConfirm={async () => { await gone.run(); }} onClose={() => setGone(null)} /> : null}
     </>
   );
 }
 
-function who(l: HostLive, names: Map<string, string>) {
+type Host = HostsState['hosts'][number];
+
+function who(l: HostLive, names: Map<string, string>, s: HostsState) {
   const f = l.now!;
   if (f.black) return 'วิดีโอยังไม่เล่น';
+  const listed = s.hosts.some((h) => h.photos.length && h.channels.includes(l.handle.toLowerCase()));
+  if (!listed && f.unknown) return `มีคนหน้ากล้อง ${f.unknown} คน (ช่องนี้ยังไม่มีรายชื่อพร้อมรูป)`;
   const ms = new Map(l.summary.people.map((p) => [p.id, p.ms]));
   const list = [...f.hosts.map((h) => `${names.get(h) ?? '?'} (${minutes(ms.get(h) ?? 0)})`), ...(f.unknown ? [`ไม่รู้จัก ${f.unknown} คน`] : [])];
   return list.join(', ') || 'ไม่เห็นหน้าใครตอนนี้';
 }
 
-function AddHost({ onDone }: { onDone: () => Promise<void> | void }) {
+function AddHost({ handle, onDone }: { handle: string; onDone: () => Promise<void> | void }) {
   const [name, setName] = useState('');
   const [ok, setOk] = useState(false);
   return (
     <form className="card host-add" onSubmit={async (e) => {
       e.preventDefault();
-      try { await ask({ op: 'addHost', name, consent: ok }); setName(''); setOk(false); } catch (x) { toast(errMsg(x), 'error'); }
+      try { await ask({ op: 'addHost', name, consent: ok, handle }); setName(''); setOk(false); } catch (x) { toast(errMsg(x), 'error'); }
       await onDone();
     }}>
-      <b>เพิ่มคนใหม่</b>
+      <b>เพิ่มคนใน @{handle}</b>
       <div className="row gap" style={{ marginTop: 10 }}>
         <input value={name} maxLength={60} onChange={(e) => setName(e.target.value)} placeholder="ชื่อคนไลฟ์" aria-label="ชื่อคนไลฟ์" />
         <button className="btn primary" disabled={!name.trim() || !ok}>เพิ่มคน</button>
       </div>
       <label className="switch-row toggle-line">
         <input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} />
-        <span>เจ้าของใบหน้ายินยอมให้ใช้รูปเพื่อจับเวลาไลฟ์แล้ว</span>
+        <span>เจ้าของใบหน้ายินยอมให้ใช้รูปเพื่อจับเวลาไลฟ์ และให้เก็บชื่อกับเวลาบน Supabase แล้ว</span>
       </label>
     </form>
   );
 }
 
-function HostRow({ host, reload, onRemove, onRemovePhoto }: {
-  host: HostsState['hosts'][number]; reload: () => Promise<void> | void; onRemove: () => void; onRemovePhoto: (id: string) => void;
+function HostRow({ host, choices, reload, onChannel, onRemove, onRemovePhoto }: {
+  host: Host; choices: string[]; reload: () => Promise<void> | void; onChannel: (handle: string, on: boolean) => void; onRemove: () => void; onRemovePhoto: (id: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState(false);
@@ -190,6 +229,12 @@ function HostRow({ host, reload, onRemove, onRemovePhoto }: {
           {busy ? 'กำลังเพิ่ม…' : '+ เพิ่มรูป'}
         </label> : null}
       </div>
+      {choices.length > 1 || !host.channels.length ? (
+        <div className="host-on small">
+          <span className="muted">จับในช่อง</span>
+          {choices.map((c) => <label key={c}><input type="checkbox" checked={host.channels.includes(c)} onChange={(e) => onChannel(c, e.target.checked)} /> @{c}</label>)}
+        </div>
+      ) : null}
       {notes.map((n) => <div key={n} className="form-error small">{n}</div>)}
     </div>
   );

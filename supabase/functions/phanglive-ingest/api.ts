@@ -8,6 +8,8 @@
 //
 //   POST /v1/hello                       {platform, appVersion}            → {device, registered}
 //   POST /v1/comments                    {handle, live:{key, startedAt}, comments:[…]} → {inserted}
+//   POST /v1/hosts                       {handle, live:{key, startedAt}, people:[{key, name, seconds, spans:[{from,to}]}]}
+//        everyone's time so far in this live; replaces what was there       → {people}
 //   PUT  /v1/snapshot?handle=&live=&startedAt=&takenAt=&local=YYYY-MM-DD/HH-MM-SS&video=1|0
 //        body: the JPEG                                                    → {path, duplicate}
 
@@ -21,6 +23,14 @@ export interface Comment {
   status: string;
 }
 
+/** One person's time on camera in a live (key `unknown`: everybody not on the list). */
+export interface Person {
+  key: string;
+  name: string;
+  seconds: number;
+  spans: { from: string; to: string }[];
+}
+
 export interface Store {
   /** The device's stored secret hash, or null when it is new. */
   deviceHash(id: string): Promise<string | null>;
@@ -31,6 +41,8 @@ export interface Store {
   live(device: string, handle: string, key: string, startedAt: string | null): Promise<number>;
   /** Inserts comments, skipping ones already there; how many were new. */
   comments(live: number, rows: Comment[]): Promise<number>;
+  /** Puts these people in the place of the live's earlier ones; nobody = removes them. */
+  hosts(device: string, handle: string, key: string, startedAt: string | null, people: Person[]): Promise<void>;
   /** Comments / snapshots this device sent in the last minute. */
   recent(device: string): Promise<{ comments: number; snapshots: number }>;
   /** Records a snapshot; false when it was already there. */
@@ -54,6 +66,8 @@ export const LIMITS = {
   snapshotsPerMinute: 30,
   snapshotBytes: 2 * 1024 * 1024,
   bodyBytes: 4 * 1024 * 1024,
+  peoplePerLive: 60,
+  spansPerPerson: 1000,
   keepSnapshotDays: 90,
 };
 
@@ -141,6 +155,22 @@ export function parseComments(v: unknown): Comment[] {
   });
 }
 
+export function parsePeople(v: unknown): Person[] {
+  if (!Array.isArray(v) || v.length > LIMITS.peoplePerLive) throw new ApiError(400, "bad_field", `people must be a list of at most ${LIMITS.peoplePerLive}`);
+  const keys = new Set<string>();
+  return v.map((p, i) => {
+    const o = (p ?? {}) as Record<string, unknown>;
+    const key = str(o.key, `people[${i}].key`, 65);
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(key) || keys.has(key)) throw new ApiError(400, "bad_field", `people[${i}].key is not valid`);
+    keys.add(key);
+    const seconds = Number(o.seconds);
+    if (!Number.isInteger(seconds) || seconds < 0 || seconds > 31 * 86400) throw new ApiError(400, "bad_field", `people[${i}].seconds is not valid`);
+    if (!Array.isArray(o.spans) || o.spans.length > LIMITS.spansPerPerson) throw new ApiError(400, "bad_field", `people[${i}].spans must be a list of at most ${LIMITS.spansPerPerson}`);
+    const spans = o.spans.map((s) => ({ from: date(s?.from, "from", true)!, to: date(s?.to, "to", true)! }));
+    return { key, name: str(o.name, `people[${i}].name`, 120), seconds, spans };
+  });
+}
+
 export async function handle(req: Request, deps: Deps): Promise<Response> {
   try {
     return await route(req, deps);
@@ -192,6 +222,16 @@ async function route(req: Request, deps: Deps): Promise<Response> {
     const inserted = rows.length ? await store.comments(liveId, rows) : 0;
     await store.seen(id, null, null);
     return json({ inserted, received: rows.length });
+  }
+
+  if (path === "/v1/hosts" && m === "POST") {
+    const b = await jsonBody(req);
+    const id = await device(req, store, null);
+    const live = (b.live ?? {}) as Record<string, unknown>;
+    const people = parsePeople(b.people);
+    await store.hosts(id, handleOf(b.handle), liveKeyOf(live.key), date(live.startedAt, "live.startedAt", false), people);
+    await store.seen(id, null, null);
+    return json({ people: people.length });
   }
 
   if (path === "/v1/snapshot" && m === "PUT") {

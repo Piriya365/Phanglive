@@ -8,6 +8,7 @@
 | `channels` | ช่อง TikTok (@ไอดี) ของแต่ละเครื่อง |
 | `lives` | ไลฟ์แต่ละรอบ (`session_key`: ไลฟ์ที่เปิดจากแอป = session id · ช่องที่เพิ่มด้วย @ไอดี = `x-…:<room id ของ TikTok>` 1 แถวต่อ 1 รอบไลฟ์ ตั้งแต่รุ่น 0.3.1 · รุ่น 0.3.0 รวมทุกรอบของช่องไว้ใน `x-…` แถวเดียว) |
 | `comments` | คอมเมนต์: เวลา (`commented_at`), ชื่อ, @ไอดี, ข้อความ, ประเภท, สถานะ |
+| `host_times` | เวลาหน้ากล้องของแต่ละคนในแต่ละไลฟ์: ชื่อ, วินาที, ช่วงเวลา (`unknown` = คนที่ไม่อยู่ในรายชื่อรวมกัน) ไม่มีรูปหรือข้อมูลใบหน้า · อ่านง่ายๆ ที่ view `host_hours` |
 | `snapshots` | ภาพ: เวลาถ่าย, ที่อยู่ไฟล์ใน bucket (`<device>/@<ช่อง>/<วันที่>/<เวลา>.jpg`), มีวิดีโอไหม |
 
 - แอปเขียนผ่าน Edge Function `phanglive-ingest` เท่านั้น (ตาราง/bucket ไม่มี policy: anon/authenticated อ่านเขียนไม่ได้) ดูข้อมูลได้ใน Supabase Dashboard
@@ -28,4 +29,13 @@ join phanglive.lives l on l.id = c.live_id
 join phanglive.channels ch on ch.id = l.channel_id
 where ch.handle = 'ชื่อช่อง'
 order by c.commented_at;
+```
+
+ชั่วโมงไลฟ์รวมรายคนของเดือนนี้ (ถ้าสองเครื่องจับไลฟ์เดียวกัน จะมีสองชุด ให้เลือกเครื่องเดียว):
+
+```sql
+select handle, name, round(sum(seconds) / 3600.0, 2) as hours
+from phanglive.host_hours
+where known and live_started_at >= date_trunc('month', now() at time zone 'Asia/Bangkok') at time zone 'Asia/Bangkok'
+group by handle, name order by hours desc;
 ```
