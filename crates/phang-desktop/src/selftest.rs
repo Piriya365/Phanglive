@@ -828,5 +828,18 @@ async fn mse_check(w: &tauri::WebviewWindow) -> Result<(), String> {
     check(
         playing.is_ok() && lum >= 4,
         "an MSE video in a covered ghost window gives black frames",
-    )
+    )?;
+    // What the faces are looked for in: the video's own picture.
+    let grab = wait_for(w.as_ref(), scripts::FACE_FRAME_JS, Duration::from_secs(5)).await?;
+    let jpeg = grab["jpeg"].as_str().unwrap_or("");
+    let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, jpeg)
+        .map_err(|e| e.to_string())?;
+    let pic = phang_faces::Picture::from_jpeg(&bytes)?;
+    println!(
+        "SELFTEST face frame: {}x{}, {} bytes",
+        pic.w,
+        pic.h,
+        bytes.len()
+    );
+    check(!pic.is_black(), "the face frame is black")
 }

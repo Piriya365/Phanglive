@@ -40,7 +40,7 @@ export interface HostsTool {
 /** Null outside the app. */
 export function useHosts(): HostsTool | null {
   const [all, setAll] = useState(false);
-  const { data: s, reload } = usePoll<HostsState | null>(async () => (desktop()?.hosts ? ask<HostsState>({ op: 'state', all }) : null), 5000, [all]);
+  const { data: s, reload } = usePoll<HostsState | null>(async () => (desktop()?.hosts ? ask<HostsState>({ op: 'state', all }) : null), 3000, [all]);
   if (!desktop()?.hosts) return null;
   return {
     s, reload, all,
@@ -49,7 +49,7 @@ export function useHosts(): HostsTool | null {
     setOn: async (handle, on, quiet) => {
       try {
         await ask({ op: 'channel', handle, on });
-        if (!quiet) toast(on ? `เริ่มจับหน้า @${handle} ตั้งแต่ภาพถัดไป` : `หยุดจับหน้า @${handle} แล้ว`);
+        if (!quiet) toast(on ? `เริ่มจับหน้า @${handle} แล้ว` : `หยุดจับหน้า @${handle} แล้ว`);
       } catch (e) { toast(errMsg(e), 'error'); }
       await reload();
     },
@@ -62,15 +62,13 @@ const namesOf = (s: HostsState) => new Map(s.hosts.map((h) => [h.id, h.name]));
 export function HostsNow({ s, handle }: { s: HostsState | null; handle: string }) {
   const l = s?.lives.find((x) => x.now && x.handle.toLowerCase() === handle.toLowerCase());
   if (!s || !l) return null;
-  return <div className="small host-live"><b>หน้ากล้อง: {who(l, namesOf(s))}</b> <span className="muted">· ภาพล่าสุด {clock(l.now!.t)} น.</span></div>;
+  return <div className="small host-live"><b>หน้ากล้อง: {who(l, namesOf(s))}</b> <span className="muted">· จากวิดีโอสด</span></div>;
 }
 
 /** Who is on now, the hosts and their photos, minutes per live. */
 export function HostsTab({ tool, hub }: { tool: HostsTool; hub: ReplyHub }) {
   const { s, reload } = tool;
   const [gone, setGone] = useState<{ title: string; text: string; run: () => Promise<unknown> } | null>(null);
-  const [capturing, setCapturing] = useState(true);
-  useEffect(() => { desktop()?.captureSettings?.().then((c) => setCapturing(c.enabled)).catch(() => {}); }, [s]);
   if (!s) return <p className="muted">กำลังโหลด…</p>;
   const run = async (r: HostsRequest, ok?: string) => {
     try { await ask(r); if (ok) toast(ok); } catch (e) { toast(errMsg(e), 'error'); }
@@ -88,15 +86,14 @@ export function HostsTab({ tool, hub }: { tool: HostsTool; hub: ReplyHub }) {
           <div key={l.live} className="row gap wrap">
             <Badge tone="live">● @{l.handle}</Badge>
             <b className="host-who">{who(l, names)}</b>
-            <span className="muted small">เริ่ม {clock(l.summary.start)} น. · ภาพล่าสุด {clock(l.now!.t)} น.</span>
+            <span className="muted small">เริ่ม {clock(l.summary.start)} น. · ดูจากวิดีโอสดทุก 3 วินาที</span>
           </div>
         ))}
         {s.channels.length === 0 ? <div><b>ยังไม่ได้เปิดจับหน้าให้ช่องไหน</b><span className="muted block">ติ๊ก “จับหน้าคนไลฟ์” ที่ช่องของคุณก่อน · {manage}</span></div>
           : now.length === 0 ? <div><b>ตอนนี้ยังไม่มีไลฟ์ที่จับอยู่</b><span className="muted block">เริ่มเองเมื่อ {s.channels.map((c) => '@' + c).join(', ')} ขึ้นไลฟ์ · {manage}</span></div> : null}
         {!hub.enabled && s.channels.length ? <div className="host-stale">ผู้ช่วยไลฟ์ปิดอยู่ กด “เปิดใช้” มุมขวาบนก่อน</div> : null}
-        {!capturing && s.channels.length ? <div className="host-stale">ปิดถ่ายภาพอยู่ จึงยังจับหน้าไม่ได้ · <a href="#/replies/captures">เปิดถ่ายภาพ</a></div> : null}
         {idle.length ? <div className="host-stale">ยังไม่ได้ติ๊ก “เข้าไลฟ์ช่องนี้” ให้ {idle.map((c) => '@' + c).join(', ')} จึงยังไม่จับหน้า · {manage}</div> : null}
-        {s.error ? <div className="form-error">ตรวจภาพล่าสุดไม่ได้: {s.error}</div> : null}
+        {s.error ? <div className="form-error">จับหน้าไม่ได้: {s.error}</div> : null}
       </section>
 
       <h2 className="host-h2">รายชื่อคนไลฟ์</h2>
@@ -111,7 +108,7 @@ export function HostsTab({ tool, hub }: { tool: HostsTool; hub: ReplyHub }) {
       </div>
 
       <h2 className="host-h2">เวลาในแต่ละไลฟ์</h2>
-      <p className="muted small host-sub">นับจากภาพที่ถ่ายเป็นรอบ คลาดเคลื่อนได้ราว 1–2 รอบต่อช่วง · หน้าถูกบังไม่เกิน 2 นาทียังนับต่อเนื่อง · ถ้าใช้คิดเงินหรือเวลางาน ควรมีคนตรวจซ้ำ</p>
+      <p className="muted small host-sub">ดูจากวิดีโอสดทุก 3 วินาทีแล้วทิ้งทันที ไม่เก็บภาพ · หน้าถูกบังไม่เกิน 2 นาทียังนับต่อเนื่อง · ถ้าใช้คิดเงินหรือเวลางาน ควรมีคนตรวจซ้ำ</p>
       <div className="col gap">
         {s.lives.length === 0
           ? <section className="card muted">ยังไม่มีข้อมูล จะเริ่มเมื่อช่องที่เปิดไว้ขึ้นไลฟ์</section>
@@ -122,7 +119,7 @@ export function HostsTab({ tool, hub }: { tool: HostsTool; hub: ReplyHub }) {
           ))}
         {!tool.all && s.more ? <div><button className="btn" onClick={tool.showAll}>ดูไลฟ์ก่อนหน้า</button></div> : null}
       </div>
-      <p className="muted small" style={{ marginTop: 20 }}>รูปที่เพิ่ม ข้อมูลใบหน้า และเวลาที่จับได้อยู่ในเครื่องนี้เท่านั้น (ภาพหน้าไลฟ์ยังส่งขึ้นเซิร์ฟเวอร์ตามปกติ) · คนที่ไม่อยู่ในรายชื่อจะถูกนับแค่จำนวน</p>
+      <p className="muted small" style={{ marginTop: 20 }}>รูปที่เพิ่ม ข้อมูลใบหน้า และเวลาที่จับได้อยู่ในเครื่องนี้เท่านั้น · การจับหน้าไม่เกี่ยวกับ <a href="#/replies/captures">ถ่ายภาพหน้าไลฟ์</a> ซึ่งเปิดปิดแยกกัน · คนที่ไม่อยู่ในรายชื่อจะถูกนับแค่จำนวน</p>
       {gone ? <Confirm title={gone.title} text={gone.text} confirmLabel="ลบ" danger onConfirm={async () => { await gone.run(); }} onClose={() => setGone(null)} /> : null}
     </>
   );
@@ -130,10 +127,10 @@ export function HostsTab({ tool, hub }: { tool: HostsTool; hub: ReplyHub }) {
 
 function who(l: HostLive, names: Map<string, string>) {
   const f = l.now!;
-  if (f.black) return 'ภาพล่าสุดไม่มีวิดีโอ';
+  if (f.black) return 'วิดีโอยังไม่เล่น';
   const ms = new Map(l.summary.people.map((p) => [p.id, p.ms]));
   const list = [...f.hosts.map((h) => `${names.get(h) ?? '?'} (${minutes(ms.get(h) ?? 0)})`), ...(f.unknown ? [`ไม่รู้จัก ${f.unknown} คน`] : [])];
-  return list.join(', ') || 'ไม่เห็นหน้าใครในภาพล่าสุด';
+  return list.join(', ') || 'ไม่เห็นหน้าใครตอนนี้';
 }
 
 function AddHost({ onDone }: { onDone: () => Promise<void> | void }) {
@@ -222,7 +219,7 @@ function LiveRow({ l, s, names, onCheck, onRemove }: { l: HostLive; s: HostsStat
   const bar = (spans: [number, number][]) => spans.map(([a, b]) => (
     <i key={a} style={{ left: `${((a - m.start) / len) * 100}%`, width: `${((b - a) / len) * 100}%` }} title={`${clock(a)}–${clock(b)}`} />
   ));
-  const odd = [m.black && `ไม่มีวิดีโอ ${m.black} ภาพ`, m.noFace && `ไม่เห็นหน้า ${m.noFace} ภาพ`].filter(Boolean).join(' · ');
+  const odd = [m.black && `ไม่มีวิดีโอ ${m.black} ครั้ง`, m.noFace && `ไม่เห็นหน้า ${m.noFace} ครั้ง`].filter(Boolean).join(' · ');
   return (
     <section className="card">
       <div className="row between wrap gap">
@@ -232,7 +229,7 @@ function LiveRow({ l, s, names, onCheck, onRemove }: { l: HostLive; s: HostsStat
           <button className="btn ghost small" onClick={onRemove} aria-label="ลบผลของไลฟ์นี้">{Icon.trash}</button>
         </span>
       </div>
-      {l.stale && !r?.running ? <p className="small host-stale">{l.pictures > 0 ? 'รายชื่อหรือรูปเปลี่ยนหลังไลฟ์นี้ กด “ตรวจใหม่” เพื่อใช้รายชื่อปัจจุบัน' : 'รายชื่อหรือรูปเปลี่ยนหลังไลฟ์นี้ แต่ไม่มีภาพเก็บไว้ในเครื่อง จึงตรวจใหม่ไม่ได้'}</p> : null}
+      {l.stale && !r?.running ? <p className="small host-stale">{l.pictures > 0 ? 'รายชื่อหรือรูปเปลี่ยนหลังไลฟ์นี้ กด “ตรวจใหม่” เพื่อใช้รายชื่อปัจจุบัน' : 'รายชื่อหรือรูปเปลี่ยนหลังไลฟ์นี้เริ่ม เวลาก่อนเปลี่ยนแก้ย้อนหลังไม่ได้ เพราะไม่ได้เก็บภาพไว้'}</p> : null}
       {r?.error ? <p className="form-error small">{r.error}</p> : null}
       {m.people.map((p) => (
         <div key={p.id} className="host-time"><span className="truncate">{names.get(p.id) ?? '?'}</span><span className="host-track">{bar(p.spans)}</span><b>{minutes(p.ms)}</b></div>
@@ -240,7 +237,7 @@ function LiveRow({ l, s, names, onCheck, onRemove }: { l: HostLive; s: HostsStat
       {m.unknownMs > 0 ? (
         <div className="host-time unknown"><span className="truncate">ไม่รู้จัก{m.unknownMost > 1 ? ` ${m.unknownMost} คน` : ''}</span><span className="host-track">{bar(m.unknownSpans)}</span><b>{minutes(m.unknownMs)}</b></div>
       ) : null}
-      <p className="muted small" style={{ margin: '8px 0 0' }}>ตรวจ {m.snapshots} ภาพ · {clock(m.start)}–{clock(m.end)} น.{odd ? ` · ${odd}` : ''}</p>
+      <p className="muted small" style={{ margin: '8px 0 0' }}>ตรวจ {m.snapshots.toLocaleString('th-TH')} ครั้ง · {clock(m.start)}–{clock(m.end)} น.{odd ? ` · ${odd}` : ''}</p>
     </section>
   );
 }

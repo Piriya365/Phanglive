@@ -1,38 +1,51 @@
-//! Who is on camera (an option of the "ผู้ช่วยไลฟ์" page): the hosts the seller enrolled are looked for in each live
-//! snapshot, to tell who is on now and how long each was on.
+//! Who is on camera (an option of the "ผู้ช่วยไลฟ์" page): the hosts the seller enrolled are looked
+//! for in the live video every few seconds, to tell who is on now and how long each was on.
+//!
+//! The picture looked at comes straight from the page's video, stays in memory and is dropped
+//! right after; the snapshots (`capture.rs`) have nothing to do with it and may be off. Lives from
+//! before that were looked at through their snapshots: those still kept can be looked at again.
 //!
 //! Off until the seller switches it on for a channel. Everything stays in `<data>/hosts` on this
 //! computer; nothing here is sent to the cloud:
 //! - `book.json`: channels it is on for; hosts with their consent and their photos' face vectors
 //! - `photos/<id>.jpg`: the photos
-//! - `lives/<name>.jsonl`: one line about the live, then one per snapshot: which hosts, and how
-//!   many faces of nobody enrolled (only the number, nothing about the face)
+//! - `lives/<name>.jsonl`: one line about the live, then one for each time what is seen changes:
+//!   which hosts, and how many faces of nobody enrolled (only the number, nothing about the face)
 
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
-use phang_faces::presence::{Frame, Summary, summary};
+use phang_faces::presence::{Frame, Steady, Summary, summary};
 use phang_faces::{Engine, Picture, SAME, Vector, alike, match_hosts};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tauri::WebviewWindow;
 
 use crate::app::{Shell, lock};
 use crate::ids;
-use crate::onair::LiveRef;
+use crate::onair::{LiveRef, PageVideo};
+use crate::scripts;
 
 pub const DIR: &str = "hosts";
-/// Faces smaller than this in a snapshot are not looked at (pixels).
-const SMALLEST: f32 = 40.0;
+/// How often the live video is looked at (a look takes about a quarter of a second).
+const EVERY: Duration = Duration::from_secs(3);
+/// On a slow computer, or with many lives: rest this many times as long as a look took.
+const REST: u32 = 4;
+/// Looks further apart (ms) than this are not one line.
+const TOGETHER: i64 = 30_000;
+/// Faces smaller than this share of the picture's shorter side are not looked at.
+const SMALLEST: f32 = 0.078;
 /// The same for a host's photo, which should be a good one.
 const SMALLEST_PHOTO: f32 = 70.0;
 const MAX_PHOTO: usize = 6 * 1024 * 1024;
 const MAX_PHOTOS: usize = 10;
 const MAX_HOSTS: usize = 50;
-/// How old (ms) the last snapshot may be for "on camera now", on top of the capture interval.
-const NOW: i64 = 90_000;
+/// How old (ms) the last look may be for "on camera now".
+const NOW: i64 = 30_000;
 
 /// The live video's place in the snapshot, as shares: x, y, width, height.
 pub type Area = (f64, f64, f64, f64);
@@ -71,7 +84,7 @@ struct Head {
     version: u64,
 }
 
-/// One snapshot's line.
+/// One line: looks that showed the same, or one snapshot (older lives).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Line {
     #[serde(flatten)]
@@ -115,9 +128,29 @@ pub struct Hosts {
     book: Mutex<Book>,
     /// Held while a live's file is written.
     files: Mutex<()>,
+    /// The last line written of the live on now, by file, to take more looks in.
+    tails: Mutex<std::collections::HashMap<PathBuf, Tail>>,
+    /// One look at a time, however many lives are on.
+    looking: Mutex<()>,
     recheck: Mutex<Recheck>,
     /// The last error of a check (shown in the page).
     error: Mutex<Option<String>>,
+}
+
+struct Tail {
+    /// Where the line starts, and where the file ended after it: another length means that the
+    /// file was written by something else since.
+    start: u64,
+    end: u64,
+    frame: Frame,
+}
+
+/// What `FACE_FRAME_JS` gives: the live video's picture now.
+#[derive(Deserialize)]
+struct Grab {
+    #[serde(flatten)]
+    video: PageVideo,
+    jpeg: String,
 }
 
 fn now_ms() -> i64 {
@@ -170,6 +203,8 @@ impl Hosts {
             engine: OnceLock::new(),
             book: Mutex::new(book),
             files: Mutex::new(()),
+            tails: Mutex::default(),
+            looking: Mutex::new(()),
             recheck: Mutex::new(Recheck::default()),
             error: Mutex::new(None),
         }
@@ -230,7 +265,7 @@ impl Hosts {
         let found = if black {
             Vec::new()
         } else {
-            engine.detect(&pic, SMALLEST)?
+            engine.detect(&pic, SMALLEST * pic.w.min(pic.h) as f32)?
         };
         let known: Vec<(&str, &[f32])> = book
             .hosts
@@ -257,62 +292,100 @@ impl Hosts {
             unknown: (found.len() - hosts.len()) as u32,
             hosts,
             black,
+            ..Frame::default()
         })
     }
 
-    /// Looks at a snapshot just taken and writes down who is in it. `area` is where the live video
-    /// is (`None`: no video in the picture). Blocking.
-    pub fn record(
+    /// One look at the live video (`None`: no video plays now). Blocking.
+    fn look_now(&self, jpeg: Option<&[u8]>) -> Result<(Frame, u64), String> {
+        let _one = lock(&self.looking);
+        let t = now_ms();
+        let book = lock(&self.book).clone();
+        let whole = (0.0, 0.0, 1.0, 1.0);
+        let frame = match jpeg {
+            Some(j) => self.look(&book, j, Some(whole), t)?,
+            None => Frame {
+                t,
+                black: true,
+                ..Frame::default()
+            },
+        };
+        Ok((frame, book.version))
+    }
+
+    /// Writes down what a look showed; `version` is the book's when it was looked at.
+    fn record(
         &self,
         handle: &str,
         live: &LiveRef,
-        jpeg: &[u8],
-        area: Option<Area>,
-        file: Option<PathBuf>,
-    ) {
-        if !self.on_for(handle) {
-            return;
+        mut frame: Frame,
+        version: u64,
+    ) -> Result<(), String> {
+        let _held = lock(&self.files);
+        // Someone removed while this was being looked at stays removed.
+        let seen = frame.hosts.len();
+        frame
+            .hosts
+            .retain(|id| lock(&self.book).hosts.iter().any(|h| h.id == *id));
+        frame.unknown += (seen - frame.hosts.len()) as u32;
+        let dir = self.dir.join("lives");
+        let path = dir.join(live_name(&live.key)).with_extension("jsonl");
+        let mut tails = lock(&self.tails);
+        let len = fs::metadata(&path).map(|m| m.len()).ok();
+        let mut start = len.unwrap_or(0);
+        let grown = tails.remove(&path).and_then(|mut t| {
+            (len == Some(t.end) && t.frame.extend(&frame, TOGETHER)).then_some(t)
+        });
+        if let Some(t) = grown {
+            (start, frame) = (t.start, t.frame);
+        } else if len.is_none() {
+            fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let head = Head {
+                handle: handle.to_string(),
+                key: live.key.clone(),
+                version,
+            };
+            let head = serde_json::to_string(&head).map_err(|e| e.to_string())? + "\n";
+            fs::write(&path, &head).map_err(|e| e.to_string())?;
+            start = head.len() as u64;
+        } else if !fs::read(&path).is_ok_and(|b| b.ends_with(b"\n")) {
+            // After a crash the last line may have no end.
+            fs::File::options()
+                .append(true)
+                .open(&path)
+                .and_then(|mut f| f.write_all(b"\n"))
+                .map_err(|e| e.to_string())?;
+            start += 1;
         }
-        let book = lock(&self.book).clone();
-        let done = self
-            .look(&book, jpeg, area, now_ms())
-            .and_then(|mut frame| {
-                let _held = lock(&self.files);
-                // Someone removed while this was being looked at stays removed.
-                let seen = frame.hosts.len();
-                frame
-                    .hosts
-                    .retain(|id| lock(&self.book).hosts.iter().any(|h| h.id == *id));
-                frame.unknown += (seen - frame.hosts.len()) as u32;
-                let dir = self.dir.join("lives");
-                let path = dir.join(live_name(&live.key)).with_extension("jsonl");
-                let mut text = String::new();
-                if !path.exists() {
-                    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-                    let head = Head {
-                        handle: handle.to_string(),
-                        key: live.key.clone(),
-                        version: book.version,
-                    };
-                    text = serde_json::to_string(&head).map_err(|e| e.to_string())? + "\n";
-                }
-                text += &serde_json::to_string(&Line { frame, file, area })
-                    .map_err(|e| e.to_string())?;
-                text.push('\n');
-                fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(path)
-                    .and_then(|mut f| f.write_all(text.as_bytes()))
-                    .map_err(|e| e.to_string())
-            });
+        let line = Line {
+            frame: frame.clone(),
+            file: None,
+            area: None,
+        };
+        let text = serde_json::to_string(&line).map_err(|e| e.to_string())? + "\n";
+        // The line only ever grows (more looks, a later time), so this covers the old one whole.
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .and_then(|mut f| {
+                f.seek(SeekFrom::Start(start))?;
+                f.write_all(text.as_bytes())
+            })
+            .map_err(|e| e.to_string())?;
+        let end = start + text.len() as u64;
+        tails.retain(|_, t| now_ms() - t.frame.last() < TOGETHER);
+        tails.insert(path, Tail { start, end, frame });
+        Ok(())
+    }
+
+    fn note_error(&self, handle: &str, e: Option<String>) {
         let mut error = lock(&self.error);
-        if let Err(e) = &done
+        if let Some(e) = &e
             && error.as_ref() != Some(e)
         {
             eprintln!("hosts: {handle}: {e}");
         }
-        *error = done.err();
+        *error = e;
     }
 
     fn read_live(path: &Path) -> Option<(Head, Vec<Line>)> {
@@ -366,9 +439,8 @@ impl Hosts {
         }
     }
 
-    /// Everything the page shows, with the latest `limit` lives. `every` is the capture interval
-    /// in ms.
-    fn state(&self, every: i64, limit: usize) -> Value {
+    /// Everything the page shows, with the latest `limit` lives.
+    fn state(&self, limit: usize) -> Value {
         let book = lock(&self.book).clone();
         let files = self.live_files();
         let mut lives: Vec<(i64, Value)> = files
@@ -379,13 +451,16 @@ impl Hosts {
                 let frames: Vec<Frame> = lines.iter().map(|l| l.frame.clone()).collect();
                 let last = frames.last()?;
                 let s: Summary = summary(&frames);
-                let on = now_ms() - last.t < every + NOW;
+                let on = now_ms() - last.last() < NOW;
                 Some((
                     s.start,
                     json!({
                         "live": p.file_stem()?.to_str()?,
                         "handle": head.handle,
-                        "now": on.then_some(last),
+                        "now": on.then(|| json!({
+                            "t": last.last(), "hosts": last.hosts,
+                            "unknown": last.unknown, "black": last.black,
+                        })),
                         "stale": head.version != book.version,
                         "pictures": lines.iter().filter(|l| l.file.as_ref().is_some_and(|f| f.is_file())).count(),
                         "summary": s,
@@ -535,19 +610,91 @@ impl Hosts {
     }
 }
 
+/// Looks at one hub window's live every [`EVERY`] while it is on and the seller wants it; ends
+/// when the window is closed or replaced.
+pub async fn watch(
+    shell: Arc<Shell>,
+    window: WebviewWindow,
+    label: String,
+    handle: String,
+    sid: String,
+) {
+    let mut steady = Steady::default();
+    let mut of: Option<String> = None;
+    let mut rest = EVERY;
+    loop {
+        tokio::time::sleep(rest).await;
+        rest = EVERY;
+        if shell.quitting.load(std::sync::atomic::Ordering::SeqCst)
+            || !lock(&shell.hubs).values().any(|e| e.label == label)
+        {
+            return;
+        }
+        let here = || {
+            crate::hub::on_channel(&window, &handle)
+                && lock(&shell.onair).on_air(&sid, Instant::now())
+        };
+        if !shell.hosts.on_for(&handle) || !here() {
+            steady.clear();
+            continue;
+        }
+        let grab = match phang_native::eval_json(window.as_ref(), scripts::FACE_FRAME_JS).await {
+            Ok(v) => serde_json::from_value::<Option<Grab>>(v).ok().flatten(),
+            Err(e) if e == "webview closed" => return,
+            Err(_) => continue,
+        };
+        // Another video than before, or the page moved meanwhile: not this channel's live.
+        if let Some(g) = &grab {
+            lock(&shell.onair).video(&sid, Some(&g.video), Instant::now());
+        }
+        if !here() {
+            steady.clear();
+            continue;
+        }
+        let live = lock(&shell.onair).live(&sid);
+        if of.as_ref() != Some(&live.key) {
+            steady.clear();
+            of = Some(live.key.clone());
+        }
+        let started = Instant::now();
+        let looker = Arc::clone(&shell);
+        let looked = tauri::async_runtime::spawn_blocking(move || {
+            let jpeg = match &grab {
+                Some(g) => Some(
+                    base64::engine::general_purpose::STANDARD
+                        .decode(&g.jpeg)
+                        .map_err(|e| e.to_string())?,
+                ),
+                None => None,
+            };
+            looker.hosts.look_now(jpeg.as_deref())
+        })
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|r| r);
+        rest = EVERY.max(started.elapsed() * REST);
+        let done = looked.and_then(|(frame, version)| match steady.push(frame) {
+            Some(f) if shell.hosts.on_for(&handle) => {
+                shell.hosts.record(&handle, &live, f, version)
+            }
+            _ => Ok(()),
+        });
+        shell.hosts.note_error(&handle, done.err());
+    }
+}
+
 /// Answers the page. Blocking work runs off the async threads.
 pub async fn run(shell: Arc<Shell>, op: Op) -> Result<Value, String> {
-    let every = i64::try_from(lock(&shell.capture).every_seconds * 1000).unwrap_or(30_000);
-    tauri::async_runtime::spawn_blocking(move || answer(&shell, op, every))
+    tauri::async_runtime::spawn_blocking(move || answer(&shell, op))
         .await
         .map_err(|e| e.to_string())?
 }
 
-fn answer(shell: &Arc<Shell>, op: Op, every: i64) -> Result<Value, String> {
+fn answer(shell: &Arc<Shell>, op: Op) -> Result<Value, String> {
     let h = &shell.hosts;
     let ok = json!({"ok": true});
     match op {
-        Op::State { all } => Ok(h.state(every, if all { 200 } else { 5 })),
+        Op::State { all } => Ok(h.state(if all { 200 } else { 5 })),
         Op::Channel { handle, on } => {
             let handle = handle.trim_start_matches('@').to_ascii_lowercase();
             if !ids::is_handle(&handle) {
@@ -678,12 +825,7 @@ mod tests {
     #[test]
     fn off_unless_switched_on() {
         let (dir, h) = scratch("off");
-        let live = LiveRef {
-            key: "x-1:2".into(),
-            started_at: None,
-        };
-        h.record("shop", &live, b"not a picture", None, None);
-        assert!(!dir.join(DIR).exists(), "nothing is written while off");
+        assert!(!h.on_for("shop"));
         h.change(|b| {
             b.channels.push("shop".into());
             Ok(())
@@ -691,6 +833,64 @@ mod tests {
         .unwrap();
         assert!(h.on_for("Shop") && !h.on_for("other"));
         assert!(Hosts::open(&dir, PathBuf::new()).on_for("shop"), "kept");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn looks_that_show_the_same_share_a_line() {
+        let (dir, h) = scratch("looks");
+        h.change(|b| {
+            for id in ["a", "b"] {
+                b.hosts.push(Host {
+                    id: id.into(),
+                    name: id.into(),
+                    consent_at: String::new(),
+                    photos: vec![],
+                });
+            }
+            Ok(())
+        })
+        .unwrap();
+        let live = LiveRef {
+            key: "x-1:2".into(),
+            started_at: None,
+        };
+        let t0 = now_ms() - 60_000;
+        let put = |i: i64, who: &[&str]| {
+            h.record("shop", &live, line(t0 + i * 3000, who).frame, 7)
+                .unwrap();
+        };
+        let path = h.dir.join("lives/x-1_2.jsonl");
+        let frames = || -> Vec<Frame> {
+            let l = Hosts::read_live(&path).unwrap().1;
+            l.into_iter().map(|l| l.frame).collect()
+        };
+        (0..10).for_each(|i| put(i, &["a"]));
+        put(10, &["a", "b"]);
+        put(11, &["a", "b"]);
+        let got: Vec<_> = frames()
+            .iter()
+            .map(|f| (f.t - t0, f.last() - t0, f.count()))
+            .collect();
+        assert_eq!(got, [(0, 27_000, 10), (30_000, 33_000, 2)]);
+        // The file written by something else in between, then a crash in the middle of a line.
+        h.remove_host("b").unwrap();
+        put(12, &["a"]);
+        put(13, &["a"]);
+        assert_eq!(frames().len(), 3);
+        assert!(frames().iter().all(|f| f.hosts == ["a"]));
+        let text = fs::read_to_string(&path).unwrap() + "{\"t\":2,\"fac";
+        fs::write(&path, text).unwrap();
+        put(14, &["a"]);
+        put(15, &["a", "b"]);
+        assert_eq!(frames().len(), 5);
+        assert_eq!(frames()[4].hosts, ["a"], "b was removed");
+        put(16, &["a", "b"]);
+        assert_eq!((frames().len(), frames()[4].count()), (5, 2));
+        let s = h.state(5);
+        assert_eq!(s["lives"][0]["summary"]["people"][0]["ms"], 51_000);
+        assert_eq!(s["lives"][0]["now"]["hosts"][0], "a");
+        assert_eq!(s["lives"][0]["now"]["t"], t0 + 48_000);
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -750,10 +950,7 @@ mod tests {
         let text = fs::read_to_string(&path).unwrap() + "{\"t\":2,\"fac";
         fs::write(&path, text).unwrap();
         assert_eq!(Hosts::read_live(&path).unwrap().1.len(), 1);
-        assert_eq!(
-            h.state(30_000, 5)["lives"][0]["summary"]["people"][0]["id"],
-            "a"
-        );
+        assert_eq!(h.state(5)["lives"][0]["summary"]["people"][0]["id"], "a");
         let _ = fs::remove_dir_all(dir);
     }
 

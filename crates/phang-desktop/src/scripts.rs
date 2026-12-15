@@ -141,6 +141,10 @@ pub const HUB_WEBCAST_JS: &str = r#"(() => {
 /// itself. A room id that is not a string of digits (a JSON number would lose digits) = `null`.
 pub const PAGE_ROOM_JS: &str = r#"(()=>{try{const el=document.getElementById('SIGI_STATE');if(!el)return null;const s=JSON.parse(el.textContent||'null');const info=s&&s.LiveRoom&&s.LiveRoom.liveRoomUserInfo;if(!info||!info.user)return null;const u=info.user,r=info.liveRoom||{};const room=u.roomId!=null?u.roomId:r.roomId;if(typeof room!=='string'||!/^\d{1,20}$/.test(room))return null;const st=typeof r.status==='number'?r.status:(typeof u.status==='number'?u.status:null);return{host:String(u.uniqueId||''),room:room,status:st};}catch(e){return null;}})()"#;
 
+/// The same video's picture now, at most 720 pixels on the shorter side, for `hosts.rs`
+/// (`hosts::Grab`), or `null`. Nothing is added to the page.
+pub const FACE_FRAME_JS: &str = r#"(()=>{try{let best=null,size=0;for(const v of document.querySelectorAll('video')){const r=v.getBoundingClientRect(),a=r.width*r.height;if(a>size){size=a;best=v;}}if(!best||best.paused||best.ended||best.readyState<2||!best.videoWidth)return null;const w=best.videoWidth,h=best.videoHeight,k=Math.min(1,720/Math.min(w,h));const c=document.createElement('canvas');c.width=Math.round(w*k);c.height=Math.round(h*k);c.getContext('2d').drawImage(best,0,0,c.width,c.height);const jpeg=c.toDataURL('image/jpeg',0.9).split(',')[1];c.width=c.height=0;return{src:String(best.currentSrc||''),t:best.currentTime,jpeg};}catch(e){return null;}})()"#;
+
 /// The hub page's biggest video on screen while it plays (`onair::PageVideo`), or `null`.
 pub const PAGE_VIDEO_JS: &str = r#"(()=>{try{let best=null,size=0;for(const v of document.querySelectorAll('video')){const r=v.getBoundingClientRect(),a=r.width*r.height;if(a>size){size=a;best=v;}}if(!best||best.paused||best.ended||best.readyState<2)return null;return{src:String(best.currentSrc||''),t:best.currentTime};}catch(e){return null;}})()"#;
 

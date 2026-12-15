@@ -346,7 +346,6 @@ async fn run_inner(
         let fallback_root = shell.data_dir.join(DIR);
         let cloud_on = lock(&shell.cloud).enabled;
         let live = lock(&shell.onair).live(session_id);
-        let seen_in = live.clone();
         let job = (cloud_on && crate::cloud::sendable(handle, &live.key)).then(|| {
             crate::cloud::SnapshotJob {
                 handle: handle.to_string(),
@@ -358,7 +357,6 @@ async fn run_inner(
         let keep_local = s.keep_local || job.is_none();
         let outbox = crate::cloud::Outbox::new(&shell.data_dir);
         let (h, sid) = (handle.to_string(), session_id.to_string());
-        let looker = Arc::clone(shell);
         let saved = tauri::async_runtime::spawn_blocking(move || {
             let at = job.as_ref().map_or_else(Local::now, |j| j.at);
             let saved = if keep_local {
@@ -376,9 +374,6 @@ async fn run_inner(
             {
                 eprintln!("cloud: outbox: {e}");
             }
-            // After the picture is safe: a problem with the faces never costs a snapshot.
-            let kept = keep_local.then(|| saved.path.clone());
-            looker.hosts.record(&h, &seen_in, &jpeg, area, kept);
             Ok::<_, String>(saved)
         })
         .await

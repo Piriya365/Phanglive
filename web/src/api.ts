@@ -408,11 +408,11 @@ export type HostsRequest =
 export interface HostLive {
   live: string;
   handle: string;
-  /** The last snapshot, when the live is on now. */
+  /** What the last look at the video showed, when the live is on now. */
   now?: { t: number; hosts: string[]; unknown: number; black: boolean } | null;
   /** The hosts' photos changed after this live was looked at. */
   stale: boolean;
-  /** Snapshots still on this computer (they can be looked at again). */
+  /** Older lives: snapshots still on this computer (they can be looked at again). */
   pictures: number;
   summary: {
     start: number; end: number; ms: number; snapshots: number; black: number; noFace: number; most: number;
