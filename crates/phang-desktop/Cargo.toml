@@ -20,6 +20,8 @@ tauri-build = { version = "~2.8", features = [] }
 phang-server = { path = "../phang-server" }
 phang-webcast = { path = "../phang-webcast" }
 phang-native = { path = "../phang-native" }
+phang-faces = { path = "../phang-faces" }
+base64 = "0.22.1"
 # Pinned to the 2.13 line (research.md): profile_identifier is new in 2.13.0.
 # unstable: several webviews in one window (main window = UI + monitor panel). macos-proxy: per-account proxy (macOS 14+).
 tauri = { version = "~2.13", features = ["unstable", "macos-proxy", "webview-data-url"] }

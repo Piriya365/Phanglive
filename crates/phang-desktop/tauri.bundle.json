@@ -2,14 +2,15 @@
   "$schema": "https://schema.tauri.app/config/2",
   "build": {
     "beforeBuildCommand": {
-      "script": "npm run build:web",
+      "script": "node scripts/fetch-models.mjs && npm run build:web",
       "cwd": "../.."
     }
   },
   "bundle": {
     "active": true,
     "resources": {
-      "../../web/dist/": "web/"
+      "../../web/dist/": "web/",
+      "models/": "models/"
     },
     "createUpdaterArtifacts": true
   }

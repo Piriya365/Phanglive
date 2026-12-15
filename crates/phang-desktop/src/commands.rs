@@ -14,7 +14,7 @@ use tauri_plugin_dialog::DialogExt;
 use tokio::sync::oneshot;
 
 use crate::app::{MAIN_LABEL, Shell, lock};
-use crate::{capture, comments, hub, ids, ingest, login, monitor, update};
+use crate::{capture, comments, hosts, hub, ids, ingest, login, monitor, update};
 
 type Shared<'a> = State<'a, Arc<Shell>>;
 
@@ -480,6 +480,18 @@ pub async fn phang_save_comments(
         Ok(()) => json!({"ok": true, "path": path.to_string_lossy(), "count": n}),
         Err(e) => json!({"ok": false, "error": format!("บันทึกไฟล์ไม่ได้: {e}")}),
     })
+}
+
+/// Who is on camera: everything its card on the "ผู้ช่วยไลฟ์" page does (see `hosts.rs`).
+#[tauri::command]
+pub async fn phang_hosts(
+    webview: Webview,
+    shell: Shared<'_>,
+    request: Value,
+) -> Result<Value, String> {
+    main_only(&webview)?;
+    let op: hosts::Op = serde_json::from_value(request).map_err(|e| e.to_string())?;
+    hosts::run(Arc::clone(&shell), op).await
 }
 
 /// Auto-update: what the sidebar shows (see `update.rs`).

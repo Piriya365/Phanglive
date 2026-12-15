@@ -344,7 +344,15 @@ async fn checks(app: &AppHandle, shell: &Arc<Shell>, url: &str) -> Result<(), St
         )?;
         let shot = crate::capture::snapshot_with_video(w.as_ref())
             .await
-            .map(|(j, _video)| j);
+            .map(|(j, area)| {
+                println!("SELFTEST video area = {area:?}");
+                (j, area)
+            });
+        check(
+            matches!(&shot, Ok((_, Some(a))) if a.2 > 0.0 && a.3 > 0.0),
+            "the snapshot has no video in it",
+        )?;
+        let shot = shot.map(|(j, _)| j);
         let left = eval(w.as_ref(), "!!document.getElementById('__phang_shot')").await?;
         if let Ok(j) = &shot {
             // `PHANGLIVE_SELFTEST_OUT=<folder>` keeps it for a look (run.sh deletes its scratch).

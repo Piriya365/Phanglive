@@ -1,0 +1,16 @@
+[package]
+name = "phang-faces"
+description = "ผังไลฟ์: finds faces in a live snapshot and compares them with the hosts the seller enrolled; minutes on camera"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# Pure Rust ONNX, so nothing native has to be bundled per platform.
+tract-onnx = "0.22"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+serde = { version = "1.0.229", features = ["derive"] }

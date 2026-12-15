@@ -18,11 +18,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, Local, NaiveDate};
+use phang_faces::Picture;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::WebviewWindow;
 
 use crate::app::{Shell, lock};
+use crate::hosts::Area;
 use crate::ids;
 
 /// Capture intervals the seller can pick (seconds).
@@ -320,7 +322,7 @@ async fn run_inner(
         if !on_air {
             continue;
         }
-        let (jpeg, video) = match snapshot_with_video(window.as_ref()).await {
+        let (jpeg, area) = match snapshot_with_video(window.as_ref()).await {
             Ok(shot) => shot,
             Err(e) if e == "webview closed" => return,
             Err(e) => {
@@ -337,10 +339,12 @@ async fn run_inner(
             }
         };
         failures = 0;
+        let video = area.is_some();
         let picked = s.custom_folder.clone();
         let fallback_root = shell.data_dir.join(DIR);
         let cloud_on = lock(&shell.cloud).enabled;
         let live = lock(&shell.onair).live(session_id);
+        let seen_in = live.clone();
         let job = (cloud_on && crate::cloud::sendable(handle, &live.key)).then(|| {
             crate::cloud::SnapshotJob {
                 handle: handle.to_string(),
@@ -352,6 +356,7 @@ async fn run_inner(
         let keep_local = s.keep_local || job.is_none();
         let outbox = crate::cloud::Outbox::new(&shell.data_dir);
         let (h, sid) = (handle.to_string(), session_id.to_string());
+        let looker = Arc::clone(shell);
         let saved = tauri::async_runtime::spawn_blocking(move || {
             let at = job.as_ref().map_or_else(Local::now, |j| j.at);
             let saved = if keep_local {
@@ -369,6 +374,9 @@ async fn run_inner(
             {
                 eprintln!("cloud: outbox: {e}");
             }
+            // After the picture is safe: a problem with the faces never costs a snapshot.
+            let kept = keep_local.then(|| saved.path.clone());
+            looker.hosts.record(&h, &seen_in, &jpeg, area, kept);
             Ok::<_, String>(saved)
         })
         .await
@@ -428,6 +436,9 @@ pub const VIDEO_STILL_JS: &str = r#"(()=>{try{
   if(!vs.length){window.__phangShot='novideo';return 'novideo';}
   const wrap=document.createElement('div');wrap.id='__phang_shot';
   wrap.style.cssText='position:fixed;left:0;top:0;width:0;height:0;z-index:2147483647;pointer-events:none';
+  // The biggest one is the live; its place, as shares of the page.
+  const big=vs.map(v=>v.getBoundingClientRect()).sort((a,b)=>b.width*b.height-a.width*a.height)[0];
+  window.__phangShotArea=[big.left/innerWidth,big.top/innerHeight,big.width/innerWidth,big.height/innerHeight];
   let pending=vs.length;
   for(const v of vs){
     const r=v.getBoundingClientRect();
@@ -447,25 +458,60 @@ pub const VIDEO_STILL_JS: &str = r#"(()=>{try{
 pub const VIDEO_DIAG_JS: &str = r#"(()=>{return{videos:[...document.querySelectorAll('video')].map(v=>{const r=v.getBoundingClientRect();let lum=null,err='';try{const c=document.createElement('canvas');c.width=32;c.height=18;const g=c.getContext('2d');g.drawImage(v,0,0,32,18);const p=g.getImageData(0,0,32,18).data;let s=0;for(let i=0;i<p.length;i+=4)s+=p[i]+p[i+1]+p[i+2];lum=Math.round(s/(p.length/4*3));}catch(e){err=String(e&&e.message||e).slice(0,80);}return{w:Math.round(r.width),h:Math.round(r.height),vw:v.videoWidth,vh:v.videoHeight,rs:v.readyState,paused:v.paused,t:Math.round(v.currentTime),src:String(v.currentSrc||'').slice(0,30),obj:!!v.srcObject,lum,err};}),canvases:[...document.querySelectorAll('canvas')].map(c=>{const r=c.getBoundingClientRect();return Math.round(r.width)+'x'+Math.round(r.height);}).filter(s=>s!=='0x0')};})()"#;
 
 /// Removes what [`VIDEO_STILL_JS`] added.
-pub const VIDEO_STILL_CLEANUP_JS: &str = r#"(()=>{const w=document.getElementById('__phang_shot');if(w)w.remove();delete window.__phangShot;return true;})()"#;
+pub const VIDEO_STILL_CLEANUP_JS: &str = r#"(()=>{const w=document.getElementById('__phang_shot');if(w)w.remove();delete window.__phangShot;delete window.__phangShotArea;return true;})()"#;
 
 /// A JPEG of the page with its video in it (see [`VIDEO_STILL_JS`]); without the video still
 /// when it can't be had.
-/// The JPEG, and whether a video still made it in.
+/// The JPEG, and where the live video is in it (`None`: no video made it in).
+///
+/// WebKit can take the picture before it has drawn the still, which leaves the video black: such
+/// a picture is taken again, and does not count as having the video if it stays black.
 pub async fn snapshot_with_video<R: tauri::Runtime>(
     webview: &tauri::Webview<R>,
-) -> Result<(Vec<u8>, bool), String> {
+) -> Result<(Vec<u8>, Option<Area>), String> {
+    let mut shot = snapshot_once(webview).await?;
+    for _ in 0..2 {
+        let (jpeg, Some(area)) = shot else { break };
+        let (jpeg, black) = tauri::async_runtime::spawn_blocking(move || {
+            let black = Picture::from_jpeg(&jpeg).is_ok_and(|p| p.crop(area).is_black());
+            (jpeg, black)
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        if !black {
+            return Ok((jpeg, Some(area)));
+        }
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        shot = match snapshot_once(webview).await {
+            Ok((again, a)) => (again, a),
+            Err(_) => (jpeg, None),
+        };
+    }
+    if let (jpeg, Some(area)) = &shot
+        && Picture::from_jpeg(jpeg).is_ok_and(|p| p.crop(*area).is_black())
+    {
+        shot.1 = None;
+    }
+    Ok(shot)
+}
+
+async fn snapshot_once<R: tauri::Runtime>(
+    webview: &tauri::Webview<R>,
+) -> Result<(Vec<u8>, Option<Area>), String> {
     let still = phang_native::eval_json(webview, VIDEO_STILL_JS)
         .await
         .unwrap_or_default();
-    let mut video = false;
+    let mut area = None;
     if still == "overlay" {
         for _ in 0..15 {
             let s = phang_native::eval_json(webview, "window.__phangShot||''")
                 .await
                 .unwrap_or_default();
             if s != "pending" {
-                video = s == "ready";
+                if s == "ready" {
+                    let a = phang_native::eval_json(webview, "window.__phangShotArea||null").await;
+                    area = a.ok().and_then(|a| serde_json::from_value(a).ok());
+                }
                 break;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -477,7 +523,7 @@ pub async fn snapshot_with_video<R: tauri::Runtime>(
     if still == "overlay" {
         let _ = phang_native::eval_json(webview, VIDEO_STILL_CLEANUP_JS).await;
     }
-    shot.map(|j| (j, video))
+    shot.map(|j| (j, area))
 }
 
 /// The video-still error is the same every 30 s: say it once per run.

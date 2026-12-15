@@ -19,7 +19,8 @@ use url::Url;
 
 use crate::engine::EngineApi;
 use crate::{
-    capture, cloud, commands, hub, ids, ingest, monitor, onair, paths, scripts, selftest, update,
+    capture, cloud, commands, hosts, hub, ids, ingest, monitor, onair, paths, scripts, selftest,
+    update,
 };
 
 /// The main window, and the UI webview inside it (left part; the monitor panel's webviews sit on
@@ -45,6 +46,7 @@ pub const MAIN_COMMANDS: &[&str] = &[
     "phang_capture_status",
     "phang_open_privacy_settings",
     "phang_save_comments",
+    "phang_hosts",
     "phang_update_state",
     "phang_update_check",
     "phang_update_install",
@@ -63,6 +65,8 @@ pub struct Shell {
     pub capture: Mutex<capture::Settings>,
     /// How each live's snapshots are going, by hub window label.
     pub capture_status: Mutex<capture::Statuses>,
+    /// Who is on camera (see `hosts.rs`).
+    pub hosts: hosts::Hosts,
     /// Sending snapshots and comments to the cloud (see `cloud.rs`); `enabled` false when off.
     pub cloud: Mutex<cloud::Status>,
     /// Which channels added by @handle are live now, and in which TikTok room (see `onair.rs`).
@@ -118,6 +122,7 @@ pub fn run() {
             commands::phang_capture_status,
             commands::phang_open_privacy_settings,
             commands::phang_save_comments,
+            commands::phang_hosts,
             commands::phang_update_state,
             commands::phang_update_check,
             commands::phang_update_install,
@@ -166,6 +171,10 @@ fn setup(app: &mut tauri::App, selftest: Option<String>) -> Result<(), Box<dyn s
     };
     let port = engine.port;
     let capture_settings = capture::Settings::load(&data_dir);
+    let hosts = hosts::Hosts::open(
+        &data_dir,
+        paths::models_dir(handle.path().resource_dir().ok()),
+    );
     let shell = Arc::new(Shell {
         api: EngineApi {
             engine: Arc::clone(&engine),
@@ -178,6 +187,7 @@ fn setup(app: &mut tauri::App, selftest: Option<String>) -> Result<(), Box<dyn s
         onair: Mutex::new(onair::OnAir::default()),
         capture: Mutex::new(capture_settings),
         capture_status: Mutex::new(HashMap::new()),
+        hosts,
         cloud: Mutex::new(cloud::Status {
             enabled: cloud::endpoint().is_some(),
             ..cloud::Status::default()

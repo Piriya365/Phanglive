@@ -386,10 +386,48 @@ export interface DesktopBridge {
   openPrivacySettings?: () => Promise<boolean>;
   /** Saves every comment of a live as CSV (save dialog). New in the Tauri build. */
   saveComments?: (sessionId: string, handle: string) => Promise<{ ok: boolean; path?: string; count?: number; cancelled?: boolean; error?: string }>;
+  /** Who is on camera (an option of the "ผู้ช่วยไลฟ์" page). New in the Tauri build. */
+  hosts?: (request: HostsRequest) => Promise<unknown>;
   /** Auto-update (Tauri build): current state, check now, install the version on offer. */
   updateState?: () => Promise<UpdateState>;
   updateCheck?: () => Promise<UpdateState>;
   updateInstall?: () => Promise<{ ok: boolean; error?: string }>;
+}
+
+export type HostsRequest =
+  | { op: 'state'; /** every live, not only the latest */ all: boolean }
+  | { op: 'channel'; handle: string; on: boolean }
+  | { op: 'addHost'; name: string; consent: boolean }
+  | { op: 'removeHost'; host: string }
+  | { op: 'addPhoto'; host: string; /** base64 */ jpeg: string }
+  | { op: 'removePhoto' | 'photo'; photo: string }
+  | { op: 'recheck' | 'removeLive'; live: string };
+
+/** Times are ms since 1970. */
+export interface HostLive {
+  live: string;
+  handle: string;
+  /** The last snapshot, when the live is on now. */
+  now?: { t: number; hosts: string[]; unknown: number; black: boolean } | null;
+  /** The hosts' photos changed after this live was looked at. */
+  stale: boolean;
+  /** Snapshots still on this computer (they can be looked at again). */
+  pictures: number;
+  summary: {
+    start: number; end: number; ms: number; snapshots: number; black: number; noFace: number; most: number;
+    people: { id: string; ms: number; spans: [number, number][] }[];
+    unknownMs: number; unknownSpans: [number, number][]; unknownMost: number;
+  };
+}
+
+export interface HostsState {
+  channels: string[];
+  hosts: { id: string; name: string; consentAt: string; photos: string[] }[];
+  lives: HostLive[];
+  /** There are older lives than these. */
+  more: boolean;
+  recheck: { live: string; done: number; total: number; running: boolean; error?: string | null };
+  error?: string | null;
 }
 
 export interface UpdateState {

@@ -22,6 +22,7 @@ const COMMANDS: &[&str] = &[
     "phang_capture_status",
     "phang_open_privacy_settings",
     "phang_save_comments",
+    "phang_hosts",
     "phang_update_state",
     "phang_update_check",
     "phang_update_install",

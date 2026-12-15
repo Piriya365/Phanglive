@@ -32,6 +32,15 @@ pub fn web_dir(env: Option<OsString>, resource_dir: Option<PathBuf>) -> PathBuf 
     PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/dist"))
 }
 
+/// The face models: `models` in the bundle's resources, else this crate's (development build,
+/// fetched by `scripts/fetch-models.mjs`).
+pub fn models_dir(resource_dir: Option<PathBuf>) -> PathBuf {
+    resource_dir
+        .map(|r| r.join("models"))
+        .filter(|p| p.join(phang_faces::DETECTOR).is_file())
+        .unwrap_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/models")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

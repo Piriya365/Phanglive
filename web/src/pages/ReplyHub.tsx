@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, desktop, type Account, type CaptureLiveStatus, type CaptureSettings, type CaptureState, type CloudStatus, type HubTestRow, type ReplyHub } from '../api';
 import { Badge, Icon, Modal, toast, usePoll } from '../ui';
 import { Toggle } from './AccountExtras';
+import { HostsCard, HostsNow, useHosts } from './Hosts';
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const nameOf = (a: Account) => a.name || a.nickname || (a.handle ? '@' + a.handle : 'บัญชีไม่มีชื่อ');
@@ -16,6 +17,8 @@ export function ReplyHubPage() {
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
   const [chatOf, setChatOf] = useState<string | null>(null);
+  const [allHosts, setAllHosts] = useState(false);
+  const hosts = useHosts(allHosts);
   const fileRef = useRef<HTMLInputElement>(null);
   const h = hub.data;
   const list = accts.data ?? [];
@@ -72,12 +75,12 @@ export function ReplyHubPage() {
     <div className="page">
       <header className="page-head">
         <div>
-          <h1>คอมเมนต์อัตโนมัติ</h1>
-          <p className="muted">ใช้บัญชี TikTok บัญชีเดียวคอมเมนต์ตามสคริปในหลายไลฟ์ของคุณพร้อมกัน ตามเวลาที่ตั้งไว้ ให้แชทในไลฟ์ไม่เงียบ</p>
+          <h1>ผู้ช่วยไลฟ์</h1>
+          <p className="muted">ดูแลหลายไลฟ์ของคุณพร้อมกันด้วยบัญชี TikTok บัญชีเดียว: คอมเมนต์ตามสคริป เก็บคอมเมนต์ ถ่ายภาพหน้าไลฟ์ และจับเวลาคนไลฟ์</p>
         </div>
         <div className="row gap">
           {h.enabled ? <Badge tone="ok">เปิดใช้อยู่</Badge> : <Badge tone="muted">ปิดอยู่</Badge>}
-          <button className={`btn ${h.enabled ? '' : 'primary'}`} disabled={busy} onClick={() => save({ enabled: !h.enabled, ...(scriptDirty ? { script } : {}) }, h.enabled ? 'ปิดใช้แล้ว' : (!h.noReplies && h.lines.length) || (h.promo.enabled && h.promoLines.length) ? 'เปิดคอมเมนต์อัตโนมัติแล้ว' : 'เปิดใช้แล้ว — เก็บคอมเมนต์และถ่ายภาพอย่างเดียว ไม่โพสต์อะไร')}>
+          <button className={`btn ${h.enabled ? '' : 'primary'}`} disabled={busy} onClick={() => save({ enabled: !h.enabled, ...(scriptDirty ? { script } : {}) }, h.enabled ? 'ปิดใช้แล้ว' : (!h.noReplies && h.lines.length) || (h.promo.enabled && h.promoLines.length) ? 'เปิดผู้ช่วยไลฟ์แล้ว' : 'เปิดใช้แล้ว — เก็บคอมเมนต์และถ่ายภาพอย่างเดียว ไม่โพสต์อะไร')}>
             {h.enabled ? 'ปิดใช้' : 'เปิดใช้'}
           </button>
         </div>
@@ -180,6 +183,7 @@ export function ReplyHubPage() {
                         <b>{l.nickname || '@' + l.handle}</b>{' '}
                         {l.hubNote ? <Badge tone="warn">{l.hubNote}</Badge> : ok ? <Badge tone="ok">อ่านแชทได้</Badge> : <Badge tone="info">{l.external ? 'รอช่องเริ่มไลฟ์ / กำลังเข้าห้อง…' : 'กำลังเข้าห้อง…'}</Badge>}
                         <div className="muted small">คอมเมนต์ลูกค้า {l.chatCount} · โพสต์แล้ว {l.repliesSent} (ประกาศ {l.promoCount}) · รอส่ง {l.pending}{l.repliesFailed ? ` · ส่งไม่สำเร็จ ${l.repliesFailed}` : ''}{h.promo.enabled && l.promoNextIn >= 0 ? ` · ประกาศถัดไปใน ${fmtWait(l.promoNextIn)}` : ''}</div>
+                        <HostsNow s={hosts.data ?? null} handle={l.handle} />
                       </div>
                       <div className="row gap">
                         {l.external ? (
@@ -213,6 +217,7 @@ export function ReplyHubPage() {
 
         <div className="col gap">
           <CaptureCard />
+          <HostsCard s={hosts.data ?? null} reload={hosts.reload} hub={h} all={allHosts} onAll={() => setAllHosts(true)} />
           <details className="card hub-more">
             <summary>
               <b>ตัวเลือกเสริม: ตอบคอมเมนต์ลูกค้าตามคำค้น</b> <span className="muted small">(ไม่บังคับ · {h.noReplies ? 'ปิดอยู่' : `เปิดอยู่ ${h.lines.length} บรรทัด`})</span>

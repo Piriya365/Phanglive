@@ -27,7 +27,7 @@ export function go(path: string) {
 const nav = [
   { key: '', label: 'บัญชีไลฟ์', icon: Icon.grid },
   { key: 'videos', label: 'คลังวิดีโอ', icon: Icon.film },
-  { key: 'replies', label: 'คอมเมนต์อัตโนมัติ', icon: Icon.chat },
+  { key: 'replies', label: 'ผู้ช่วยไลฟ์', icon: Icon.chat },
   { key: 'history', label: 'สรุปไลฟ์ย้อนหลัง', icon: Icon.chart },
 ];
 

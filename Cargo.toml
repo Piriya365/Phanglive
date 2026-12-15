@@ -13,3 +13,16 @@ unsafe_code = "deny"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+
+# Looking for faces takes many seconds per picture without optimization.
+[profile.dev.package]
+phang-faces.opt-level = 3
+tract-core.opt-level = 3
+tract-data.opt-level = 3
+tract-linalg.opt-level = 3
+tract-hir.opt-level = 3
+tract-onnx.opt-level = 3
+ndarray.opt-level = 3
+image.opt-level = 3
+zune-core.opt-level = 3
+zune-jpeg.opt-level = 3
