@@ -24,8 +24,11 @@ const SIDE: usize = 640;
 const SURE: f32 = 0.84;
 /// Overlap above which two boxes are one face.
 const OVERLAP: f32 = 0.3;
-/// Cosine at or above which two faces are the same person (OpenCV's value for SFace).
-pub const SAME: f32 = 0.363;
+/// Cosine at or above which two faces are the same person. OpenCV's 0.363 for SFace is too low
+/// here: on two real lives (191 faces, three hosts) different people reached 0.45, while a host's
+/// best photo was mostly 0.6 and up. Too high only misses a snapshot now and then, which
+/// [`presence::GAP`] bridges; too low gives one host another's minutes.
+pub const SAME: f32 = 0.48;
 
 /// A face's numbers: comparable, not a picture.
 pub type Vector = Vec<f32>;
@@ -407,6 +410,8 @@ mod tests {
             ["a", "b"]
         );
         assert!(match_hosts(&[vec![-1.0, 0.0]], &known).is_empty());
+        // As alike as two different hosts can be: nobody.
+        assert!(match_hosts(&[vec![0.45, 0.0]], &known).is_empty());
     }
 
     /// With the real models, when they are there (`node scripts/fetch-models.mjs`).
