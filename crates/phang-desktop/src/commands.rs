@@ -69,6 +69,7 @@ pub async fn phang_ingest_frame(
         let mut onair = lock(&shell.onair);
         // Another room than the one the page's data named: not this channel's chat.
         if !onair.accept(&sid, &f.rooms) {
+            onair.other_live(&sid);
             return Ok(());
         }
         onair.frame(&sid, &f.rooms, f.ended, Instant::now(), chrono::Utc::now());
@@ -383,6 +384,12 @@ pub async fn phang_capture_status(webview: Webview, shell: Shared<'_>) -> Result
     let mut lives: Vec<capture::LiveStatus> =
         lock(&shell.capture_status).values().cloned().collect();
     lives.sort_by(|a, b| a.handle.cmp(&b.handle));
+    {
+        let onair = lock(&shell.onair);
+        for l in &mut lives {
+            l.no_chat = onair.no_chat(&l.session_id, Instant::now());
+        }
+    }
     Ok(json!({
         "lives": lives,
         "canOpenSettings": capture::privacy_settings_url().is_some(),

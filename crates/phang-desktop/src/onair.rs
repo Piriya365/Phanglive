@@ -3,17 +3,22 @@
 //! live.
 //!
 //! The hub window of such a channel stays open on `tiktok.com/@<handle>/live` whether or not the
-//! channel is live. Three things tell what is going on (sources in the crate README):
+//! channel is live. Four things tell what is going on (sources in the crate README):
 //! - the page's own data (`SIGI_STATE`, read once per page load): whose room the page loaded,
 //!   its room id and status (4 = ended). It does not change when the page moves on by itself,
 //!   so it is only trusted for the load it came with;
 //! - the live data frames (chat, viewer counts) and the room id each message carries: they come
 //!   only while a live is on, so a frame in the last [`QUIET`] means "on air";
-//! - a `WebcastControlMessage` saying the stream ended.
+//! - a `WebcastControlMessage` saying the stream ended;
+//! - the page's main video moving on. TikTok gives some viewers the video and no live data at
+//!   all, so with the page's data naming this channel's live room this counts as "on air" too.
+//!   Only the video the page load started with: another one is someone else's live until the
+//!   next load.
 //!
 //! Once the page's data names this channel's room, frames from any other room are dropped (the
 //! page may play someone else's live while its address stays the same). Replies on such a
-//! channel go out only while the page's data confirms it is this channel's live room.
+//! channel go out only while live data comes and the page's data confirms it is this channel's
+//! live room.
 //!
 //! Lives started from this app have their own session per broadcast and a hub window only while
 //! live: they are always "on air", keep their session id as the live key, and are not filtered.
@@ -62,6 +67,26 @@ pub struct PageRoom {
     pub status: Option<i64>,
 }
 
+/// The page's main video (see `PAGE_VIDEO_JS`).
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct PageVideo {
+    #[serde(default)]
+    pub src: String,
+    /// `currentTime`, seconds.
+    #[serde(default)]
+    pub t: f64,
+}
+
+/// The video of the current page load.
+#[derive(Clone, Debug, Default)]
+struct Playing {
+    first: Option<PageVideo>,
+    /// Last time it had moved on since the look before.
+    moved: Option<Instant>,
+    /// The page went on to another live: its video says nothing until the next load.
+    other: bool,
+}
+
 #[derive(Clone, Debug)]
 struct Seen {
     /// Last frame taken from this channel's room.
@@ -75,6 +100,27 @@ struct Seen {
     /// The page's data of the current load: `Some(true)` this channel's room and not ended,
     /// `Some(false)` someone else's or ended, `None` not readable.
     page_ok: Option<bool>,
+    video: Playing,
+}
+
+impl Seen {
+    fn recent(t: Option<Instant>, now: Instant) -> bool {
+        t.is_some_and(|t| now.saturating_duration_since(t) <= QUIET)
+    }
+
+    fn off(&self) -> bool {
+        self.page_ok == Some(false) || (self.ended_room.is_some() && self.ended_room == self.room)
+    }
+
+    /// Live data comes.
+    fn hears(&self, now: Instant) -> bool {
+        !self.off() && Self::recent(self.last, now)
+    }
+
+    /// This channel's live plays on the page.
+    fn sees(&self, now: Instant) -> bool {
+        !self.off() && self.page_ok == Some(true) && Self::recent(self.video.moved, now)
+    }
 }
 
 /// Live data seen per session id.
@@ -94,6 +140,7 @@ impl OnAir {
                 pinned: false,
                 ended_room: None,
                 page_ok: None,
+                video: Playing::default(),
             })
     }
 
@@ -112,6 +159,7 @@ impl OnAir {
         let Some(p) = page.filter(|p| !p.host.is_empty()) else {
             s.page_ok = None;
             s.pinned = false;
+            s.video = Playing::default();
             return;
         };
         let ours = p.host.eq_ignore_ascii_case(handle.trim_start_matches('@'));
@@ -129,6 +177,38 @@ impl OnAir {
             if ours && p.status == Some(STATUS_ENDED) {
                 s.ended_room = s.room.clone().or_else(|| Some(p.room.clone()));
             }
+        }
+    }
+
+    /// The page's main video now; `None` when none plays.
+    pub fn video(&mut self, session_id: &str, v: Option<&PageVideo>, now: Instant) {
+        let Some(s) = self.by_session.get_mut(session_id) else {
+            return;
+        };
+        let Some(v) = v.filter(|v| !v.src.is_empty()) else {
+            return;
+        };
+        match &mut s.video.first {
+            None => s.video.first = Some(v.clone()),
+            Some(f) if f.src != v.src => {
+                s.video.other = true;
+                s.video.moved = None;
+            }
+            Some(f) => {
+                if v.t > f.t && !s.video.other {
+                    s.video.moved = Some(now);
+                }
+                f.t = v.t;
+            }
+        }
+    }
+
+    /// The page is on someone else's live (its video changed, or live data of another room
+    /// came): its video counts for nothing until the next load.
+    pub fn other_live(&mut self, session_id: &str) {
+        if let Some(s) = self.by_session.get_mut(session_id) {
+            s.video.other = true;
+            s.video.moved = None;
         }
     }
 
@@ -178,25 +258,27 @@ impl OnAir {
         if !watches_channel(session_id) {
             return true;
         }
-        self.by_session.get(session_id).is_some_and(|s| {
-            s.page_ok != Some(false)
-                && s.last
-                    .is_some_and(|t| now.saturating_duration_since(t) <= QUIET)
-                && !(s.ended_room.is_some() && s.ended_room == s.room)
-        })
+        self.by_session
+            .get(session_id)
+            .is_some_and(|s| s.hears(now) || s.sees(now))
+    }
+
+    /// The channel's live plays but none of its live data comes: no comments to save or answer.
+    pub fn no_chat(&self, session_id: &str, now: Instant) -> bool {
+        self.by_session
+            .get(session_id)
+            .is_some_and(|s| s.sees(now) && !s.hears(now))
     }
 
     /// Whether replies may be typed into the page: for a channel added by @handle only while
-    /// the page's data confirms its live room (unreadable data = no replies).
+    /// live data comes and the page's data confirms its live room (unreadable data = no replies).
     pub fn may_reply(&self, session_id: &str, now: Instant) -> bool {
         if !watches_channel(session_id) {
             return true;
         }
-        self.on_air(session_id, now)
-            && self
-                .by_session
-                .get(session_id)
-                .is_some_and(|s| s.page_ok == Some(true))
+        self.by_session
+            .get(session_id)
+            .is_some_and(|s| s.hears(now) && s.page_ok == Some(true))
     }
 
     /// The broadcast to file things under.
@@ -350,6 +432,88 @@ mod tests {
             a.frame("x-abc", &rooms(&[R1]), false, t, wall(10, 0));
             assert!(!a.on_air("x-abc", t), "{p:?}");
             assert!(!a.may_reply("x-abc", t), "{p:?}");
+        }
+    }
+
+    fn clip(src: &str, t: f64) -> PageVideo {
+        PageVideo { src: src.into(), t }
+    }
+
+    #[test]
+    fn a_playing_live_without_live_data_is_on_air_but_takes_no_replies() {
+        let mut a = OnAir::default();
+        let t = Instant::now();
+        let ours = page("shop", R1, Some(2));
+        a.page("x-abc", "shop", Some(&ours), wall(10, 0));
+        a.video("x-abc", Some(&clip("blob:1", 5.0)), t);
+        assert!(!a.on_air("x-abc", t), "one look can't tell it moves");
+        a.page("x-abc", "shop", Some(&ours), wall(10, 0));
+        a.video("x-abc", Some(&clip("blob:1", 20.0)), t);
+        assert!(a.on_air("x-abc", t));
+        assert!(a.no_chat("x-abc", t));
+        assert!(!a.may_reply("x-abc", t));
+        assert_eq!(a.live("x-abc").key, format!("x-abc:{R1}"));
+        // It stands still (the live is over), or is gone.
+        let later = t + QUIET + Duration::from_secs(1);
+        a.video("x-abc", Some(&clip("blob:1", 20.0)), later);
+        a.video("x-abc", None, later);
+        assert!(!a.on_air("x-abc", later));
+        assert!(!a.no_chat("x-abc", later));
+        // Chat arrives after all.
+        a.frame("x-abc", &rooms(&[R1]), false, later, wall(10, 5));
+        a.video("x-abc", Some(&clip("blob:1", 40.0)), later);
+        assert!(a.on_air("x-abc", later) && a.may_reply("x-abc", later));
+        assert!(!a.no_chat("x-abc", later));
+        // TikTok says the stream ended, while the last pictures still play.
+        a.frame("x-abc", &rooms(&[R1]), true, later, wall(10, 6));
+        a.video("x-abc", Some(&clip("blob:1", 50.0)), later);
+        assert!(!a.on_air("x-abc", later));
+    }
+
+    #[test]
+    fn a_video_counts_only_on_this_channels_live_page() {
+        let t = Instant::now();
+        for p in [
+            None,
+            Some(page("other", R1, Some(2))),
+            Some(page("shop", R1, Some(4))),
+            Some(page("shop", "", Some(2))),
+        ] {
+            let mut a = OnAir::default();
+            for s in [1.0, 16.0, 31.0] {
+                a.page("x-abc", "shop", p.as_ref(), wall(10, 0));
+                a.video("x-abc", Some(&clip("blob:1", s)), t);
+            }
+            assert!(!a.on_air("x-abc", t), "{p:?}");
+            assert!(!a.no_chat("x-abc", t), "{p:?}");
+        }
+    }
+
+    #[test]
+    fn another_live_on_the_same_page_stops_the_video_until_a_new_load() {
+        let t = Instant::now();
+        let ours = page("shop", R1, Some(2));
+        for by_frame in [false, true] {
+            let mut a = OnAir::default();
+            a.page("x-abc", "shop", Some(&ours), wall(10, 0));
+            a.video("x-abc", Some(&clip("blob:1", 5.0)), t);
+            a.video("x-abc", Some(&clip("blob:1", 20.0)), t);
+            assert!(a.on_air("x-abc", t));
+            if by_frame {
+                assert!(!a.accept("x-abc", &rooms(&[R2])));
+                a.other_live("x-abc");
+            } else {
+                a.video("x-abc", Some(&clip("blob:2", 1.0)), t);
+            }
+            assert!(!a.on_air("x-abc", t));
+            a.video("x-abc", Some(&clip("blob:1", 30.0)), t);
+            a.video("x-abc", Some(&clip("blob:1", 45.0)), t);
+            assert!(!a.on_air("x-abc", t), "not before the next load");
+            a.page("x-abc", "shop", None, wall(10, 5));
+            a.page("x-abc", "shop", Some(&ours), wall(10, 5));
+            a.video("x-abc", Some(&clip("blob:3", 5.0)), t);
+            a.video("x-abc", Some(&clip("blob:3", 20.0)), t);
+            assert!(a.on_air("x-abc", t));
         }
     }
 

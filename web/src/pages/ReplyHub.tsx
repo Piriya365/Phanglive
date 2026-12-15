@@ -25,6 +25,7 @@ export function ReplyHubPage({ tab }: { tab: string }) {
   const [busy, setBusy] = useState(false);
   const [chatOf, setChatOf] = useState<string | null>(null);
   const hosts = useHosts();
+  const shots = usePoll(async () => (await desktop()?.captureStatus?.())?.lives ?? [], 5000);
   const fileRef = useRef<HTMLInputElement>(null);
   const h = hub.data;
   const list = accts.data ?? [];
@@ -108,11 +109,12 @@ export function ReplyHubPage({ tab }: { tab: string }) {
               <div className="rule-list">
                 {h.live.map((l) => {
                   const ok = l.hubSeen && Date.now() - new Date(l.hubSeen).getTime() < 30000;
+                  const noChat = shots.data?.some((x) => x.sessionId === l.sessionId && x.noChat);
                   return (
                     <div key={l.sessionId} className="hub-live">
                       <div>
                         <b>{l.nickname || '@' + l.handle}</b>{' '}
-                        {l.hubNote ? <Badge tone="warn">{l.hubNote}</Badge> : ok ? <Badge tone="ok">อ่านแชทได้</Badge> : <Badge tone="info">{l.external ? 'รอช่องเริ่มไลฟ์ / กำลังเข้าห้อง…' : 'กำลังเข้าห้อง…'}</Badge>}
+                        {l.hubNote ? <Badge tone="warn">{l.hubNote}</Badge> : ok ? <Badge tone="ok">อ่านแชทได้</Badge> : noChat ? <Badge tone="warn">เข้าไลฟ์แล้ว แต่ยังไม่ได้รับแชท</Badge> : <Badge tone="info">{l.external ? 'รอช่องเริ่มไลฟ์ / กำลังเข้าห้อง…' : 'กำลังเข้าห้อง…'}</Badge>}
                         <div className="muted small">คอมเมนต์ลูกค้า {l.chatCount} · โพสต์แล้ว {l.repliesSent} (ประกาศ {l.promoCount}) · รอส่ง {l.pending}{l.repliesFailed ? ` · ส่งไม่สำเร็จ ${l.repliesFailed}` : ''}{h.promo.enabled && l.promoNextIn >= 0 ? ` · ประกาศถัดไปใน ${fmtWait(l.promoNextIn)}` : ''}</div>
                         <HostsNow s={hosts?.s ?? null} handle={l.handle} />
                       </div>

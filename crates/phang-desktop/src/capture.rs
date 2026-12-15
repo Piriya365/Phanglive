@@ -186,6 +186,8 @@ pub struct LiveStatus {
     pub error: Option<String>,
     /// A channel added by @handle that is not live now: no snapshots until it is.
     pub waiting: bool,
+    /// The live plays but TikTok sends this page no live data (filled in when asked).
+    pub no_chat: bool,
 }
 
 /// Status of every live with a capture loop, by hub window label.

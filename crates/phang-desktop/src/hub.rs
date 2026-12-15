@@ -172,6 +172,7 @@ async fn watch_page(shell: Arc<Shell>, e: HubEntry) {
     if !crate::onair::watches_channel(&e.session_id) {
         return;
     }
+    let mut said = None;
     loop {
         tokio::time::sleep(PAGE_EVERY).await;
         if shell.quitting.load(Ordering::SeqCst)
@@ -180,6 +181,7 @@ async fn watch_page(shell: Arc<Shell>, e: HubEntry) {
             return;
         }
         if !on_channel(&e.window, &e.handle) {
+            lock(&shell.onair).other_live(&e.session_id);
             continue; // the hub loop brings it back
         }
         let page = match phang_native::eval_json(e.window.as_ref(), scripts::PAGE_ROOM_JS).await {
@@ -189,11 +191,39 @@ async fn watch_page(shell: Arc<Shell>, e: HubEntry) {
             Err(err) if err == "webview closed" => return,
             Err(_) => None,
         };
-        let on_air = {
+        let video = phang_native::eval_json(e.window.as_ref(), scripts::PAGE_VIDEO_JS)
+            .await
+            .ok()
+            .and_then(|v| serde_json::from_value::<Option<crate::onair::PageVideo>>(v).ok())
+            .flatten();
+        // The page may have moved while it was asked.
+        if !on_channel(&e.window, &e.handle) {
+            lock(&shell.onair).other_live(&e.session_id);
+            continue;
+        }
+        let (on_air, no_chat) = {
             let mut onair = lock(&shell.onair);
+            let now = Instant::now();
             onair.page(&e.session_id, &e.handle, page.as_ref(), chrono::Utc::now());
-            onair.on_air(&e.session_id, Instant::now())
+            onair.video(&e.session_id, video.as_ref(), now);
+            (
+                onair.on_air(&e.session_id, now),
+                onair.no_chat(&e.session_id, now),
+            )
         };
+        let state = (
+            on_air,
+            no_chat,
+            page.is_some(),
+            page.as_ref().and_then(|p| p.status),
+        );
+        if said != Some(state) {
+            said = Some(state);
+            eprintln!(
+                "hub {}: on air {on_air}, no chat {no_chat}, page data {}, status {:?}",
+                e.label, state.2, state.3
+            );
+        }
         if !on_air {
             reload(&shell, &e, RELOAD_IDLE_EVERY, "not live");
         }

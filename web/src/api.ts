@@ -473,6 +473,8 @@ export interface CaptureLiveStatus {
   problem?: 'permission' | 'missing' | 'write' | 'snapshot' | 'elsewhere' | null;
   /** A channel added by @handle that is not live now: no snapshots until it is. */
   waiting?: boolean;
+  /** The live plays but TikTok sends this page no chat. */
+  noChat?: boolean;
   error?: string | null;
 }
 
