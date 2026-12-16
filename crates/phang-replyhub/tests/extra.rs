@@ -687,3 +687,36 @@ fn channel_pictures_follow_the_channel() {
     .unwrap();
     assert!(none.icons.is_empty());
 }
+
+#[test]
+fn order_and_stars_follow_the_channel() {
+    let mut c = HubCfg::default();
+    let a = c.add_external_channel("1", "ก", "shop_one", "");
+    let b = c.add_external_channel("2", "ข", "shop_two", "");
+    assert!(
+        !c.to_stored().contains("order\":["),
+        "nothing set: saved as before"
+    );
+    let p = HubPatch::from_json(
+        &serde_json::json!({"order": [b, a, "ghost", b], "stars": [a, "ghost"]}).to_string(),
+    )
+    .unwrap();
+    let mut c = apply_patch(&c, &p, |x| x == "acc1").unwrap();
+    assert_eq!(c.order, [b.clone(), a.clone()]);
+    assert_eq!(c.stars.join(","), a);
+    assert_eq!(HubCfg::from_stored(Some(&c.to_stored())), c);
+    let mut ids = vec!["acc1".to_string(), b.clone(), a.clone()];
+    ids.sort_by_key(|id| c.rank(id));
+    assert_eq!(ids, [a.clone(), b.clone(), "acc1".into()]);
+
+    let input = AddChannelInput {
+        handle: "shop_three".into(),
+        owned: true,
+        ..Default::default()
+    };
+    c.edit_external_channel(&a, &input, "9").unwrap();
+    assert_eq!((c.order[1].as_str(), c.stars[0].as_str()), ("x-9", "x-9"));
+    c.remove_external_channel("x-9").unwrap();
+    assert_eq!(c.order, [b]);
+    assert!(c.stars.is_empty());
+}

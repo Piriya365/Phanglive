@@ -30,6 +30,8 @@ export interface Channel {
   icon?: string;
   /** Its TikTok picture. */
   photo?: string;
+  /** The seller's favourite: listed first. */
+  star: boolean;
   /** Goes live from this app. */
   account?: Account;
   /** The assistant joins its lives. */
@@ -145,7 +147,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     const live = hub.live.find((l) => l.accountId === id);
     const shot = live && shots.find((s) => s.sessionId === live.sessionId);
     const host = handle ? hosts?.s?.lives.find((l) => l.now && l.handle.toLowerCase() === handle.toLowerCase()) : undefined;
-    return { icon: hub.icons?.[id], photo: photoP.data?.[handle.toLowerCase()], joined: hub.channels.includes(id), hub: live, shot, host };
+    return { icon: hub.icons?.[id], photo: photoP.data?.[handle.toLowerCase()], star: !!hub.stars?.includes(id), joined: hub.channels.includes(id), hub: live, shot, host };
   };
   const channels: Channel[] = [
     ...accounts.map((a): Channel => {
@@ -162,6 +164,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
       return { id: x.id, name: x.name, handle: x.handle, ...b, live, since: live ? since : undefined, sessionId: b.hub?.sessionId };
     }),
   ];
+
+  const place = (c: Channel) => { const at = hub.order?.indexOf(c.id) ?? -1; return at < 0 ? Infinity : at; };
+  channels.sort((a, b) => Number(b.star) - Number(a.star) || (place(a) === place(b) ? 0 : place(a) - place(b)));
 
   const posts = (!hub.noReplies && hub.lines.length > 0) || (hub.promo.enabled && hub.promoLines.length > 0);
   const switchOn = (on: boolean) => {

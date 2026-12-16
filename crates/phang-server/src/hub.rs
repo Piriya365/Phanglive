@@ -54,6 +54,8 @@ fn decode_patch(v: &J) -> Option<HubPatch> {
         "noReplies",
         "promo",
         "icons",
+        "order",
+        "stars",
     ];
     for (i, val) in Fields::of(v, &names, &mut err).items {
         match i {
@@ -66,6 +68,8 @@ fn decode_patch(v: &J) -> Option<HubPatch> {
             6 => set_opt_map(val, &mut p.handles, &mut err),
             7 => gojson::set_opt_bool(val, &mut p.no_replies, &mut err),
             9 => set_opt_map(val, &mut p.icons, &mut err),
+            10 => gojson::set_opt_vec_str(val, &mut p.order, &mut err),
+            11 => gojson::set_opt_vec_str(val, &mut p.stars, &mut err),
             _ => match val {
                 J::Null => p.promo = None,
                 J::Obj(_) => {
@@ -228,7 +232,9 @@ impl App {
             ]));
         }
         let mut monitor = Vec::new();
-        for id in &c.channels {
+        let mut chosen: Vec<&String> = c.channels.iter().collect();
+        chosen.sort_by_key(|id| c.rank(id));
+        for id in chosen {
             let ext = is_ext_id(id);
             let (mut name, mut handle) = (String::new(), String::new());
             if ext {
@@ -283,6 +289,8 @@ impl App {
                 "icons",
                 J::map(c.icons.iter().map(|(k, v)| (k.clone(), J::str(v)))),
             ),
+            ("order", J::Arr(c.order.iter().map(J::str).collect())),
+            ("stars", J::Arr(c.stars.iter().map(J::str).collect())),
             ("extra", from_serde(&c.extra)),
             ("live", J::Arr(live)),
             ("gapMin", J::int(HUB_GAP_MIN)),

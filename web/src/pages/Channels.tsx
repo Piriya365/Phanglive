@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, type HostLive } from '../api';
 import { go } from '../App';
 import { errMsg, missing, nextMessage, onlyHelper, useData, watch, watchAll, type Channel } from '../data';
 import { formatCountdown, secondsUntil } from '../format';
-import { Confirm, Face, Icon, More, Notice, TILES, Tile, toast, useNow } from '../ui';
+import { Confirm, Face, Icon, More, Notice, Star, TILES, Tile, toast, useNow } from '../ui';
 import { AddChannel, DeleteChannel } from './ChannelForms';
 import { clock, minutes, namesOf, onCamera, ribbon, usePhotos } from './Hosts';
 
@@ -61,7 +61,10 @@ export function StartButton({ c }: { c: Channel }) {
 export function ChannelsPage() {
   const d = useData();
   const [adding, setAdding] = useState(false);
-  const all = d.channels.filter((c) => !onlyHelper(c, d));
+  const listed = d.channels.filter((c) => !onlyHelper(c, d));
+  // Only channels that stand together can change places: live or not, with a star or without.
+  const sort = useSort(listed.map((c) => ({ id: c.id, group: `${c.live} ${c.star}` })), (ids) => d.save({ order: [...ids, ...d.channels.map((c) => c.id).filter((id) => !ids.includes(id))] }));
+  const all = sort.ids.map((id) => listed.find((c) => c.id === id)!);
   const live = all.filter((c) => c.live);
   const idle = all.filter((c) => !c.live);
   // A clip channel that can go live needs no assistant: don't hold its seller up with the steps.
@@ -89,12 +92,113 @@ export function ChannelsPage() {
           ? <Notice action={<button className="btn" disabled={d.busy} onClick={() => d.switchOn(true)}>เปิดผู้ช่วย</button>}>ผู้ช่วยปิดอยู่ ตอนนี้จึงไม่เก็บแชท ไม่จับเวลา และไม่ส่งข้อความให้ช่องไหน</Notice>
           : null}
 
-      {live.length ? <div className="live-grid">{live.map((c) => <LiveCard key={c.id} c={c} />)}</div> : null}
+      {live.length ? <div className="live-grid">{live.map((c) => <LiveCard key={c.id} c={c} move={sort.item(c.id, c.name)} />)}</div> : null}
       {live.length && idle.length ? <h2 className="sub-h">ยังไม่ไลฟ์</h2> : null}
-      {idle.map((c) => <IdleRow key={c.id} c={c} />)}
+      {idle.map((c) => <IdleRow key={c.id} c={c} move={sort.item(c.id, c.name)} />)}
       {adding ? <AddChannel onClose={() => setAdding(false)} /> : null}
     </div>
   );
+}
+
+interface Move { box: { ref: (el: HTMLElement | null) => void; className: string }; grip: React.ReactNode }
+
+/** Putting things in another order with the pointer (they make room under it) or the arrow keys. */
+function useSort(items: { id: string; group: string }[], keep: (ids: string[]) => Promise<unknown>) {
+  const now = items.map((i) => i.id);
+  const els = useRef(new Map<string, HTMLElement>());
+  const latest = useRef(items);
+  latest.current = items;
+  const [held, setHeld] = useState('');
+  const [moved, setMoved] = useState<string[] | null>(null);
+  const stop = useRef<() => void>(() => {});
+  useEffect(() => () => stop.current(), []);
+  // A channel added or removed meanwhile: what was held no longer fits.
+  const ids = moved && moved.length === now.length && moved.every((id) => now.includes(id)) ? moved : now;
+  const groupOf = (id: string) => latest.current.find((i) => i.id === id)?.group;
+  const swap = (list: string[], id: string, over: string) => {
+    const at = list.indexOf(over);
+    const rest = list.filter((x) => x !== id);
+    rest.splice(at, 0, id);
+    return rest;
+  };
+  const finish = async (list: string[]) => { await keep(list); setMoved(null); };
+
+  const start = (id: string, e: React.PointerEvent) => {
+    if (e.button) return;
+    e.preventDefault();
+    const from = ids;
+    let list = ids;
+    let over = '';
+    let y = e.clientY;
+    const main = document.querySelector('.main');
+    setHeld(id);
+    const onMove = (p: PointerEvent) => {
+      y = p.clientY;
+      const hit = list.find((x) => {
+        const b = els.current.get(x)?.getBoundingClientRect();
+        return b && p.clientX >= b.left && p.clientX <= b.right && p.clientY >= b.top && p.clientY <= b.bottom;
+      }) ?? '';
+      // One change each time another one is entered: cards differ in height and would flicker.
+      if (hit === over) return;
+      over = hit;
+      if (!hit || hit === id || groupOf(hit) !== groupOf(id)) return;
+      list = swap(list, id, hit);
+      setMoved(list);
+    };
+    const scroll = setInterval(() => {
+      const b = main?.getBoundingClientRect();
+      if (!main || !b) return;
+      if (y < b.top + 48) main.scrollTop -= 10;
+      else if (y > b.bottom - 48) main.scrollTop += 10;
+    }, 16);
+    const end = (save: boolean) => {
+      stop.current();
+      setHeld('');
+      if (save && list.join() !== from.join()) finish(list);
+      else setMoved(null);
+    };
+    const onUp = () => end(true);
+    const onCancel = () => end(false);
+    const onKey = (k: KeyboardEvent) => { if (k.key === 'Escape') end(false); };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('keydown', onKey);
+    stop.current = () => {
+      clearInterval(scroll);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('keydown', onKey);
+      stop.current = () => {};
+    };
+  };
+  const step = async (id: string, by: number) => {
+    const same = ids.filter((x) => groupOf(x) === groupOf(id));
+    const over = same[same.indexOf(id) + by];
+    if (!over) return;
+    const list = swap(ids, id, over);
+    setMoved(list);
+    await finish(list);
+    els.current.get(id)?.querySelector<HTMLElement>('.grip')?.focus();
+  };
+  const item = (id: string, name: string): Move => ({
+    box: { ref: (el) => { if (el) els.current.set(id, el); else els.current.delete(id); }, className: held === id ? 'held' : '' },
+    grip: ids.length < 2 ? null : (
+      <button type="button" className="icon-btn grip" aria-label={`ย้ายที่ ${name} ลาก หรือกดลูกศรขึ้นลง`} title="ลากเพื่อย้ายที่" onPointerDown={(e) => start(id, e)}
+        onKeyDown={(e) => {
+          const by = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 }[e.key];
+          if (by) { e.preventDefault(); step(id, by); }
+        }}>{Icon.grip}</button>
+    ),
+  });
+  return { ids, item };
+}
+
+/** The star of a channel, saved at once. */
+export function ChannelStar({ c }: { c: Channel }) {
+  const { hub, busy, save } = useData();
+  return <Star on={c.star} name={c.name} disabled={busy} onChange={(on) => save({ stars: on ? [...(hub.stars ?? []), c.id] : (hub.stars ?? []).filter((x) => x !== c.id) })} />;
 }
 
 /** Trouble between the assistant and this live, in plain words; '' when all is well. */
@@ -105,20 +209,21 @@ export function trouble(c: Channel, on: boolean): string {
   return c.shot?.noChat ? 'เข้าไลฟ์แล้ว แต่ TikTok ยังไม่ส่งแชทมา' : 'ผู้ช่วยกำลังเข้าห้องไลฟ์';
 }
 
-function LiveCard({ c }: { c: Channel }) {
+function LiveCard({ c, move }: { c: Channel; move: Move }) {
   const { hub, hosts } = useData();
   const next = nextMessage(hub, c.hub);
   const l = c.account?.live;
   const bad = trouble(c, hub.enabled);
   return (
-    <section className="card live-card">
+    <section ref={move.box.ref} className={`card live-card ${move.box.className}`}>
       <div className="top">
         <Tile name={c.name} icon={c.icon} photo={c.photo} size={76} />
         <div>
-          <a className="ch-name" href={`#/channel/${c.id}`}>{c.name}</a>
+          <div className="named"><a className="ch-name" href={`#/channel/${c.id}`}>{c.name}</a><ChannelStar c={c} /></div>
           <div className="muted truncate">{c.handle ? '@' + c.handle : 'ยังไม่ได้ใส่ชื่อ @'}</div>
         </div>
         <LivePill c={c} />
+        {move.grip}
       </div>
 
       {c.host ? <OnCamera l={c.host} /> : hosts && c.handle && !hosts.isOn(c.handle)
@@ -173,7 +278,7 @@ function OnCamera({ l }: { l: HostLive }) {
   );
 }
 
-function IdleRow({ c }: { c: Channel }) {
+function IdleRow({ c, move }: { c: Channel; move: Move }) {
   const { hub, hosts } = useData();
   const now = useNow();
   const [gone, setGone] = useState(false);
@@ -186,10 +291,11 @@ function IdleRow({ c }: { c: Channel }) {
     : a ? `ก่อนไลฟ์: ${todo.map((t) => t.text).join(' · ')}`
     : !c.handle ? 'ยังไม่ได้ใส่ชื่อ @ ของช่อง' : joinNote;
   return (
-    <section className="card idle">
+    <section ref={move.box.ref} className={`card idle ${move.box.className}`}>
+      {move.grip}
       <Tile name={c.name} icon={c.icon} photo={c.photo} size={48} />
-      <div>
-        <a className="ch-name" href={`#/channel/${c.id}`}>{c.name}</a>
+      <div className="who">
+        <div className="named"><a className="ch-name" href={`#/channel/${c.id}`}>{c.name}</a><ChannelStar c={c} /></div>
         <div className="muted truncate">{text}</div>
       </div>
       {ready ? <StartButton c={c} /> : todo.length ? <a className="btn" href={`#/channel/${c.id}/setup/${todo[0].section}`}>ตั้งค่าต่อ</a> : null}

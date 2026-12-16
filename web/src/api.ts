@@ -112,6 +112,10 @@ export interface ReplyHub {
   handles: Record<string, string>;
   /** Channel id → the picture picked for it (see `TILES`). */
   icons: Record<string, string>;
+  /** Channel ids as the seller put them; the rest come after. */
+  order: string[];
+  /** Channel ids with a star: always first. */
+  stars: string[];
   extra: { id: string; name: string; handle: string; addedAt: string }[];
   monitor: { id: string; name: string; handle: string; external: boolean; live: boolean }[];
   promo: { enabled: boolean; lines: string; everyMin: number; everyMax: number; mode: 'random' | 'fixed'; order: 'random' | 'sequence' };

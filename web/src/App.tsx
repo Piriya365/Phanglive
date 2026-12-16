@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, desktop, type UpdateState } from './api';
-import { DataProvider, useData } from './data';
-import { Icon, Logo, Pills, Pop, Switch, Toaster, toast, usePoll } from './ui';
+import { DataProvider, accountTitle, useData } from './data';
+import { Icon, Logo, Notice, Pills, Pop, Switch, Tile, Toaster, toast, usePoll } from './ui';
 import { ChannelsPage } from './pages/Channels';
 import { ChannelPage } from './pages/Channel';
 import { VideosPage } from './pages/Videos';
@@ -72,47 +72,65 @@ function Shell() {
         <Pills label="หน้า" items={tabs} value={section} href={(k) => `#/${k}`} />
         <div className="topbar-right">
           <UpdateButton u={u} />
-          <label className="assist" title={d.hub.enabled ? 'ผู้ช่วยเข้าไลฟ์ของช่องที่เลือกไว้ เก็บแชท จับเวลา และส่งข้อความ' : 'ผู้ช่วยปิดอยู่ จะไม่เข้าไลฟ์ช่องไหน'}>
-            <span className={d.hub.enabled ? '' : 'muted'}>{d.hub.enabled ? 'ผู้ช่วยทำงานอยู่' : 'ผู้ช่วยปิดอยู่'}</span>
-            <Switch on={d.hub.enabled} label="ผู้ช่วย" disabled={d.busy} onChange={d.switchOn} />
-          </label>
+          <Assistant />
           <a className={`btn icon ${section === 'settings' ? 'on' : ''}`} href="#/settings" aria-label="ตั้งค่า" title="ตั้งค่า">{Icon.sliders}</a>
         </div>
       </header>
       <main className="main">
+        <Troubles />
         {page}
         {/* Always there, so that text not saved yet survives a look at another page. */}
         <div hidden={section !== 'comments'}><CommentsPage tab={route[1] ?? ''} /></div>
         {d.hosts ? <div hidden={section !== 'hosts'}><HostsPage /></div> : null}
       </main>
-      <BottomBar u={u} />
     </div>
   );
 }
 
-function BottomBar({ u }: { u: Updater }) {
-  const { hub, helper, signedIn, cloud } = useData();
-  const sys = usePoll(() => api.system(), 5000);
-  const st = u.state;
+/** The account the assistant goes into lives with, what it is doing, and its switch. */
+function Assistant() {
+  const d = useData();
+  const { hub, helper, signedIn, cloud } = d;
+  const own = d.channels.find((c) => c.id === helper?.id);
+  const name = own ? (own.handle ? '@' + own.handle : own.name) : '';
+  const inside = d.channels.filter((c) => c.hub && c.live);
+  const top = !signedIn ? (helper?.hasCookie ? 'หลุดจากระบบ TikTok' : 'ผู้ช่วยยังไม่พร้อม') : !hub.enabled ? 'ผู้ช่วยปิดอยู่' : 'เข้าไลฟ์ด้วย';
   return (
-    <footer className="botbar">
-      {signedIn
-        ? <a className="bot" href="#/settings/helper"><span className={`dot ${hub.enabled ? 'ok' : ''}`} />เข้าไลฟ์ด้วย {helper!.handle ? '@' + helper!.handle : helper!.name || 'บัญชีที่เลือกไว้'}</a>
-        : <a className="bot warn" href="#/settings/helper">{Icon.warn}{helper?.hasCookie ? 'ผู้ช่วยหลุดจากระบบ TikTok' : 'ยังไม่ได้เข้าสู่ระบบ TikTok'}</a>}
-      {cloud?.enabled ? (
-        cloud.error ? <a className="bot warn" href="#/settings/captures" title={cloud.error}>{Icon.warn}ยังส่งข้อมูลไม่ได้ รอส่ง {cloud.pending} รายการ</a>
-          : cloud.pending ? <a className="bot" href="#/settings/captures"><span className="dot warn" />กำลังส่งข้อมูล {cloud.pending} รายการ</a>
-          : cloud.lastSentAt ? <a className="bot" href="#/settings/captures"><span className="dot ok" />ส่งข้อมูลครบแล้ว เมื่อ {cloud.lastSentAt.slice(0, 5)}</a> : null
-      ) : null}
-      {sys.error ? <span className="bot warn">{Icon.warn}ติดต่อเครื่องยนต์ของแอปไม่ได้</span>
-        : sys.data && !sys.data.ffmpegFound ? <a className="bot warn" href="#/settings/system">{Icon.warn}ไม่พบ ffmpeg จึงเริ่มไลฟ์จากคลิปไม่ได้</a> : null}
-      <span className="bot-end">
-        <span title={st?.phase === 'unsupported' || st?.phase === 'error' ? st.error ?? '' : ''}>เวอร์ชัน {st?.current ?? sys.data?.version ?? '—'}{st?.phase === 'upToDate' ? ' ล่าสุดแล้ว' : ''}</span>
-        {st && ['idle', 'checking', 'upToDate', 'error'].includes(st.phase)
-          ? <button className="link-btn" disabled={st.phase === 'checking'} onClick={u.check}>{st.phase === 'checking' ? 'กำลังตรวจ…' : 'ตรวจหาอัปเดต'}</button> : null}
-      </span>
-    </footer>
+    <div className={`assist ${!signedIn ? 'warn' : hub.enabled ? 'on' : ''}`}>
+      <Pop className="assist-pop" button={(open, toggle) => (
+        <button type="button" className="assist-who" aria-expanded={open} aria-label={`บัญชีของผู้ช่วย ${top} ${name}`} onClick={toggle}>
+          {signedIn ? <Tile name={accountTitle(helper!)} photo={own?.photo} size={34} /> : <span className="tile warn-tile">{Icon.warn}</span>}
+          <span><small>{top}</small><b>{signedIn ? name : 'เข้าสู่ระบบ TikTok'}</b></span>
+        </button>
+      )}>
+        {(close) => (
+          <div role="dialog" aria-label="บัญชีของผู้ช่วย">
+            <h3>{!signedIn ? 'ผู้ช่วยยังเข้าไลฟ์ไม่ได้' : hub.enabled ? `ผู้ช่วยเข้าไลฟ์ด้วย ${name}` : 'ผู้ช่วยปิดอยู่'}</h3>
+            <p className="muted">{!signedIn ? (helper?.hasCookie ? 'บัญชีนี้หลุดจากระบบ TikTok เข้าสู่ระบบใหม่ก่อน' : 'ต้องมีบัญชี TikTok หนึ่งบัญชีไว้เข้าไลฟ์แทนคุณ')
+              : !hub.enabled ? `เมื่อเปิดสวิตช์ จะเข้าไลฟ์ด้วย ${name}`
+              : inside.length ? `กำลังอยู่ใน ${inside.length} ไลฟ์` : 'ยังไม่มีช่องไหนไลฟ์ ช่องขึ้นเมื่อไรจะเข้าไปเอง'}</p>
+            {hub.enabled && inside.length ? <div className="col" style={{ gap: 4, marginBottom: 14 }}>{inside.map((c) => <a key={c.id} className="assist-live" href={`#/channel/${c.id}`} onClick={close}><Tile name={c.name} icon={c.icon} photo={c.photo} size={30} /><span className="truncate">{c.name}</span></a>)}</div> : null}
+            {cloud?.enabled ? <p className="muted small">{cloud.error ? `ยังส่งข้อมูลขึ้นเซิร์ฟเวอร์ไม่ได้ รอส่ง ${cloud.pending} รายการ` : cloud.pending ? `กำลังส่งข้อมูล ${cloud.pending} รายการ` : cloud.lastSentAt ? `ส่งข้อมูลขึ้นเซิร์ฟเวอร์ครบแล้ว เมื่อ ${cloud.lastSentAt.slice(0, 5)}` : 'ยังไม่มีข้อมูลต้องส่งขึ้นเซิร์ฟเวอร์'}</p> : null}
+            {signedIn ? <a className="btn" href="#/settings/helper" onClick={close}>เปลี่ยนบัญชี</a>
+              : <button className="btn primary" disabled={d.busy} onClick={() => { close(); d.signIn(helper?.id ?? ''); }}>เข้าสู่ระบบ TikTok</button>}
+          </div>
+        )}
+      </Pop>
+      <Switch on={hub.enabled} label="ผู้ช่วย" title={hub.enabled ? 'ปิดผู้ช่วย' : 'เปิดผู้ช่วย'} disabled={d.busy} onChange={d.switchOn} />
+    </div>
   );
+}
+
+/** Only when something is wrong. */
+function Troubles() {
+  const { cloud, accounts } = useData();
+  const sys = usePoll(() => api.system(), 5000);
+  const list = [
+    sys.error ? <Notice key="engine">ติดต่อเครื่องยนต์ของแอปไม่ได้ ถ้ายังไม่หาย ปิดแล้วเปิดแอปใหม่</Notice> : null,
+    !sys.error && sys.data && !sys.data.ffmpegFound && accounts.some((a) => a.playlistId) ? <Notice key="ffmpeg" action={<a className="btn" href="#/settings/system">ดูวิธีแก้</a>}>ไม่พบ ffmpeg จึงเริ่มไลฟ์จากคลิปไม่ได้</Notice> : null,
+    cloud?.enabled && cloud.error ? <Notice key="cloud" action={<a className="btn" href="#/settings/captures">ดูรายละเอียด</a>}>ยังส่งข้อมูลขึ้นเซิร์ฟเวอร์ไม่ได้ รอส่ง {cloud.pending} รายการ จะส่งต่อเองเมื่อเชื่อมต่อได้</Notice> : null,
+  ].filter(Boolean);
+  return list.length ? <div className="troubles">{list}</div> : null;
 }
 
 // ---- auto-update (desktop app) ----
@@ -137,9 +155,6 @@ function useUpdate(): Updater {
       try {
         const s = await d!.updateCheck!();
         setU(s);
-        if (s.phase === 'upToDate') toast(`เป็นเวอร์ชันล่าสุดแล้ว (${s.current})`);
-        else if (s.phase === 'available') toast(`มีเวอร์ชันใหม่ ${s.latest} กดปุ่มอัปเดตที่แถบบน`, 'info');
-        else if (s.phase === 'error' && s.error) toast(s.error, 'error');
       } catch (e) { toast(String(e), 'error'); }
     },
     install: async () => {
@@ -158,7 +173,26 @@ const noteLines = (t: string) => t.split('\n').map((l) => l.replace(/^\s*(?:[-*�
 function UpdateButton({ u }: { u: Updater }) {
   const lives = useData().channels.filter((c) => c.live).length;
   const s = u.state;
-  if (!s || !['available', 'downloading', 'installing'].includes(s.phase)) return null;
+  if (!s) return null;
+  if (!['available', 'downloading', 'installing'].includes(s.phase)) {
+    const checking = s.phase === 'checking';
+    const can = s.phase !== 'unsupported';
+    return (
+      <Pop className="upd" button={(open, toggle) => (
+        <button className={`btn upd-btn ${open ? 'on' : ''}`} aria-expanded={open} aria-label={`อัปเดต ตอนนี้เวอร์ชัน ${s.current}`} onClick={() => { if (!open && can && !checking) u.check(); toggle(); }}>
+          {Icon.refresh}<span>อัปเดต</span>
+        </button>
+      )}>
+        {() => (
+          <div role="dialog" aria-label="อัปเดต">
+            <h3>{checking ? 'กำลังตรวจหาเวอร์ชันใหม่' : s.phase === 'upToDate' ? 'เป็นเวอร์ชันล่าสุดแล้ว' : s.phase === 'error' ? 'ตรวจหาอัปเดตไม่ได้' : 'อัปเดต'}</h3>
+            <p className="muted">ตอนนี้ใช้เวอร์ชัน {s.current}{s.error ? <><br />{s.error}</> : null}</p>
+            {can ? <button className="btn" disabled={checking} onClick={u.check}>{checking ? 'กำลังตรวจ…' : 'ตรวจอีกครั้ง'}</button> : null}
+          </div>
+        )}
+      </Pop>
+    );
+  }
   const working = s.phase !== 'available';
   return (
     <Pop className="upd" button={(open, toggle) => (

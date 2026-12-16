@@ -213,6 +213,14 @@ export function Tile({ name, icon, photo, size }: { name: string; icon?: string;
 // A Thai name can start with a vowel that is written before its consonant.
 const firstLetter = (n: string) => (n.replace(/^[@\s]+/, '').match(/^[เแโใไ]?[^\s]/u)?.[0] ?? '?').toUpperCase();
 
+/** Marks a channel as a favourite. */
+export function Star({ on, name, disabled, onChange }: { on: boolean; name: string; disabled?: boolean; onChange: (on: boolean) => void }) {
+  const t = on ? `เอาดาวของ ${name} ออก` : `ปักดาวให้ ${name} จะอยู่บนสุดเสมอ`;
+  return <button type="button" className={`star ${on ? 'on' : ''}`} aria-pressed={on} aria-label={t} title={t} disabled={disabled} onClick={() => onChange(!on)}>
+    <svg viewBox="0 0 24 24" width="20" height="20" strokeWidth="1.8" strokeLinejoin="round"><path d="m12 3.6 2.6 5.3 5.8.8-4.200 4.100 1 5.800-5.200-2.700-5.200 2.700 1-5.800-4.200-4.100 5.800-.8z" /></svg>
+  </button>;
+}
+
 /** A person: their photo, else a plain figure. Orange while they are on camera. */
 export function Face({ src, size, on }: { src?: string; size: number; on?: boolean }) {
   return (
@@ -276,6 +284,7 @@ export const Icon = {
   down2: <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 4v11M7 11l5 5 5-5M4 20h16"/></svg>,
   send: <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round"><path d="M21 3 3 10.500l7.5 3L14 21z"/></svg>,
   pencil: <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round"><path d="m4 20 1-5L16 4l4 4L9 19z"/></svg>,
+  refresh: <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20 11a8 8 0 0 0-14.500-3.500L4 9M4 4v5h5M4 13a8 8 0 0 0 14.500 3.500L20 15M20 20v-5h-5"/></svg>,
   grip: <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M5 6.500h14M5 12h14M5 17.500h14"/></svg>,
   minus: <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.2"><path d="M5 12h14"/></svg>,
   check: <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12.5 4.5 4.500L19 7.5"/></svg>,

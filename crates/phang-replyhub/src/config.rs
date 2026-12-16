@@ -142,6 +142,20 @@ pub struct HubCfg {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub icons: BTreeMap<String, String>,
+    /// Channel ids in the order the seller put them; channels not in it come after.
+    #[serde(
+        default,
+        deserialize_with = "lenient",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub order: Vec<String>,
+    /// Channel ids the seller gave a star: shown before the others.
+    #[serde(
+        default,
+        deserialize_with = "lenient",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub stars: Vec<String>,
 }
 
 impl Default for HubCfg {
@@ -159,6 +173,8 @@ impl Default for HubCfg {
             promo: PromoCfg::default(),
             no_replies: false,
             icons: BTreeMap::new(),
+            order: Vec::new(),
+            stars: Vec::new(),
         };
         c.normalize();
         c
@@ -200,6 +216,15 @@ impl HubCfg {
         self.extra.iter().find(|x| x.id == id)
     }
 
+    /// Sorts channels as the seller sees them: stars first, then their order, then the rest.
+    pub fn rank(&self, id: &str) -> (bool, usize) {
+        let at = self.order.iter().position(|x| x == id);
+        (
+            !self.stars.iter().any(|x| x == id),
+            at.unwrap_or(usize::MAX),
+        )
+    }
+
     /// The config part of `hubFor`: the hub is on, has an account, and this channel is chosen.
     /// The server must also check that the hub account exists and is signed in to TikTok
     /// (`HasCookie`) before treating the channel as covered.
@@ -239,6 +264,10 @@ pub struct HubPatch {
     pub promo: Option<PromoPatch>,
     /// Channel id → picture name ("" or null = none).
     pub icons: Option<BTreeMap<String, Option<String>>>,
+    /// The whole list of channel ids, in order.
+    pub order: Option<Vec<String>>,
+    /// The whole list of channels with a star.
+    pub stars: Option<Vec<String>>,
 }
 
 /// Reads the first JSON value of a request body like Go's `json.NewDecoder(r).Decode` (a body of
@@ -372,6 +401,21 @@ pub fn apply_patch(
                 c.icons.insert(id.clone(), name.to_string());
             }
         }
+    }
+    let known_ids = |c: &HubCfg, ids: &[String]| {
+        let mut out: Vec<String> = Vec::new();
+        for id in ids {
+            if !out.contains(id) && (c.extra(id).is_some() || account_exists(id)) {
+                out.push(id.clone());
+            }
+        }
+        out
+    };
+    if let Some(ids) = &patch.order {
+        c.order = known_ids(&c, ids);
+    }
+    if let Some(ids) = &patch.stars {
+        c.stars = known_ids(&c, ids);
     }
     if let Some(m) = patch.mention {
         c.mention = m;
@@ -548,7 +592,8 @@ impl HubCfg {
             plan_add_channel(&others, &input)?;
         if !same {
             let fresh = format!("{EXT_PREFIX}{new_id}");
-            for c in self.channels.iter_mut().filter(|c| *c == id) {
+            let lists = [&mut self.channels, &mut self.order, &mut self.stars];
+            for c in lists.into_iter().flatten().filter(|c| *c == id) {
                 c.clone_from(&fresh);
             }
             if let Some(icon) = self.icons.remove(id) {
@@ -568,7 +613,9 @@ impl HubCfg {
             return Err(ApiError::new(404, "NOT_FOUND", "ไม่พบช่องนี้"));
         }
         self.extra.retain(|x| x.id != id);
-        self.channels.retain(|c| c != id);
+        for list in [&mut self.channels, &mut self.order, &mut self.stars] {
+            list.retain(|c| c != id);
+        }
         self.icons.remove(id);
         Ok(())
     }

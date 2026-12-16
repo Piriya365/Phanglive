@@ -6,7 +6,7 @@ import { Empty, Face, Icon, Notice, Pills, Switch, Tile, toast, useNow, usePoll 
 import { LiveTools } from './AccountExtras';
 import { SECTIONS } from './AppLive';
 import { ChannelBasics } from './ChannelForms';
-import { LivePill, StartButton, StopButton, trouble } from './Channels';
+import { ChannelStar, LivePill, StartButton, StopButton, trouble } from './Channels';
 import { SessionTable, StageLog } from './History';
 import { HostLives, Lanes, minutes, namesOf, onCamera, usePhotos } from './Hosts';
 
@@ -21,7 +21,7 @@ export function ChannelPage({ id, tab, section }: { id: string; tab: string; sec
       <header className="ch-head">
         <a className="btn icon" href="#/" aria-label="กลับไปหน้าช่อง" title="กลับไปหน้าช่อง">{Icon.back}</a>
         <Tile name={c.name} icon={c.icon} photo={c.photo} size={48} />
-        <div className="who"><h1 className="truncate">{c.name}</h1><div className="muted">{c.handle ? '@' + c.handle : <a href={`#/channel/${id}/setup`}>ใส่ชื่อ @ ของช่อง</a>}</div></div>
+        <div className="who"><div className="named"><h1 className="truncate">{c.name}</h1><ChannelStar c={c} /></div><div className="muted">{c.handle ? '@' + c.handle : <a href={`#/channel/${id}/setup`}>ใส่ชื่อ @ ของช่อง</a>}</div></div>
         <LivePill c={c} />
         <div className="right">
           {c.account?.live ? <StopButton c={c} /> : c.account && !todo.length ? <StartButton c={c} /> : null}
