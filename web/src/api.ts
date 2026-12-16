@@ -389,12 +389,16 @@ export interface DesktopBridge {
   openExternal: (url: string) => Promise<void>;
   /** Opens the folder of live snapshots (one every 30 s); returns "" or an error text. New in the Tauri build. */
   openCaptures?: (handle: string) => Promise<string>;
-  /** Reads (no patch) or changes the live snapshot settings. New in the Tauri build. */
-  captureSettings?: (patch?: Partial<CaptureSettings>) => Promise<CaptureState>;
-  /** Folder dialog for where snapshots go; nothing changes when cancelled or not writable. New in the Tauri build. */
-  pickCaptureFolder?: () => Promise<CaptureState & { cancelled?: boolean; error?: string; permission?: boolean }>;
+  /** Changes the snapshot settings of the channels in `for` (@names); with `like`, they are first set like that channel. */
+  captureSettings?: (patch: CapturePatch & { for: string[] }) => Promise<CaptureState>;
+  /** Folder dialog for where a channel's snapshots go; nothing changes when cancelled or not writable. New in the Tauri build. */
+  pickCaptureFolder?: (handle: string) => Promise<CaptureState & { cancelled?: boolean; error?: string; permission?: boolean }>;
   /** How each live's snapshots are going. New in the Tauri build. */
-  captureStatus?: () => Promise<{ lives: CaptureLiveStatus[]; canOpenSettings: boolean; cloud?: CloudStatus }>;
+  captureStatus?: () => Promise<{
+    lives: CaptureLiveStatus[]; canOpenSettings: boolean; cloud?: CloudStatus;
+    /** Per channel (lower-case @name); the others follow `shared`. */
+    settings?: { shared: CaptureState; own: Record<string, CaptureState> };
+  }>;
   /** The last snapshot of a live: base64 JPEG, where the video is in it (shares: left, top, width, height), ms since 1970. */
   lastSnapshot?: (sessionId: string) => Promise<{ jpeg: string; area: [number, number, number, number] | null; at: number } | null>;
   /** The channels' TikTok pictures: lower-case @name → data address. With a @name, that one is looked up again first. */
@@ -461,6 +465,7 @@ export interface UpdateState {
   error?: string | null;
 }
 
+/** One channel's snapshot settings. */
 export interface CaptureSettings {
   enabled: boolean;
   everySeconds: number;
@@ -503,6 +508,7 @@ export interface CaptureLiveStatus {
   error?: string | null;
 }
 
+export type CapturePatch = Partial<CaptureSettings> & { like?: string };
 export type CaptureState = CaptureSettings & { /** Where snapshots go now. */ folder: string };
 
 declare global {

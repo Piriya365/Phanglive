@@ -1,4 +1,4 @@
-//! Live snapshots: every few seconds (the seller's [`Settings`], 30 s by default) the shared reply
+//! Live snapshots: every few seconds (each channel has its own [`Settings`], 30 s by default) the shared reply
 //! account's page for each live (its hub window) is saved as a JPEG, so the seller can look back
 //! at how many people were watching and what they commented at that moment.
 //!
@@ -11,7 +11,7 @@
 //! snapshot goes to `<data>/captures` instead and the live's [`LiveStatus`] says why; the first
 //! refusal of a run opens the system page where the seller allows it.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -34,8 +34,8 @@ pub const KEEP_CHOICES: &[u64] = &[0, 7, 30, 90];
 /// The settings file in the data folder.
 pub const SETTINGS_FILE: &str = "capture-settings.json";
 
-/// The seller's snapshot settings (desktop app only, so kept next to the database rather than in
-/// it).
+/// One channel's snapshot settings (desktop app only, so kept next to the database rather than in
+/// it, see [`AllSettings`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
@@ -113,14 +113,82 @@ impl Settings {
             .clone()
             .unwrap_or_else(|| data_dir.join(DIR))
     }
+}
+
+/// Every channel's settings. The top level of the file is what all channels shared before each had
+/// its own; a channel that was never set up apart still follows it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AllSettings {
+    #[serde(flatten)]
+    pub shared: Settings,
+    /// By lower-case @name, without the @.
+    #[serde(default)]
+    pub own: BTreeMap<String, Settings>,
+}
+
+impl AllSettings {
+    /// What is in force for one channel.
+    pub fn of(&self, handle: &str) -> &Settings {
+        self.own.get(&handle.to_lowercase()).unwrap_or(&self.shared)
+    }
+
+    /// Applies `patch` (see [`Settings::patched`]) to the channels in its `for` (a list of @names),
+    /// each first set like the channel in `like` when that is given; without `for`, to the shared
+    /// settings. Names that aren't @names are left out.
+    pub fn patched(mut self, patch: &Value) -> Self {
+        let Some(list) = patch.get("for") else {
+            self.shared = self.shared.patched(patch);
+            return self;
+        };
+        let like = patch
+            .get("like")
+            .and_then(Value::as_str)
+            .map(|h| self.of(h).clone());
+        for h in list
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|h| ids::is_handle(h))
+        {
+            let from = like.clone().unwrap_or_else(|| self.of(h).clone());
+            self.own.insert(h.to_lowercase(), from.patched(patch));
+        }
+        self
+    }
+
+    /// Every folder snapshots go to now.
+    pub fn roots(&self, data_dir: &Path) -> BTreeSet<PathBuf> {
+        std::iter::once(&self.shared)
+            .chain(self.own.values())
+            .map(|s| s.root(data_dir))
+            .collect()
+    }
+
+    /// How long the channel folder `name` under `root` is kept; 0 (for ever) when that channel's
+    /// snapshots go to another folder now.
+    fn keep_days(&self, data_dir: &Path, root: &Path, name: &str) -> u64 {
+        let s = self.of(name.strip_prefix('@').unwrap_or(""));
+        if s.root(data_dir) == root {
+            s.keep_days
+        } else {
+            0
+        }
+    }
 
     /// The stored settings, or the defaults when there are none (or they don't parse).
     pub fn load(data_dir: &Path) -> Self {
-        std::fs::read(data_dir.join(SETTINGS_FILE))
+        let mut all = std::fs::read(data_dir.join(SETTINGS_FILE))
             .ok()
             .and_then(|b| serde_json::from_slice::<Self>(&b).ok())
-            .unwrap_or_default()
-            .normalized()
+            .unwrap_or_default();
+        all.shared = all.shared.normalized();
+        all.own = all
+            .own
+            .into_iter()
+            .map(|(h, s)| (h, s.normalized()))
+            .collect();
+        all
     }
 
     pub fn save(&self, data_dir: &Path) -> Result<(), String> {
@@ -303,7 +371,7 @@ async fn run_inner(
 ) {
     let mut failures = 0u32;
     loop {
-        let s = lock(&shell.capture).clone();
+        let s = lock(&shell.capture).of(handle).clone();
         // Switched off: look again in a few seconds, so switching on takes effect soon.
         tokio::time::sleep(if s.enabled {
             s.every()
@@ -316,7 +384,7 @@ async fn run_inner(
         if !alive {
             return;
         }
-        let s = lock(&shell.capture).clone();
+        let s = lock(&shell.capture).of(handle).clone();
         if !s.enabled {
             continue;
         }
@@ -559,14 +627,11 @@ fn log_once(e: &str) {
     }
 }
 
-/// Deletes snapshots older than `keep_days` (0 = keep all): for each channel folder (`@…`,
-/// `live`, `live-…`), the day folders (`YYYY-MM-DD`) at least `keep_days` days before `today`.
+/// Deletes old snapshots: for each channel folder (`@…`, `live`, `live-…`), the day folders
+/// (`YYYY-MM-DD`) at least `keep_days(<folder name>)` days before `today` (0 = keep all).
 /// Only snapshot files (`HH-MM-SS.jpg`) are removed, then the day folder if that left it empty;
 /// nothing else is touched. Returns the files removed.
-pub fn prune(root: &Path, today: NaiveDate, keep_days: u64) -> usize {
-    if keep_days == 0 {
-        return 0;
-    }
+pub fn prune(root: &Path, today: NaiveDate, keep_days: impl Fn(&str) -> u64) -> usize {
     let mut removed = 0;
     let Ok(channels) = std::fs::read_dir(root) else {
         return 0;
@@ -575,6 +640,10 @@ pub fn prune(root: &Path, today: NaiveDate, keep_days: u64) -> usize {
         .flatten()
         .filter(|e| e.path().is_dir() && e.file_name().to_str().is_some_and(is_channel_name))
     {
+        let keep = ch.file_name().to_str().map_or(0, &keep_days);
+        if keep == 0 {
+            continue;
+        }
         let Ok(days) = std::fs::read_dir(ch.path()) else {
             continue;
         };
@@ -588,7 +657,7 @@ pub fn prune(root: &Path, today: NaiveDate, keep_days: u64) -> usize {
                 continue;
             };
             let age = (today - date).num_days();
-            if !path.is_dir() || age < 0 || (age as u64) < keep_days {
+            if !path.is_dir() || age < 0 || (age as u64) < keep {
                 continue;
             }
             for f in std::fs::read_dir(&path).into_iter().flatten().flatten() {
@@ -618,16 +687,19 @@ pub async fn prune_loop(shell: Arc<Shell>) {
 }
 
 pub async fn prune_now(shell: &Shell) {
-    let (keep, root) = {
-        let s = lock(&shell.capture);
-        (s.keep_days, s.root(&shell.data_dir))
-    };
+    let all = lock(&shell.capture).clone();
+    let data_dir = shell.data_dir.clone();
     let today = Local::now().date_naive();
-    let n = tauri::async_runtime::spawn_blocking(move || prune(&root, today, keep))
-        .await
-        .unwrap_or(0);
+    let n = tauri::async_runtime::spawn_blocking(move || {
+        all.roots(&data_dir)
+            .iter()
+            .map(|root| prune(root, today, |name| all.keep_days(&data_dir, root, name)))
+            .sum::<usize>()
+    })
+    .await
+    .unwrap_or(0);
     if n > 0 {
-        eprintln!("capture: removed {n} snapshots older than {keep} days");
+        eprintln!("capture: removed {n} old snapshots");
     }
 }
 
@@ -735,14 +807,56 @@ mod tests {
 
         let dir = std::env::temp_dir().join(format!("phang-capset-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        assert_eq!(Settings::load(&dir), d);
-        s.save(&dir).unwrap();
-        assert_eq!(Settings::load(&dir), s);
-        picked.save(&dir).unwrap();
-        assert_eq!(Settings::load(&dir), picked);
+        assert_eq!(AllSettings::load(&dir), AllSettings::default());
+        // A file from before each channel had its own settings: every channel keeps them.
+        std::fs::write(
+            dir.join(SETTINGS_FILE),
+            serde_json::to_vec(&picked).unwrap(),
+        )
+        .unwrap();
+        let all = AllSettings::load(&dir);
+        assert_eq!((&all.shared, all.own.len()), (&picked, 0));
+        assert_eq!(all.of("Shop.th"), &picked);
+        let all = all.patched(&serde_json::json!({"for": ["Shop.th"], "everySeconds": 15}));
+        all.save(&dir).unwrap();
+        assert_eq!(AllSettings::load(&dir), all);
         std::fs::write(dir.join(SETTINGS_FILE), b"{oops").unwrap();
-        assert_eq!(Settings::load(&dir), d);
+        assert_eq!(AllSettings::load(&dir), AllSettings::default());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn each_channel_has_its_own_settings() {
+        let all = AllSettings::default().patched(
+            &serde_json::json!({"for": ["Shop.th", "a/b", 3], "enabled": false, "keepDays": 7}),
+        );
+        assert_eq!(all.own.len(), 1);
+        assert_eq!(
+            (all.of("shop.TH").enabled, all.of("shop.th").keep_days),
+            (false, 7)
+        );
+        assert_eq!(all.of("other"), &Settings::default());
+        assert_eq!(all.shared, Settings::default());
+        // Nobody named: nothing changes, the shared settings neither.
+        let same = all
+            .clone()
+            .patched(&serde_json::json!({"for": [], "keepDays": 30}));
+        assert_eq!(same, all);
+
+        // Like another channel, with its folder.
+        let mut all = all;
+        all.own.get_mut("shop.th").unwrap().custom_folder = Some(PathBuf::from("/Volumes/D"));
+        let all = all.patched(&serde_json::json!({"for": ["b.th", "c.th"], "like": "Shop.th"}));
+        assert_eq!(all.of("b.th"), all.of("shop.th"));
+        assert_eq!(all.of("c.th"), all.of("shop.th"));
+
+        // Each channel's days count only in the folder its snapshots go to.
+        let (data, drive) = (Path::new("/d"), Path::new("/Volumes/D"));
+        assert_eq!(all.roots(data).len(), 2);
+        assert_eq!(all.keep_days(data, drive, "@Shop.th"), 7);
+        assert_eq!(all.keep_days(data, &data.join(DIR), "@Shop.th"), 0);
+        assert_eq!(all.keep_days(data, &data.join(DIR), "@other"), 0);
+        assert_eq!(all.keep_days(data, drive, "live-s1"), 0);
     }
 
     #[test]
@@ -761,9 +875,10 @@ mod tests {
         std::fs::create_dir_all(&mine).unwrap();
         std::fs::write(mine.join("10-00-00.jpg"), b"mine").unwrap();
         let today = NaiveDate::from_ymd_opt(2026, 12, 11).unwrap();
-        assert_eq!(prune(&root, today, 0), 0);
+        assert_eq!(prune(&root, today, |_| 0), 0);
+        assert_eq!(prune(&root, today, |n| if n == "@shop" { 0 } else { 7 }), 0);
         // Keep 7 days: 12-05 .. 12-11 stay.
-        assert_eq!(prune(&root, today, 7), 2);
+        assert_eq!(prune(&root, today, |_| 7), 2);
         assert!(ch.join("2026-12-01/note.txt").exists());
         assert!(ch.join("2026-12-01/IMG_0001.jpg").exists());
         assert!(mine.join("10-00-00.jpg").exists());
@@ -772,7 +887,7 @@ mod tests {
         assert!(ch.join("2026-12-05/10-00-00.jpg").exists());
         assert!(ch.join("2026-12-11/10-00-00.jpg").exists());
         assert!(ch.join("other").exists());
-        assert_eq!(prune(&root.join("missing"), today, 7), 0);
+        assert_eq!(prune(&root.join("missing"), today, |_| 7), 0);
         let _ = std::fs::remove_dir_all(&root);
     }
 

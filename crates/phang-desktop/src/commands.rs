@@ -269,11 +269,11 @@ pub async fn phang_open_captures(
     handle: Option<Value>,
 ) -> Result<Value, String> {
     main_only(&webview)?;
-    let root = lock(&shell.capture).root(&shell.data_dir);
+    let handle = handle_of(handle.as_ref());
+    let root = lock(&shell.capture)
+        .of(handle.unwrap_or(""))
+        .root(&shell.data_dir);
     let dir = handle
-        .as_ref()
-        .and_then(Value::as_str)
-        .filter(|h| ids::is_handle(h))
         .map(|h| capture::channel_dir(&root, h, ""))
         .filter(|d| d.is_dir())
         .unwrap_or(root);
@@ -286,9 +286,15 @@ pub async fn phang_open_captures(
     })
 }
 
-/// Live snapshot settings: `patch` (any of `enabled`, `everySeconds`, `keepDays`, or
-/// `customFolder: null` to go back to the app's folder) is applied and saved; the answer is the
-/// settings now in force, plus the folder snapshots go to.
+/// A valid @name (without the @) sent by the page.
+fn handle_of(v: Option<&Value>) -> Option<&str> {
+    v.and_then(Value::as_str).filter(|h| ids::is_handle(h))
+}
+
+/// Live snapshot settings: `patch` (any of `enabled`, `everySeconds`, `keepDays`, `keepLocal`, or
+/// `customFolder: null` to go back to the app's folder) is applied to the channels in `for` and
+/// saved, see [`capture::AllSettings::patched`]. The answer is the first one's settings now in
+/// force (the shared ones without `for`), plus the folder its snapshots go to.
 #[tauri::command]
 pub async fn phang_capture_settings(
     webview: Webview,
@@ -296,13 +302,13 @@ pub async fn phang_capture_settings(
     patch: Option<Value>,
 ) -> Result<Value, String> {
     main_only(&webview)?;
-    let next = lock(&shell.capture)
-        .clone()
-        .patched(patch.as_ref().unwrap_or(&Value::Null));
-    apply_capture_settings(&shell, next).await
+    let patch = patch.unwrap_or(Value::Null);
+    let next = lock(&shell.capture).clone().patched(&patch);
+    let first = handle_of(patch.pointer("/for/0")).unwrap_or("");
+    apply_capture_settings(&shell, next, first).await
 }
 
-/// Lets the seller pick the folder snapshots go to (a native folder dialog). The answer is like
+/// Lets the seller pick the folder a channel's snapshots go to (a native folder dialog). The answer is like
 /// [`phang_capture_settings`]'s, plus `cancelled: true` when they closed the dialog, or an
 /// `error` when the folder can't be written to (nothing is changed then).
 #[tauri::command]
@@ -310,9 +316,13 @@ pub async fn phang_pick_capture_folder(
     app: AppHandle,
     webview: Webview,
     shell: Shared<'_>,
+    handle: Option<Value>,
 ) -> Result<Value, String> {
     main_only(&webview)?;
-    let cur = lock(&shell.capture).clone();
+    let Some(handle) = handle_of(handle.as_ref()) else {
+        return Err("ใส่ชื่อ @ ของช่องก่อน".into());
+    };
+    let cur = lock(&shell.capture).of(handle).clone();
     let (tx, rx) = oneshot::channel();
     let mut d = app
         .dialog()
@@ -349,14 +359,13 @@ pub async fn phang_pick_capture_folder(
     // The app's own folder picked again = back to the default.
     let default = cur.clone().patched(&json!({"customFolder": null}));
     let custom = (dir != default.root(&shell.data_dir)).then_some(dir);
-    apply_capture_settings(
-        &shell,
-        capture::Settings {
-            custom_folder: custom,
-            ..cur
-        },
-    )
-    .await
+    let mut next = lock(&shell.capture).clone();
+    let s = capture::Settings {
+        custom_folder: custom,
+        ..next.of(handle).clone()
+    };
+    next.own.insert(handle.to_lowercase(), s);
+    apply_capture_settings(&shell, next, handle).await
 }
 
 /// Whether a file can be created in `dir` (a test file, removed again). On macOS this is also
@@ -377,7 +386,8 @@ fn writable(dir: &std::path::Path) -> Result<(), (bool, String)> {
     Ok(())
 }
 
-/// How each live's snapshots are going: `{lives: [LiveStatus], canOpenSettings}`.
+/// How each live's snapshots are going, and how they are set:
+/// `{lives: [LiveStatus], canOpenSettings, cloud, settings: {shared, own: {<@name>: …}}}`.
 #[tauri::command]
 pub async fn phang_capture_status(webview: Webview, shell: Shared<'_>) -> Result<Value, String> {
     main_only(&webview)?;
@@ -393,7 +403,13 @@ pub async fn phang_capture_status(webview: Webview, shell: Shared<'_>) -> Result
             l.started_at = onair.live(&l.session_id).started_at.filter(|_| l.on_air);
         }
     }
+    let all = lock(&shell.capture).clone();
+    let mut own = serde_json::Map::new();
+    for (h, s) in &all.own {
+        own.insert(h.clone(), capture_settings_json(&shell, s)?);
+    }
     Ok(json!({
+        "settings": {"shared": capture_settings_json(&shell, &all.shared)?, "own": own},
         "lives": lives,
         "canOpenSettings": capture::privacy_settings_url().is_some(),
         "cloud": lock(&shell.cloud).clone(),
@@ -441,8 +457,13 @@ pub async fn phang_open_privacy_settings(webview: Webview) -> Result<Value, Stri
     Ok(json!(capture::open_privacy_settings()))
 }
 
-/// Puts `next` in force and saves it (pruning with the new rules) when it differs.
-async fn apply_capture_settings(shell: &Shell, next: capture::Settings) -> Result<Value, String> {
+/// Puts `next` in force and saves it (pruning with the new rules) when it differs; answers with
+/// the settings of `handle`.
+async fn apply_capture_settings(
+    shell: &Shell,
+    next: capture::AllSettings,
+    handle: &str,
+) -> Result<Value, String> {
     let changed = {
         let mut cur = lock(&shell.capture);
         let changed = next != *cur;
@@ -455,7 +476,7 @@ async fn apply_capture_settings(shell: &Shell, next: capture::Settings) -> Resul
         }
         crate::capture::prune_now(shell).await;
     }
-    capture_settings_json(shell, &next)
+    capture_settings_json(shell, next.of(handle))
 }
 
 fn capture_settings_json(shell: &Shell, s: &capture::Settings) -> Result<Value, String> {

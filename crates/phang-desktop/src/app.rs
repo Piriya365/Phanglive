@@ -64,7 +64,7 @@ pub struct Shell {
     pub hubs: Mutex<HashMap<String, hub::HubEntry>>,
     pub gate: Mutex<ingest::FrameGate>,
     /// Live snapshot settings (see `capture.rs`).
-    pub capture: Mutex<capture::Settings>,
+    pub capture: Mutex<capture::AllSettings>,
     /// How each live's snapshots are going, by hub window label.
     pub capture_status: Mutex<capture::Statuses>,
     /// The last snapshot of each live, by hub window label (in memory only).
@@ -178,7 +178,7 @@ fn setup(app: &mut tauri::App, selftest: Option<String>) -> Result<(), Box<dyn s
         }
     };
     let port = engine.port;
-    let capture_settings = capture::Settings::load(&data_dir);
+    let capture_settings = capture::AllSettings::load(&data_dir);
     let hosts = hosts::Hosts::open(
         &data_dir,
         paths::models_dir(handle.path().resource_dir().ok()),

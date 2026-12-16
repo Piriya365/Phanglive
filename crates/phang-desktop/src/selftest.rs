@@ -118,7 +118,7 @@ async fn checks(app: &AppHandle, shell: &Arc<Shell>, url: &str) -> Result<(), St
     // Snapshot settings: a change is applied, saved, and read back.
     eval(
         &main,
-        "(window.__cs=null,window.phang.captureSettings({everySeconds:60,keepDays:7,customFolder:'/etc'}).then(r=>window.__cs=r,e=>window.__cs={rejected:String(e)}),true)",
+        "(window.__cs=null,window.phang.captureSettings({for:['Shop.th'],everySeconds:60,keepDays:7,customFolder:'/etc'}).then(r=>window.__cs=r,e=>window.__cs={rejected:String(e)}),true)",
     )
     .await?;
     let cs = wait_for(&main, "window.__cs", Duration::from_secs(10)).await?;
@@ -130,7 +130,11 @@ async fn checks(app: &AppHandle, shell: &Arc<Shell>, url: &str) -> Result<(), St
             // A folder can't be set from the page, only through the native picker.
             && cs["customFolder"].is_null()
             && cs["folder"] == json!(shell.data_dir.join("captures").to_string_lossy())
-            && crate::capture::Settings::load(&shell.data_dir).every_seconds == 60,
+            && crate::capture::AllSettings::load(&shell.data_dir)
+                .of("shop.th")
+                .every_seconds
+                == 60
+            && lock(&shell.capture).of("other").every_seconds == 30,
         "capture settings were not saved",
     )?;
     // Snapshot status: no hub windows here, so no lives; the permission page exists on macOS.
@@ -142,7 +146,10 @@ async fn checks(app: &AppHandle, shell: &Arc<Shell>, url: &str) -> Result<(), St
     let cst = wait_for(&main, "window.__cst", Duration::from_secs(10)).await?;
     println!("SELFTEST main captureStatus -> {cst}");
     check(
-        cst["lives"] == json!([]) && cst["canOpenSettings"] == json!(cfg!(target_os = "macos")),
+        cst["lives"] == json!([])
+            && cst["settings"]["own"]["shop.th"]["keepDays"] == json!(7)
+            && cst["settings"]["shared"]["keepDays"] == json!(0)
+            && cst["canOpenSettings"] == json!(cfg!(target_os = "macos")),
         "capture status is wrong",
     )?;
     // Auto-update: a debug build says it doesn't update itself, and won't install anything.

@@ -487,11 +487,9 @@ input[type=range] { padding: 0; accent-color: var(--dark); }
 
 .capture-alert { margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: var(--err-soft); color: var(--err); display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
 .capture-alert span { color: var(--text); }
-.capture-cloud { margin: 10px 0 4px; padding: 10px 12px; border-radius: 8px; background: var(--up); display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
-.capture-cloud .dot { display: inline-block; vertical-align: middle; margin-right: 4px; }
-.capture-lives { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; }
+.capture-sent { margin: 0 0 16px; }
+.capture-sent .dot { display: inline-block; vertical-align: middle; margin-right: 4px; }
 .capture-live { display: flex; align-items: center; gap: 8px; font-size: 13px; }
-.capture-handle { font-weight: 600; }
 
 .host-photos { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
 .host-photo { position: relative; width: 84px; height: 84px; border-radius: 8px; background: var(--bg); }

@@ -24,7 +24,7 @@ function useRoute(): string[] {
 /** Addresses from before the pages were rearranged. */
 function renamed(r: string[]): string[] {
   if (r[0] === 'account') return ['channel', ...r.slice(1)];
-  if (r[0] === 'replies') return r[1] === 'captures' ? ['settings', 'captures'] : [];
+  if (r[0] === 'replies' || (r[0] === 'settings' && r[1] === 'captures')) return [];
   if (r[0] === 'hosts') return ['history'];
   if (r[0] === 'comments') return [];
   return r;
@@ -121,7 +121,7 @@ function Troubles() {
   const list = [
     sys.error ? <Notice key="engine">ติดต่อเครื่องยนต์ของแอปไม่ได้ ถ้ายังไม่หาย ปิดแล้วเปิดแอปใหม่</Notice> : null,
     !sys.error && sys.data && !sys.data.ffmpegFound && accounts.some((a) => a.playlistId) ? <Notice key="ffmpeg" action={<a className="btn" href="#/settings/system">ดูวิธีแก้</a>}>ไม่พบ ffmpeg จึงเริ่มไลฟ์จากคลิปไม่ได้</Notice> : null,
-    cloud?.enabled && cloud.error ? <Notice key="cloud" action={<a className="btn" href="#/settings/captures">ดูรายละเอียด</a>}>ยังส่งข้อมูลขึ้นเซิร์ฟเวอร์ไม่ได้ รอส่ง {cloud.pending} รายการ จะส่งต่อเองเมื่อเชื่อมต่อได้</Notice> : null,
+    cloud?.enabled && cloud.error ? <Notice key="cloud">ยังส่งข้อมูลขึ้นเซิร์ฟเวอร์ไม่ได้ ({cloud.error}) รอส่ง {cloud.pending} รายการ จะส่งต่อเองเมื่อเชื่อมต่อได้</Notice> : null,
   ].filter(Boolean);
   return list.length ? <div className="troubles">{list}</div> : null;
 }

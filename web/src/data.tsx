@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, type ReactNode } from 'react';
-import { api, desktop, type Account, type CaptureLiveStatus, type CloudStatus, type HostLive, type ReplyHub, type Say } from './api';
+import { api, desktop, type Account, type CaptureLiveStatus, type CapturePatch, type CaptureState, type CloudStatus, type HostLive, type ReplyHub, type Say } from './api';
 import { toast, usePoll } from './ui';
 import { useHosts, type HostsTool } from './pages/Hosts';
 
@@ -55,6 +55,12 @@ export interface Data {
   channels: Channel[];
   hosts: HostsTool | null;
   shots: CaptureLiveStatus[];
+  /** How a channel's snapshots are set; only in the desktop app. */
+  shotSet?: (handle: string) => CaptureState;
+  saveShots: (handles: string[], patch: CapturePatch, ok: string) => Promise<boolean>;
+  reloadShots: () => Promise<void>;
+  /** There is a system page where the app is allowed to use a folder. */
+  canOpenPrivacy: boolean;
   cloud: CloudStatus | null;
   /** The account the assistant joins lives with. */
   helper?: Account;
@@ -111,6 +117,20 @@ export function DataProvider({ children }: { children: ReactNode }) {
       return false;
     } finally {
       setBusy(false);
+    }
+  };
+
+  const set = shotP.data?.settings;
+  const saveShots: Data['saveShots'] = async (handles, patch, ok) => {
+    try {
+      await desktop()!.captureSettings!({ ...patch, for: handles });
+      toast(ok);
+      return true;
+    } catch (e) {
+      toast(errMsg(e), 'error');
+      return false;
+    } finally {
+      await shotP.reload();
     }
   };
 
@@ -179,7 +199,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <Ctx.Provider value={{ hub, accounts, channels, hosts, shots, cloud: shotP.data?.cloud ?? null, helper, signedIn, busy, save, signIn, switchOn, reload, findPhoto }}>
+    <Ctx.Provider value={{ hub, accounts, channels, hosts, shots, shotSet: set && ((h) => set.own[h.toLowerCase()] ?? set.shared), saveShots, reloadShots: shotP.reload, canOpenPrivacy: !!shotP.data?.canOpenSettings, cloud: shotP.data?.cloud ?? null, helper, signedIn, busy, save, signIn, switchOn, reload, findPhoto }}>
       {children}
     </Ctx.Provider>
   );

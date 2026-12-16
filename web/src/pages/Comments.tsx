@@ -35,7 +35,6 @@ export function saySummary(s: Say, what: What): string {
 function CopySay({ c, what, hidden }: { c: Channel; what: What; hidden?: boolean }) {
   const { channels, save, busy } = useData();
   const [open, setOpen] = useState<'' | 'to' | 'from'>('');
-  const [to, setTo] = useState<string[]>([]);
   const d = useData();
   const others = channels.filter((x) => x.id !== c.id && !onlyHelper(x, d));
   const has = (s: Say) => (what === 'timed' ? s.promo.lines : s.script).trim() !== '';
@@ -53,7 +52,7 @@ function CopySay({ c, what, hidden }: { c: Channel; what: What; hidden?: boolean
   if (hidden || !(has(c.say) ? others.length : from.length)) return null;
   return (
     <>
-      {has(c.say) ? <button className="btn" onClick={() => { setTo([]); setOpen('to'); }}>ใช้{word}ชุดนี้กับช่องอื่น</button>
+      {has(c.say) ? <button className="btn" onClick={() => setOpen('to')}>ใช้{word}ชุดนี้กับช่องอื่น</button>
         : <button className="btn" onClick={() => setOpen('from')}>คัดลอก{word}จากช่องอื่น</button>}
       {open === 'from' ? (
         <Modal title={`คัดลอก${word}จากช่องไหน`} onClose={() => setOpen('')}>
@@ -63,21 +62,33 @@ function CopySay({ c, what, hidden }: { c: Channel; what: What; hidden?: boolean
         </Modal>
       ) : null}
       {open === 'to' ? (
-        <Modal title={`ใช้${word}ชุดนี้กับช่องไหนบ้าง`} onClose={() => setOpen('')}>
-          <div className="copy-list">
-            {others.map((x) => (
-              <label key={x.id}><input type="checkbox" checked={to.includes(x.id)} onChange={(e) => setTo(e.target.checked ? [...to, x.id] : to.filter((y) => y !== x.id))} /><Tile name={x.name} icon={x.icon} photo={x.photo} size={36} />
-                <span><b className="truncate">{x.name}</b><small>{saySummary(x.say, what)}{has(x.say) ? ' · จะถูกแทนที่' : ''}</small></span></label>
-            ))}
-          </div>
-          <p className="muted small">{what === 'timed' ? 'รวมเวลาที่ตั้งไว้ และสวิตช์เปิดปิด' : 'รวมสวิตช์เปิดปิด'} หลังจากนี้แต่ละช่องแก้แยกกันได้</p>
-          <div className="row end gap">
-            <button className="btn ghost" onClick={() => setOpen('')}>ยกเลิก</button>
-            <button className="btn primary" disabled={busy || !to.length} onClick={() => copy(c.say, to, `ใช้${word}ชุดนี้กับอีก ${to.length} ช่องแล้ว`)}>คัดลอก{to.length ? ` ${to.length} ช่อง` : ''}</button>
-          </div>
-        </Modal>
+        <PickChannels title={`ใช้${word}ชุดนี้กับช่องไหนบ้าง`} channels={others} onClose={() => setOpen('')}
+          line={(x) => `${saySummary(x.say, what)}${has(x.say) ? ' · จะถูกแทนที่' : ''}`}
+          note={`${what === 'timed' ? 'รวมเวลาที่ตั้งไว้ และสวิตช์เปิดปิด' : 'รวมสวิตช์เปิดปิด'} หลังจากนี้แต่ละช่องแก้แยกกันได้`}
+          onCopy={(ids) => copy(c.say, ids, `ใช้${word}ชุดนี้กับอีก ${ids.length} ช่องแล้ว`)} />
       ) : null}
     </>
+  );
+}
+
+/** Which channels get a copy of this channel's settings; `line` says what each has now. */
+export function PickChannels({ title, channels, line, note, onCopy, onClose }: { title: string; channels: Channel[]; line: (c: Channel) => string; note: string; onCopy: (ids: string[]) => Promise<void>; onClose: () => void }) {
+  const [to, setTo] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  return (
+    <Modal title={title} onClose={onClose}>
+      <div className="copy-list">
+        {channels.map((x) => (
+          <label key={x.id}><input type="checkbox" checked={to.includes(x.id)} onChange={(e) => setTo(e.target.checked ? [...to, x.id] : to.filter((y) => y !== x.id))} /><Tile name={x.name} icon={x.icon} photo={x.photo} size={36} />
+            <span><b className="truncate">{x.name}</b><small>{line(x)}</small></span></label>
+        ))}
+      </div>
+      <p className="muted small">{note}</p>
+      <div className="row end gap">
+        <button className="btn ghost" onClick={onClose}>ยกเลิก</button>
+        <button className="btn primary" disabled={busy || !to.length} onClick={async () => { setBusy(true); try { await onCopy(to); } finally { setBusy(false); } }}>คัดลอก{to.length ? ` ${to.length} ช่อง` : ''}</button>
+      </div>
+    </Modal>
   );
 }
 

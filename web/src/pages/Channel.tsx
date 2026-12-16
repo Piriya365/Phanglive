@@ -7,6 +7,7 @@ import { LiveTools } from './AccountExtras';
 import { SECTIONS } from './AppLive';
 import { ChannelBasics } from './ChannelForms';
 import { ChannelStar, LivePill, StartButton, StopButton, WatchButton, trouble } from './Channels';
+import { ShotsSetup, shotSummary } from './Captures';
 import { Answers, Timed, saySummary } from './Comments';
 import { SessionTable, StageLog } from './History';
 import { HostLives, Lanes, PeopleSetup, Today, minutes, namesOf, onCamera, usePhotos } from './Hosts';
@@ -47,7 +48,7 @@ function Live({ c, sessionId }: { c: Channel; sessionId: string }) {
       {bad ? <Notice>{bad}</Notice> : null}
       <div className="now-grid">
         <div className="col">
-          <Shot sessionId={sessionId} />
+          <Shot id={c.id} sessionId={sessionId} />
           <WatchButton c={c} />
         </div>
         <div className="col">
@@ -65,12 +66,12 @@ function Live({ c, sessionId }: { c: Channel; sessionId: string }) {
 }
 
 /** The latest snapshot, cut to the video when the app knows where it is. */
-function Shot({ sessionId }: { sessionId: string }) {
+function Shot({ id, sessionId }: { id: string; sessionId: string }) {
   const b = desktop();
   const { data } = usePoll(async () => (await b?.lastSnapshot?.(sessionId)) ?? null, 5000, [sessionId]);
   const [size, setSize] = useState<[number, number] | null>(null);
   const now = useNow(1000);
-  if (!data) return <div className="shot"><p>{b?.lastSnapshot ? <>ยังไม่มีภาพ จะขึ้นหลังถ่ายภาพแรก<br /><a href="#/settings/captures">ตั้งค่าการถ่ายภาพ</a></> : 'ภาพหน้าไลฟ์ดูได้ในแอปผังไลฟ์'}</p></div>;
+  if (!data) return <div className="shot"><p>{b?.lastSnapshot ? <>ยังไม่มีภาพ จะขึ้นหลังถ่ายภาพแรก<br /><a href={`#/channel/${id}/setup/shots`}>ตั้งค่าการถ่ายภาพ</a></> : 'ภาพหน้าไลฟ์ดูได้ในแอปผังไลฟ์'}</p></div>;
   const [l, t, w, h] = data.area ?? [0, 0, 1, 1];
   const ago = Math.max(0, Math.round((now - data.at) / 1000));
   return (
@@ -148,6 +149,7 @@ function parts(c: Channel, d: Data): { key: string; label: string; note: string 
     ...(d.hosts ? [{ key: 'hosts', label: 'คนไลฟ์', note: `${people ? `${people} คน` : 'ยังไม่มีคน'} · ${timing ? 'จับเวลาอยู่' : 'ไม่จับเวลา'}` }] : []),
     { key: 'messages', label: 'ข้อความส่งตามเวลา', note: saySummary(c.say, 'timed') },
     { key: 'answers', label: 'ตอบตามคำ', note: saySummary(c.say, 'answers') },
+    ...(d.shotSet ? [{ key: 'shots', label: 'ถ่ายภาพหน้าไลฟ์', note: c.handle ? shotSummary(d.shotSet(c.handle)) : 'ยังไม่ได้ใส่ชื่อ @' }] : []),
   ];
 }
 
@@ -310,10 +312,10 @@ function Setup({ c, section }: { c: Channel; section: string }) {
   return (
     <>
       <section className="card" style={{ marginBottom: 24 }}>
-        <label className="switch-line"><span><b>เข้าไลฟ์เองเมื่อช่องขึ้น</b><span className="muted small block">ต้องเปิดไว้ ผู้ช่วยจึงจะเก็บแชท จับเวลาคนไลฟ์ และส่งข้อความในช่องนี้ได้</span></span><Switch on={c.joined} label="เข้าไลฟ์เองเมื่อช่องขึ้น" disabled={d.busy} onChange={join} /></label>
+        <label className="switch-line"><span><b>เข้าไลฟ์เองเมื่อช่องขึ้น</b><span className="muted small block">ต้องเปิดไว้ ผู้ช่วยจึงจะเก็บแชท ถ่ายภาพ จับเวลาคนไลฟ์ และส่งข้อความในช่องนี้ได้</span></span><Switch on={c.joined} label="เข้าไลฟ์เองเมื่อช่องขึ้น" disabled={d.busy} onChange={join} /></label>
       </section>
       <Sections items={items} value={at} href={link}>
-        {own ? own.body(a!, d.reload) : at === 'hosts' ? <PeopleSetup c={c} /> : at === 'messages' ? <Timed c={c} /> : at === 'answers' ? <Answers c={c} /> : <ChannelBasics key={c.id + c.handle} c={c} />}
+        {own ? own.body(a!, d.reload) : at === 'hosts' ? <PeopleSetup c={c} /> : at === 'messages' ? <Timed c={c} /> : at === 'answers' ? <Answers c={c} /> : at === 'shots' ? <ShotsSetup c={c} /> : <ChannelBasics key={c.id + c.handle} c={c} />}
         {next ? <div className="row end" style={{ marginTop: 28 }}><a className="btn" href={link(next.key)}>ต่อไป: {next.label}</a></div> : null}
       </Sections>
     </>

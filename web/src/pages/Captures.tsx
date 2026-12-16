@@ -1,125 +1,132 @@
-import { useEffect, useState } from 'react';
-import { desktop, type CaptureLiveStatus, type CaptureSettings, type CaptureState, type CloudStatus } from '../api';
-import { errMsg } from '../data';
-import { Pills, toast } from '../ui';
+import { useState } from 'react';
+import { desktop, type CaptureLiveStatus, type CaptureSettings, type CaptureState } from '../api';
+import { errMsg, onlyHelper, useData, type Channel } from '../data';
+import { Notice, Pills, toast } from '../ui';
 import { Toggle } from './AccountExtras';
+import { PickChannels } from './Comments';
 
 const EVERY = [{ key: '15', label: '15 วินาที' }, { key: '30', label: '30 วินาที' }, { key: '60', label: '1 นาที' }, { key: '300', label: '5 นาที' }];
 const KEEP = [{ key: '7', label: '7 วัน' }, { key: '30', label: '30 วัน' }, { key: '90', label: '90 วัน' }, { key: '0', label: 'ไม่ลบเอง' }];
+const name = (list: typeof EVERY, v: number) => list.find((x) => x.key === String(v))?.label ?? '';
 
-// Live snapshots (desktop app only): on/off, how often, how long to keep them, where.
-export function CaptureCard() {
-  const d = desktop();
-  const [s, setS] = useState<CaptureState | null>(null);
-  const [lives, setLives] = useState<CaptureLiveStatus[]>([]);
-  const [canSettings, setCanSettings] = useState(false);
-  const [cloud, setCloud] = useState<CloudStatus | null>(null);
-  useEffect(() => {
-    d?.captureSettings?.().then(setS).catch(() => {});
-  }, [d]);
-  useEffect(() => {
-    if (!d?.captureStatus) return;
-    let alive = true;
-    const read = () => d.captureStatus!().then((r) => { if (alive) { setLives(r.lives); setCanSettings(r.canOpenSettings); setCloud(r.cloud ?? null); } }).catch(() => {});
-    read();
-    const t = setInterval(read, 5000);
-    return () => { alive = false; clearInterval(t); };
-  }, [d]);
-  if (!d?.captureSettings || !s) return null;
-  const openSettings = async () => {
-    const ok = await d.openPrivacySettings?.();
-    if (!ok) toast('เปิดหน้าตั้งค่าไม่ได้ ไปที่ System Settings → Privacy & Security → Files and Folders', 'error');
-  };
-  const denied = lives.some((l) => l.problem === 'permission');
-  const missing = lives.some((l) => l.problem === 'missing');
-  const save = async (patch: Partial<CaptureSettings>, ok: string) => {
-    try { setS(await d.captureSettings!(patch)); toast(ok); } catch (e) { toast(errMsg(e), 'error'); }
-  };
+/** One line about what is set, for the setup menu and for choosing channels to copy to. */
+export function shotSummary(s: CaptureState): string {
+  return s.enabled ? `ทุก ${name(EVERY, s.everySeconds)} · ${s.keepDays ? `เก็บ ${s.keepDays} วัน` : 'ไม่ลบเอง'}` : 'ไม่ถ่าย';
+}
+
+/** Snapshots of one channel's lives: on/off, how often, how long to keep them, where. A section of the channel's setup. */
+export function ShotsSetup({ c }: { c: Channel }) {
+  const d = useData();
+  const b = desktop()!;
+  const [copying, setCopying] = useState(false);
+  if (!c.handle) return <Notice action={<a className="btn" href={`#/channel/${c.id}/setup`}>ใส่ชื่อ @</a>}>ใส่ชื่อ @ ของช่องก่อน จึงจะตั้งค่าการถ่ายภาพได้</Notice>;
+  const s = d.shotSet?.(c.handle);
+  if (!s) return <p className="muted">กำลังโหลด…</p>;
+  const { cloud } = d;
+  const live = d.shots.find((l) => l.handle.toLowerCase() === c.handle.toLowerCase());
+  const save = (patch: Partial<CaptureSettings>, ok: string) => d.saveShots([c.handle], patch, ok);
+  const appFolder = () => save({ customFolder: null }, 'กลับไปเก็บที่โฟลเดอร์ของแอปแล้ว');
   const pick = async () => {
     try {
-      const r = await d.pickCaptureFolder!();
-      setS(r);
+      const r = await b.pickCaptureFolder!(c.handle);
+      await d.reloadShots();
       if (r.error) toast(r.error, 'error');
-      else if (!r.cancelled) toast('ภาพใหม่จะเก็บที่โฟลเดอร์นี้ (ภาพเดิมยังอยู่ที่เดิม)');
+      else if (!r.cancelled) toast('ภาพใหม่ของช่องนี้จะเก็บที่โฟลเดอร์นี้ (ภาพเดิมยังอยู่ที่เดิม)');
     } catch (e) { toast(errMsg(e), 'error'); }
   };
+  const openSettings = async () => {
+    const ok = await b.openPrivacySettings?.();
+    if (!ok) toast('เปิดหน้าตั้งค่าไม่ได้ ไปที่ System Settings → Privacy & Security → Files and Folders', 'error');
+  };
+  const others = d.channels.filter((x) => x.id !== c.id && x.handle && !onlyHelper(x, d));
   return (
-    <section className="card">
-      <h3>ถ่ายภาพหน้าไลฟ์</h3>
-      <Toggle on={s.enabled} label="ถ่ายภาพหน้าไลฟ์อัตโนมัติ" hint="เก็บจำนวนคนดูและคอมเมนต์ ณ ตอนนั้น ของทุกไลฟ์ที่ผู้ช่วยเข้าอยู่"
-        onChange={(v) => save({ enabled: v }, v ? 'เปิดการถ่ายภาพแล้ว' : 'ปิดการถ่ายภาพแล้ว')} />
-      <div className="row wrap" style={{ gap: 28, margin: '14px 0' }}>
-        <div className="field" style={{ margin: 0 }}>
-          <span>ถ่ายทุก</span>
-          <Pills label="ถ่ายทุก" items={EVERY} value={String(s.everySeconds)} disabled={!s.enabled} onPick={(k) => save({ everySeconds: Number(k) }, 'บันทึกแล้ว')} />
-        </div>
-        <div className="field" style={{ margin: 0 }}>
-          <span>เก็บภาพไว้</span>
-          <Pills label="เก็บภาพไว้" items={KEEP} value={String(s.keepDays)} onPick={(k) => save({ keepDays: Number(k) }, k === '0' ? 'บันทึกแล้ว — ไม่ลบภาพเอง' : `บันทึกแล้ว — ภาพที่เก่ากว่า ${k} วันจะถูกลบ`)} />
-        </div>
-      </div>
-      {cloud?.enabled ? (
-        <div className="capture-cloud">
-          <b>ส่งขึ้นเซิร์ฟเวอร์</b>
-          <span className="muted small">ภาพหน้าไลฟ์และคอมเมนต์ (ชื่อ, @ไอดี, ข้อความ, เวลา) ของทุกช่องถูกส่งไปเก็บที่เซิร์ฟเวอร์ของผู้พัฒนาผังไลฟ์เสมอ ภาพบนเซิร์ฟเวอร์เก็บไว้ 90 วัน</span>
-          <span className="small">
-            {cloud.error
-              ? <><span className="dot warn" /> ยังส่งไม่ได้: {cloud.error} · รอส่ง {cloud.pending} รายการ (ส่งต่อเองเมื่อเชื่อมต่อได้)</>
-              : <><span className={`dot ${cloud.lastSentAt ? 'ok' : 'muted'}`} /> {cloud.lastSentAt ? `ส่งล่าสุด ${cloud.lastSentAt}` : 'ยังไม่มีอะไรต้องส่ง'} · ส่งแล้ว {cloud.sentSnapshots} ภาพ · {cloud.sentComments} คอมเมนต์{cloud.pending ? ` · รอส่ง ${cloud.pending}` : ''}</>}
-          </span>
-          <Toggle on={s.keepLocal} label="เก็บสำเนาภาพไว้ในเครื่องนี้ด้วย" hint="ปิดไว้: ภาพอยู่ในเครื่องแค่จนกว่าจะส่งขึ้นเซิร์ฟเวอร์สำเร็จ แล้วลบออก"
-            onChange={(v) => save({ keepLocal: v }, v ? 'ภาพใหม่จะเก็บในเครื่องด้วย' : 'ภาพใหม่จะเก็บบนเซิร์ฟเวอร์อย่างเดียว')} />
-        </div>
-      ) : null}
-      <div className="field" style={{ marginTop: 8, marginBottom: 0, opacity: cloud?.enabled && !s.keepLocal ? 0.5 : 1 }}>
-        <span>เก็บภาพที่</span>
-        <code className="small" style={{ wordBreak: 'break-all' }} title={s.folder}>{s.folder}</code>
-        <span className="muted small">{s.customFolder ? 'โฟลเดอร์ที่คุณเลือก' : 'โฟลเดอร์ของแอป'} · แยกโฟลเดอร์ตามช่อง (@ไอดี) และวันที่</span>
-      </div>
-      <div className="row gap wrap" style={{ marginTop: 8, alignItems: 'center' }}>
-        {d.openCaptures ? <button className="btn small" onClick={async () => { const e = await d.openCaptures!(''); if (e) toast(e, 'error'); }}>เปิดโฟลเดอร์ภาพ</button> : null}
-        {d.pickCaptureFolder ? <button className="btn small" onClick={pick}>เปลี่ยนโฟลเดอร์…</button> : null}
-        {s.customFolder ? <button className="btn small" onClick={() => save({ customFolder: null }, 'กลับไปเก็บที่โฟลเดอร์ของแอปแล้ว')}>ใช้โฟลเดอร์ของแอป</button> : null}
-      </div>
-      {denied ? (
-        <div className="capture-alert">
-          <b>macOS ไม่อนุญาตให้บันทึกลงโฟลเดอร์ที่เลือก</b>
-          <span>ตอนนี้ภาพไปเก็บที่โฟลเดอร์ของแอปแทน (ไม่มีภาพหาย) ถ้าจะใช้โฟลเดอร์เดิม: เปิดสวิตช์ของ ผังไลฟ์ ในหน้าตั้งค่า</span>
-          <div className="row gap wrap">
-            {canSettings ? <button className="btn small fill" onClick={openSettings}>เปิดหน้าตั้งค่าสิทธิ์</button> : null}
-            <button className="btn small" onClick={() => save({ customFolder: null }, 'กลับไปเก็บที่โฟลเดอร์ของแอปแล้ว')}>ใช้โฟลเดอร์ของแอป</button>
+    <div className="col gap">
+      <section className="card">
+        <Toggle on={s.enabled} label="ถ่ายภาพหน้าไลฟ์อัตโนมัติ" hint="เก็บจำนวนคนดูและคอมเมนต์ ณ ตอนนั้น ทุกครั้งที่ช่องนี้ไลฟ์"
+          onChange={(v) => save({ enabled: v }, v ? `เปิดการถ่ายภาพของ ${c.name} แล้ว` : `ปิดการถ่ายภาพของ ${c.name} แล้ว`)} />
+        {s.enabled ? <ShotStatus l={live} joined={c.joined} /> : null}
+        <div className="row wrap" style={{ gap: 28, margin: '18px 0 0' }}>
+          <div className="field" style={{ margin: 0 }}>
+            <span>ถ่ายทุก</span>
+            <Pills label="ถ่ายทุก" items={EVERY} value={String(s.everySeconds)} disabled={!s.enabled} onPick={(k) => save({ everySeconds: Number(k) }, 'บันทึกแล้ว')} />
+          </div>
+          <div className="field" style={{ margin: 0 }}>
+            <span>เก็บภาพไว้</span>
+            <Pills label="เก็บภาพไว้" items={KEEP} value={String(s.keepDays)} onPick={(k) => save({ keepDays: Number(k) }, k === '0' ? 'บันทึกแล้ว ไม่ลบภาพเอง' : `บันทึกแล้ว ภาพของช่องนี้ที่เก่ากว่า ${k} วันจะถูกลบ`)} />
           </div>
         </div>
-      ) : missing ? (
-        <div className="capture-alert">
-          <b>ไม่พบโฟลเดอร์ที่เลือก</b>
-          <span>อาจถอดไดรฟ์ออกอยู่ ตอนนี้ภาพไปเก็บที่โฟลเดอร์ของแอปแทน เสียบไดรฟ์กลับแล้วจะใช้โฟลเดอร์เดิมเอง</span>
+        <p className="muted small" style={{ margin: '16px 0 0' }}>ภาพละไม่ถึง 1 MB · ไลฟ์ 2 ชม. ที่ถ่ายทุก {name(EVERY, s.everySeconds)} ≈ {Math.round(7200 / s.everySeconds).toLocaleString('th-TH')} ภาพ · จอคอมต้องไม่ล็อกหรือดับ ภาพวิดีโอถึงจะติด</p>
+      </section>
+
+      <section className="card">
+        <h3>ที่เก็บภาพ</h3>
+        {cloud?.enabled ? (
+          <>
+            <p className="muted small" style={{ margin: '-6px 0 8px' }}>ภาพและคอมเมนต์ (ชื่อ, @ไอดี, ข้อความ, เวลา) ถูกส่งไปเก็บที่เซิร์ฟเวอร์ของผู้พัฒนาผังไลฟ์เสมอ ภาพบนเซิร์ฟเวอร์เก็บไว้ 90 วัน</p>
+            <p className="small capture-sent">
+              {cloud.error
+                ? <><span className="dot warn" /> ยังส่งไม่ได้: {cloud.error} · รอส่ง {cloud.pending} รายการ (ส่งต่อเองเมื่อเชื่อมต่อได้)</>
+                : <><span className={`dot ${cloud.lastSentAt ? 'ok' : 'muted'}`} /> {cloud.lastSentAt ? `ส่งล่าสุด ${cloud.lastSentAt}` : 'ยังไม่มีอะไรต้องส่ง'} · ทุกช่องรวมกันส่งแล้ว {cloud.sentSnapshots} ภาพ {cloud.sentComments} คอมเมนต์{cloud.pending ? ` · รอส่ง ${cloud.pending}` : ''}</>}
+            </p>
+            <Toggle on={s.keepLocal} label="เก็บสำเนาภาพไว้ในเครื่องนี้ด้วย" hint="ปิดไว้: ภาพอยู่ในเครื่องแค่จนกว่าจะส่งขึ้นเซิร์ฟเวอร์สำเร็จ แล้วลบออก"
+              onChange={(v) => save({ keepLocal: v }, v ? 'ภาพใหม่ของช่องนี้จะเก็บในเครื่องด้วย' : 'ภาพใหม่ของช่องนี้จะเก็บบนเซิร์ฟเวอร์อย่างเดียว')} />
+          </>
+        ) : null}
+        <div className="field" style={{ marginTop: 16, marginBottom: 0, opacity: cloud?.enabled && !s.keepLocal ? 0.5 : 1 }}>
+          <span>โฟลเดอร์ในเครื่อง</span>
+          <code className="small" style={{ wordBreak: 'break-all' }} title={s.folder}>{s.folder}</code>
+          <span className="muted small" style={{ fontWeight: 400 }}>{s.customFolder ? 'โฟลเดอร์ที่คุณเลือก' : 'โฟลเดอร์ของแอป'} · ภาพของช่องนี้อยู่ในโฟลเดอร์ย่อย @{c.handle} แยกตามวัน</span>
         </div>
-      ) : null}
-      {s.enabled ? (
-        <div className="capture-lives">
-          {lives.length === 0 ? (
-            <span className="muted small">ยังไม่มีไลฟ์ที่กำลังถ่าย: จะเริ่มเมื่อช่องไลฟ์และผู้ช่วยเข้าห้องได้</span>
-          ) : lives.map((l) => (
-            <div key={l.sessionId} className="capture-live">
-              <span className={`dot ${l.problem === 'elsewhere' || l.problem === 'snapshot' || l.problem === 'write' ? 'warn' : l.waiting ? 'muted' : l.count > 0 ? 'ok' : 'muted'}`} />
-              <span className="capture-handle">@{l.handle || 'ไลฟ์'}</span>
-              <span className="muted small">
-                {l.problem === 'elsewhere'
-                  ? `TikTok พาหน้าไลฟ์ไปที่อื่น (${l.error ?? ''}) · หยุดถ่ายภาพ เก็บคอมเมนต์ และตอบ จนกว่าจะกลับมาที่ @${l.handle} · กำลังพากลับ`
-                  : l.waiting
-                  ? `รอช่องเริ่มไลฟ์ (ยังไม่ถ่าย)${l.count > 0 ? ` · ถ่ายไปแล้ว ${l.count} ภาพ ล่าสุด ${l.lastAt}` : ''}`
-                  : l.problem === 'snapshot' || l.problem === 'write'
-                  ? `ถ่ายไม่ได้: ${l.error ?? ''}`
-                  : l.count > 0
-                    ? `ถ่ายล่าสุด ${l.lastAt} · ${l.count} ภาพ${l.video === false ? ' · ไม่มีภาพวิดีโอ (ไลฟ์ยังไม่เริ่ม หรือจอคอมล็อก/ดับอยู่)' : ''}${l.fallback ? ' · เก็บในโฟลเดอร์ของแอป' : ''}`
-                    : 'รอถ่ายภาพแรก…'}
-              </span>
+        <div className="row gap wrap" style={{ marginTop: 12, alignItems: 'center' }}>
+          {b.openCaptures ? <button className="btn" onClick={async () => { const e = await b.openCaptures!(c.handle); if (e) toast(e, 'error'); }}>เปิดโฟลเดอร์ภาพ</button> : null}
+          {b.pickCaptureFolder ? <button className="btn" onClick={pick}>เปลี่ยนโฟลเดอร์…</button> : null}
+          {s.customFolder ? <button className="btn" onClick={appFolder}>ใช้โฟลเดอร์ของแอป</button> : null}
+        </div>
+        {live?.problem === 'permission' ? (
+          <div className="capture-alert">
+            <b>macOS ไม่อนุญาตให้บันทึกลงโฟลเดอร์ที่เลือก</b>
+            <span>ตอนนี้ภาพไปเก็บที่โฟลเดอร์ของแอปแทน (ไม่มีภาพหาย) ถ้าจะใช้โฟลเดอร์เดิม: เปิดสวิตช์ของ ผังไลฟ์ ในหน้าตั้งค่า</span>
+            <div className="row gap wrap">
+              {d.canOpenPrivacy ? <button className="btn small fill" onClick={openSettings}>เปิดหน้าตั้งค่าสิทธิ์</button> : null}
+              <button className="btn small" onClick={appFolder}>ใช้โฟลเดอร์ของแอป</button>
             </div>
-          ))}
-        </div>
+          </div>
+        ) : live?.problem === 'missing' ? (
+          <div className="capture-alert">
+            <b>ไม่พบโฟลเดอร์ที่เลือก</b>
+            <span>อาจถอดไดรฟ์ออกอยู่ ตอนนี้ภาพไปเก็บที่โฟลเดอร์ของแอปแทน เสียบไดรฟ์กลับแล้วจะใช้โฟลเดอร์เดิมเอง</span>
+          </div>
+        ) : null}
+      </section>
+
+      {others.length ? <div><button className="btn" onClick={() => setCopying(true)}>ใช้การตั้งค่านี้กับช่องอื่น</button></div> : null}
+      {copying ? (
+        <PickChannels title="ใช้การตั้งค่าถ่ายภาพนี้กับช่องไหนบ้าง" channels={others} onClose={() => setCopying(false)}
+          line={(x) => { const o = d.shotSet?.(x.handle); return o ? `${shotSummary(o)} · จะถูกแทนที่` : ''; }}
+          note={`รวมโฟลเดอร์และสวิตช์เปิดปิด หลังจากนี้แต่ละช่องแก้แยกกันได้${s.keepDays ? ` ภาพของช่องที่เลือกที่เก่ากว่า ${s.keepDays} วันจะถูกลบ` : ''}`}
+          onCopy={async (ids) => {
+            const to = others.filter((x) => ids.includes(x.id)).map((x) => x.handle);
+            if (await d.saveShots(to, { like: c.handle }, `ใช้การตั้งค่านี้กับอีก ${to.length} ช่องแล้ว`)) setCopying(false);
+          }} />
       ) : null}
-      <p className="muted small" style={{ margin: '6px 0 0' }}>ภาพละไม่ถึง 1 MB · ไลฟ์ 2 ชม. ที่ถ่ายทุก 30 วินาที ≈ 240 ภาพ · จอคอมต้องไม่ล็อกหรือดับ ภาพวิดีโอถึงจะติด</p>
-    </section>
+    </div>
+  );
+}
+
+/** How the snapshots of this channel are going now. */
+function ShotStatus({ l, joined }: { l?: CaptureLiveStatus; joined: boolean }) {
+  const bad = l?.problem === 'elsewhere' || l?.problem === 'snapshot' || l?.problem === 'write';
+  return (
+    <div className="capture-live" style={{ marginTop: 10 }}>
+      <span className={`dot ${bad ? 'warn' : l && !l.waiting && l.count > 0 ? 'ok' : 'muted'}`} />
+      <span className="muted small">
+        {!l ? (joined ? 'ยังไม่ได้ถ่าย จะเริ่มเมื่อช่องไลฟ์และผู้ช่วยเข้าห้องได้' : 'เปิด “เข้าไลฟ์เองเมื่อช่องขึ้น” ด้านบนก่อน จึงจะถ่ายได้')
+          : l.problem === 'elsewhere' ? `TikTok พาหน้าไลฟ์ไปที่อื่น (${l.error ?? ''}) · หยุดถ่ายภาพ เก็บคอมเมนต์ และตอบ จนกว่าจะกลับมาที่ @${l.handle} · กำลังพากลับ`
+          : l.waiting ? `รอช่องเริ่มไลฟ์ (ยังไม่ถ่าย)${l.count > 0 ? ` · ถ่ายไปแล้ว ${l.count} ภาพ ล่าสุด ${l.lastAt}` : ''}`
+          : l.problem === 'snapshot' || l.problem === 'write' ? `ถ่ายไม่ได้: ${l.error ?? ''}`
+          : l.count > 0 ? `ถ่ายล่าสุด ${l.lastAt} · ${l.count} ภาพ${l.video === false ? ' · ไม่มีภาพวิดีโอ (ไลฟ์ยังไม่เริ่ม หรือจอคอมล็อก/ดับอยู่)' : ''}${l.fallback ? ' · เก็บในโฟลเดอร์ของแอป' : ''}`
+          : 'รอถ่ายภาพแรก…'}
+      </span>
+    </div>
   );
 }

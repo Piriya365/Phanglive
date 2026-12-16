@@ -25,7 +25,7 @@ pub fn phang_shim(origin: &str) -> String {
     openExternal: (url) => call('phang_open_external', {{ url }}),
     openCaptures: (handle) => call('phang_open_captures', {{ handle }}),
     captureSettings: (patch) => call('phang_capture_settings', {{ patch }}),
-    pickCaptureFolder: () => call('phang_pick_capture_folder', {{}}),
+    pickCaptureFolder: (handle) => call('phang_pick_capture_folder', {{ handle }}),
     captureStatus: () => call('phang_capture_status', {{}}),
     lastSnapshot: (sessionId) => call('phang_last_snapshot', {{ sessionId }}),
     avatars: (handle) => call('phang_avatars', {{ handle }}),

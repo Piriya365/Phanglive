@@ -2,13 +2,11 @@ import { useEffect, useState } from 'react';
 import { api, desktop } from '../api';
 import { accountTitle, useData } from '../data';
 import { Badge, Icon, Notice, Select, toast, usePoll } from '../ui';
-import { CaptureCard } from './Captures';
 import { Sections } from './Channel';
 import { AICard, AuditCard, TelegramCard } from './SettingsExtras';
 
 const ITEMS = [
   { key: 'helper', label: 'บัญชีของผู้ช่วย' },
-  { key: 'captures', label: 'ภาพหน้าไลฟ์' },
   { key: 'telegram', label: 'แจ้งเตือนทาง Telegram' },
   { key: 'ai', label: 'AI ตอบแชท' },
   { key: 'system', label: 'ระบบและข้อมูล' },
@@ -16,13 +14,12 @@ const ITEMS = [
 ];
 
 export function SettingsPage({ section }: { section: string }) {
-  const items = ITEMS.filter((i) => i.key !== 'captures' || desktop()?.captureSettings);
-  const on = items.some((i) => i.key === section) ? section : 'helper';
+  const on = ITEMS.some((i) => i.key === section) ? section : 'helper';
   return (
     <div className="page">
       <header className="page-head"><h1>ตั้งค่า</h1></header>
-      <Sections items={items} value={on} href={(k) => `#/settings/${k}`}>
-        {on === 'helper' ? <HelperCard /> : on === 'captures' ? <CaptureCard /> : on === 'telegram' ? <TelegramCard /> : on === 'ai' ? <AICard /> : on === 'system' ? <SystemCards /> : <About />}
+      <Sections items={ITEMS} value={on} href={(k) => `#/settings/${k}`}>
+        {on === 'helper' ? <HelperCard /> : on === 'telegram' ? <TelegramCard /> : on === 'ai' ? <AICard /> : on === 'system' ? <SystemCards /> : <About />}
       </Sections>
     </div>
   );
