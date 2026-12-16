@@ -1,5 +1,11 @@
 // Thin client for the local engine. Same origin: the engine serves this UI.
 
+export interface System {
+  version: string; dataDir: string; ffmpeg: string; ffmpegFound: boolean; ffprobe: string; ffmpegPath: string; liveCount: number;
+  /** The Christmas look is wanted (it only shows in December). */
+  festive: boolean;
+}
+
 export interface LiveStatus {
   sessionId: string;
   accountId: string;
@@ -299,7 +305,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 }
 
 export const api = {
-  system: () => call<{ version: string; dataDir: string; ffmpeg: string; ffmpegFound: boolean; ffprobe: string; ffmpegPath: string; liveCount: number }>('GET', '/system'),
+  system: () => call<System>('GET', '/system'),
   saveSettings: (s: Record<string, string>) => call('PUT', '/settings', s),
 
   accounts: () => call<{ items: Account[] }>('GET', '/accounts').then((r) => r.items),

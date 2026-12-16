@@ -56,6 +56,7 @@ impl App {
                 ("ffprobe", J::str(self.ffprobe())),
                 ("ffmpegPath", J::str(self.get_setting("ffmpeg_path"))),
                 ("liveCount", J::uint(self.media.active_count())),
+                ("festive", J::Bool(self.get_setting("festive") != "off")),
             ]),
         )
     }
@@ -71,7 +72,7 @@ impl App {
             return resp::invalid_request();
         }
         for (k, val) in m.unwrap_or_default() {
-            if k != "ffmpeg_path" {
+            if k != "ffmpeg_path" && k != "festive" {
                 continue;
             }
             let _ = self.set_setting(&k, val.trim());

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, desktop } from '../api';
-import { accountTitle, useData } from '../data';
-import { Badge, Icon, Notice, Select, toast, usePoll } from '../ui';
+import { accountTitle, errMsg, useData } from '../data';
+import { Badge, Icon, Notice, Select, Switch, toast, usePoll } from '../ui';
 import { Sections } from './Channel';
 import { AICard, AuditCard, TelegramCard } from './SettingsExtras';
 
@@ -9,17 +9,18 @@ const ITEMS = [
   { key: 'helper', label: 'บัญชีของผู้ช่วย' },
   { key: 'telegram', label: 'แจ้งเตือนทาง Telegram' },
   { key: 'ai', label: 'AI ตอบแชท' },
+  { key: 'look', label: 'หน้าตาแอป' },
   { key: 'system', label: 'ระบบและข้อมูล' },
   { key: 'about', label: 'แอปทำอะไรได้บ้าง' },
 ];
 
-export function SettingsPage({ section }: { section: string }) {
+export function SettingsPage({ section, festive, reload }: { section: string; festive?: boolean; reload: () => Promise<void> }) {
   const on = ITEMS.some((i) => i.key === section) ? section : 'helper';
   return (
     <div className="page">
       <header className="page-head"><h1>ตั้งค่า</h1></header>
       <Sections items={ITEMS} value={on} href={(k) => `#/settings/${k}`}>
-        {on === 'helper' ? <HelperCard /> : on === 'telegram' ? <TelegramCard /> : on === 'ai' ? <AICard /> : on === 'system' ? <SystemCards /> : <About />}
+        {on === 'helper' ? <HelperCard /> : on === 'telegram' ? <TelegramCard /> : on === 'ai' ? <AICard /> : on === 'look' ? <LookCard festive={festive ?? true} reload={reload} /> : on === 'system' ? <SystemCards /> : <About />}
       </Sections>
     </div>
   );
@@ -45,6 +46,24 @@ function HelperCard() {
         <button className={`btn ${usable.length ? '' : 'primary'}`} disabled={busy} onClick={() => signIn('')}>{Icon.plus} เข้าสู่ระบบด้วยบัญชีใหม่</button>
         {helper ? <a className="btn ghost" href={`#/channel/${helper.id}/setup/tiktok`}>รายละเอียดการเชื่อมต่อ</a> : null}
       </div>
+    </section>
+  );
+}
+
+function LookCard({ festive, reload }: { festive: boolean; reload: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const pick = async (on: boolean) => {
+    setBusy(true);
+    try { await api.saveSettings({ festive: on ? '' : 'off' }); await reload(); } catch (e) { toast(errMsg(e), 'error'); }
+    setBusy(false);
+  };
+  return (
+    <section className="card">
+      <h3>หน้าตาแอป</h3>
+      <label className="switch-line">
+        <span><b>ธีมคริสต์มาส</b><br /><span className="muted">หิมะตก ไฟประดับ และต้นคริสต์มาส แสดงเฉพาะเดือนธันวาคม</span></span>
+        <Switch on={festive} label="ธีมคริสต์มาส" disabled={busy} onChange={pick} />
+      </label>
     </section>
   );
 }

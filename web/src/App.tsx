@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
-import { api, desktop, type UpdateState } from './api';
+import { api, desktop, type System, type UpdateState } from './api';
 import { DataProvider, accountTitle, useData } from './data';
 import { Icon, Logo, Notice, Pills, Pop, Switch, Tile, Toaster, toast, usePoll } from './ui';
+import { Intro } from './Intro';
+import { Hat, Lights, Scene, christmas } from './Festive';
 import { ChannelsPage } from './pages/Channels';
 import { ChannelPage } from './pages/Channel';
 import { VideosPage } from './pages/Videos';
@@ -45,6 +47,7 @@ export function App() {
     <>
       <DataProvider><Shell /></DataProvider>
       <Toaster />
+      <Intro />
     </>
   );
 }
@@ -52,19 +55,23 @@ export function App() {
 function Shell() {
   const route = useRoute();
   const u = useUpdate();
+  const sys = usePoll(() => api.system(), 5000);
+  const xmas = !!sys.data?.festive && christmas();
   const section = route[0] === 'channel' ? '' : route[0] ?? '';
 
   let page = null;
   if (route[0] === 'channel' && route[1]) page = <ChannelPage key={route[1]} id={route[1]} tab={route[2] ?? ''} section={route[3] ?? ''} />;
   else if (section === 'videos') page = <VideosPage />;
   else if (section === 'history') page = <HistoryPage sessionId={route[1]} />;
-  else if (section === 'settings') page = <SettingsPage section={route[1] ?? ''} />;
+  else if (section === 'settings') page = <SettingsPage section={route[1] ?? ''} festive={sys.data?.festive} reload={sys.reload} />;
   else if (section === '') page = <ChannelsPage />;
 
   return (
-    <div className="shell">
+    <>
+    {xmas ? <Scene /> : null}
+    <div className={`shell ${xmas ? 'xmas' : ''}`}>
       <header className="topbar">
-        <a className="brand" href="#/" aria-label="ผังไลฟ์"><Logo /><span>ผังไลฟ์</span></a>
+        <a className="brand" href="#/" aria-label="ผังไลฟ์"><Logo /><span>ผังไลฟ์</span>{xmas ? <Hat /> : null}</a>
         <Pills label="หน้า" items={TABS} value={section} href={(k) => `#/${k}`} />
         <div className="topbar-right">
           <UpdateButton u={u} />
@@ -73,10 +80,12 @@ function Shell() {
         </div>
       </header>
       <main className="main">
-        <Troubles />
+        {xmas ? <Lights /> : null}
+        <Troubles sys={sys} />
         {page}
       </main>
     </div>
+    </>
   );
 }
 
@@ -115,9 +124,8 @@ function Assistant() {
 }
 
 /** Only when something is wrong. */
-function Troubles() {
+function Troubles({ sys }: { sys: { data: System | null; error: string | null } }) {
   const { cloud, accounts } = useData();
-  const sys = usePoll(() => api.system(), 5000);
   const list = [
     sys.error ? <Notice key="engine">ติดต่อเครื่องยนต์ของแอปไม่ได้ ถ้ายังไม่หาย ปิดแล้วเปิดแอปใหม่</Notice> : null,
     !sys.error && sys.data && !sys.data.ffmpegFound && accounts.some((a) => a.playlistId) ? <Notice key="ffmpeg" action={<a className="btn" href="#/settings/system">ดูวิธีแก้</a>}>ไม่พบ ffmpeg จึงเริ่มไลฟ์จากคลิปไม่ได้</Notice> : null,
