@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, desktop, type HostLive } from '../api';
 import { go } from '../App';
-import { errMsg, missing, nextMessage, onlyHelper, useData, watch, watchAll, type Channel } from '../data';
+import { atOf, errMsg, missing, nextMessage, onlyHelper, useData, watch, watchAll, type Channel } from '../data';
 import { formatCountdown, secondsUntil } from '../format';
 import { Confirm, Face, Icon, More, Notice, Star, TILES, Tile, toast, useNow } from '../ui';
 import { AddChannel, DeleteChannel } from './ChannelForms';
@@ -226,7 +226,7 @@ function LiveCard({ c, move }: { c: Channel; move: Move }) {
         <Tile name={c.name} icon={c.icon} photo={c.photo} size={76} />
         <div>
           <div className="named"><a className="ch-name" href={`#/channel/${c.id}`}>{c.name}</a><ChannelStar c={c} /></div>
-          <div className="muted truncate">{c.handle ? '@' + c.handle : 'ยังไม่ได้ใส่ชื่อ @'}</div>
+          {atOf(c) ? <div className="muted truncate">{atOf(c)}</div> : null}
         </div>
         <LivePill c={c} />
         {move.grip}
@@ -291,7 +291,6 @@ function IdleRow({ c, move }: { c: Channel; move: Move }) {
   const a = c.account;
   const todo = a ? missing(a) : [];
   const ready = !!a && !todo.length;
-  const at = c.handle ? '@' + c.handle : 'ยังไม่ได้ใส่ชื่อ @ ของช่อง';
   // Only a channel this app sends video to has something to say before its live.
   const note = a?.nextRestartAt ? `พักอยู่ เปิดรอบใหม่ใน ${formatCountdown(secondsUntil(a.nextRestartAt, now))}`
     : ready ? `พร้อมไลฟ์ · เล่นคลิป "${a!.playlistName}" ${a!.clipCount} คลิป${a!.targetMode === 'test' ? ' · ลงไฟล์ทดสอบในเครื่อง' : ''}`
@@ -302,7 +301,7 @@ function IdleRow({ c, move }: { c: Channel; move: Move }) {
       <Tile name={c.name} icon={c.icon} photo={c.photo} size={48} />
       <div className="who">
         <div className="named"><a className="ch-name" href={`#/channel/${c.id}`}>{c.name}</a><ChannelStar c={c} /></div>
-        <div className="muted truncate">{at}</div>
+        {atOf(c) ? <div className="muted truncate">{atOf(c)}</div> : null}
         {note ? <div className="muted small truncate">{note}</div> : null}
       </div>
       <div className="acts">
@@ -339,7 +338,7 @@ function FirstUse({ channels, onSkip }: { channels: Channel[]; onSkip?: () => vo
       <p>ทำครั้งเดียว ครั้งต่อไปเปิดแอปแล้วใช้ได้เลย</p>
       <div className={cls(1, have)}>
         {mark(1, have)}
-        <div><b>{have ? 'เพิ่มช่องแล้ว' : 'เพิ่มช่องของคุณ'}</b><span className="muted">{have ? `${first.name}${first.handle ? ' @' + first.handle : ''}${channels.length > 1 ? ` และอีก ${channels.length - 1} ช่อง` : ''}` : 'ใส่ชื่อ @ ของช่องบน TikTok'}</span></div>
+        <div><b>{have ? 'เพิ่มช่องแล้ว' : 'เพิ่มช่องของคุณ'}</b><span className="muted">{have ? `${first.name}${first.handle && atOf(first) ? ' ' + atOf(first) : ''}${channels.length > 1 ? ` และอีก ${channels.length - 1} ช่อง` : ''}` : 'ใส่ชื่อ @ ของช่องบน TikTok'}</span></div>
         {have ? <button className="btn ghost" onClick={() => setAdding(true)}>เพิ่มอีก</button> : <button className="btn primary" onClick={() => setAdding(true)}>เพิ่มช่อง</button>}
       </div>
       <div className={cls(2, d.signedIn)}>

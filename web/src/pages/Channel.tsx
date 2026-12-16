@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, desktop, type RoomState } from '../api';
-import { errMsg, missing, nextMessage, useData, type Channel, type Data } from '../data';
+import { atOf, errMsg, missing, nextMessage, useData, type Channel, type Data } from '../data';
 import { formatCountdown, secondsUntil } from '../format';
 import { Empty, Face, Icon, Notice, Pills, Switch, Tile, toast, useNow, usePoll } from '../ui';
 import { LiveTools } from './AccountExtras';
@@ -23,7 +23,7 @@ export function ChannelPage({ id, tab, section }: { id: string; tab: string; sec
       <header className="ch-head">
         <a className="btn icon" href="#/" aria-label="กลับไปหน้าช่อง" title="กลับไปหน้าช่อง">{Icon.back}</a>
         <Tile name={c.name} icon={c.icon} photo={c.photo} size={48} />
-        <div className="who"><div className="named"><h1 className="truncate">{c.name}</h1><ChannelStar c={c} /></div><div className="muted">{c.handle ? '@' + c.handle : <a href={`#/channel/${id}/setup`}>ใส่ชื่อ @ ของช่อง</a>}</div></div>
+        <div className="who"><div className="named"><h1 className="truncate">{c.name}</h1><ChannelStar c={c} /></div><div className="muted">{c.handle ? atOf(c) : <a href={`#/channel/${id}/setup`}>ใส่ชื่อ @ ของช่อง</a>}</div></div>
         <LivePill c={c} />
         <div className="right">
           {!c.live ? <WatchButton c={c} /> : null}

@@ -114,8 +114,8 @@ export function ChannelBasics({ c }: { c: Channel }) {
               setFinding(true);
               if (await findPhoto(c.handle)) { if (c.icon) await save({ icons: { [c.id]: '' } }); toast('ใช้รูปโปรไฟล์จาก TikTok แล้ว'); }
               setFinding(false);
-            }}>{Icon.down2} {finding ? 'กำลังดึงรูป…' : c.photo ? 'ดึงรูปใหม่จาก TikTok' : 'ใช้รูปโปรไฟล์จาก TikTok'}</button>
-            <span className="muted small">รูปของ @{c.handle} เก็บไว้ในเครื่องนี้</span>
+            }}>{Icon.down2} {finding ? 'กำลังดึงรูป…' : c.photo ? 'ดึงรูปใหม่ตอนนี้' : 'ลองดึงตอนนี้'}</button>
+            <span className="muted small">{c.photo ? `แอปดึงรูปของ @${c.handle} ให้เอง และเช็กรูปใหม่ทุก 7 วัน` : `แอปกำลังดึงรูปของ @${c.handle} ให้เอง ไม่ต้องกด`}</span>
           </div>
         ) : null}
       </section>

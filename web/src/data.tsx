@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { api, desktop, type Account, type CaptureLiveStatus, type CapturePatch, type CaptureState, type CloudStatus, type HostLive, type ReplyHub, type Say } from './api';
 import { toast, usePoll } from './ui';
 import { useHosts, type HostsTool } from './pages/Hosts';
@@ -49,6 +49,9 @@ export interface Channel {
   host?: HostLive;
 }
 
+/** The channel's @name, unless it is already shown as the channel's name. */
+export const atOf = (c: Channel) => (!c.handle ? 'ยังไม่ได้ใส่ชื่อ @ ของช่อง' : c.name.toLowerCase() === '@' + c.handle.toLowerCase() ? '' : '@' + c.handle);
+
 export interface Data {
   hub: ReplyHub;
   accounts: Account[];
@@ -92,6 +95,17 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [busy, setBusy] = useState(false);
   const hub = hubP.data;
   const accounts = accP.data;
+
+  // The app looks up a new channel's picture by itself: show it as soon as it is in, not at the next slow look.
+  const bare = [...(hub?.extra ?? []).map((x) => x.handle), ...(accounts ?? []).map((x) => x.handle || hub?.handles[x.id] || '')]
+    .map((h) => h.toLowerCase()).filter((h) => h && photoP.data && !photoP.data[h]).sort().join();
+  useEffect(() => {
+    if (!bare) return;
+    const until = Date.now() + 3 * 60_000;
+    const t = setInterval(() => { if (Date.now() < until) photoP.reload(); else clearInterval(t); }, 1500);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bare]);
 
   if (!hub || !accounts) {
     const e = hubP.error || accP.error;
