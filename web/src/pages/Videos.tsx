@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { api, desktop, type PinCue, type Playlist, type PlaylistItem, type Video } from '../api';
 import { formatBytes, formatCountdown, formatDate, formatMMSS, parseMMSS, thaiDuration } from '../format';
-import { Badge, Confirm, Empty, Icon, Modal, toast, usePoll } from '../ui';
+import { Badge, Confirm, Empty, Icon, Modal, Pills, toast, usePoll } from '../ui';
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -17,20 +17,15 @@ export function VideosPage() {
   return (
     <div className="page">
       <header className="page-head">
-        <div>
-          <h1>คลังวิดีโอ</h1>
-          <p className="muted">เก็บคลิปที่อัดไว้ จัดเป็นเพลย์ลิสต์ และวางผังเวลาปักหมุดสินค้าในแต่ละคลิป</p>
+        <h1>คลิปและเพลย์ลิสต์</h1>
+        <div className="row gap wrap">
+          <Pills label="แบบรายการ" value={tab} onPick={setTab} items={[
+            { key: 'playlists', label: <>เพลย์ลิสต์ {pls.data ? <span className="count">{pls.data.length}</span> : null}</> },
+            { key: 'library', label: <>คลิปทั้งหมด {vids.data ? <span className="count">{vids.data.items.length}</span> : null}</> },
+          ]} />
+          <ImportButton onDone={reloadAll} />
         </div>
-        <ImportButton onDone={reloadAll} />
       </header>
-      <div className="tabs">
-        <button className={`tab ${tab === 'playlists' ? 'active' : ''}`} onClick={() => setTab('playlists')}>
-          เพลย์ลิสต์ {pls.data ? <span className="count">{pls.data.length}</span> : null}
-        </button>
-        <button className={`tab ${tab === 'library' ? 'active' : ''}`} onClick={() => setTab('library')}>
-          วิดีโอทั้งหมด {vids.data ? <span className="count">{vids.data.items.length}</span> : null}
-        </button>
-      </div>
       {tab === 'playlists' ? (
         <PlaylistManager playlists={pls.data} videos={vids.data?.items ?? []} reload={reloadAll} />
       ) : (
@@ -53,7 +48,7 @@ function ImportButton({ onDone }: { onDone: () => void }) {
       const r = await api.importVideos(list, true);
       const ok = r.results.filter((x) => x.id).length;
       const bad = r.results.filter((x) => x.error);
-      if (ok) toast(`เพิ่มวิดีโอแล้ว ${ok} ไฟล์`);
+      if (ok) toast(`เพิ่มคลิปแล้ว ${ok} ไฟล์`);
       bad.forEach((b) => toast(`${b.path.split('/').pop()}: ${b.error}`, 'error'));
       onDone();
     } catch (e) {
@@ -66,17 +61,17 @@ function ImportButton({ onDone }: { onDone: () => void }) {
   return (
     <>
       <button
-        className="btn primary"
+        className="btn fill"
         disabled={busy}
         onClick={async () => {
           if (bridge) doImport(await bridge.pickVideos());
           else setManual(true);
         }}
       >
-        {Icon.plus} {busy ? 'กำลังเพิ่ม…' : 'เพิ่มวิดีโอ'}
+        {Icon.plus} {busy ? 'กำลังเพิ่ม…' : 'นำคลิปเข้าแอป'}
       </button>
       {manual ? (
-        <Modal title="เพิ่มวิดีโอจากที่อยู่ไฟล์" onClose={() => setManual(false)}>
+        <Modal title="เพิ่มคลิปจากที่อยู่ไฟล์" onClose={() => setManual(false)}>
           <textarea rows={4} value={paths} onChange={(e) => setPaths(e.target.value)} placeholder="/Users/…/clip1.mp4 (หนึ่งไฟล์ต่อบรรทัด)" />
           <div className="row end gap" style={{ marginTop: 12 }}>
             <button className="btn primary" onClick={() => { setManual(false); doImport(paths.split('\n').map((p) => p.trim()).filter(Boolean)); }}>เพิ่ม</button>
@@ -101,7 +96,7 @@ function Library({ data, reload }: { data: { items: Video[]; totalBytes: number 
   const [preview, setPreview] = useState<Video | null>(null);
   if (!data) return <p className="muted">กำลังโหลด…</p>;
   if (data.items.length === 0)
-    return <Empty icon={Icon.film} title="ยังไม่มีวิดีโอ" text="กด “เพิ่มวิดีโอ” เพื่อเลือกคลิป .mp4 จากเครื่อง ระบบจะคัดลอกเก็บไว้ในคลังของแอป" />;
+    return <Empty icon={Icon.film} title="ยังไม่มีคลิป" text="กด “นำคลิปเข้าแอป” เพื่อเลือกคลิป .mp4 จากเครื่อง แอปจะคัดลอกเก็บไว้ ย้ายหรือลบไฟล์เดิมได้" />;
   return (
     <>
       <div className="muted small" style={{ marginBottom: 10 }}>
@@ -127,7 +122,7 @@ function Library({ data, reload }: { data: { items: Video[]; totalBytes: number 
             {data.items.map((v) => (
               <tr key={v.id}>
                 <td><button className="plain" onClick={() => setPreview(v)}><Thumb id={v.id} has={v.hasThumb} missing={v.missing} /></button></td>
-                <td className="truncate" style={{ maxWidth: 260 }}><b>{v.filename}</b></td>
+                <td style={{ maxWidth: 260 }}><b className="truncate" title={v.filename}>{v.filename}</b></td>
                 <td className="mono">{formatCountdown(v.duration)}</td>
                 <td>{v.width}×{v.height} {v.height > v.width ? <Badge tone="info">แนวตั้ง</Badge> : null}</td>
                 <td className="small muted">{v.vcodec}{v.acodec ? ' / ' + v.acodec : ' / ไม่มีเสียง'}</td>
@@ -140,14 +135,14 @@ function Library({ data, reload }: { data: { items: Video[]; totalBytes: number 
                     : <button className="btn small" title="แปลงเป็น H.264/AAC มาตรฐานเดียวกัน ให้ส่งต่อไฟล์ตรงได้ลื่น" onClick={async () => { try { await api.prepareVideo(v.id); reload(); } catch (e) { toast(errMsg(e), 'error'); } }}>เตรียม</button>}
                   {v.prepareState === 'error' ? <div className="error-text small" title={v.prepareError}>เตรียมไม่สำเร็จ</div> : null}
                 </td>
-                <td><button className="icon-btn" aria-label="ลบวิดีโอ" onClick={() => setDel(v)}>{Icon.trash}</button></td>
+                <td><button className="icon-btn" aria-label="ลบคลิป" onClick={() => setDel(v)}>{Icon.trash}</button></td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
       {del ? (
-        <Confirm title="ลบวิดีโอ" danger confirmLabel="ลบ" text={`ลบ "${del.filename}" ออกจากคลังและทุกเพลย์ลิสต์?`} onClose={() => setDel(null)}
+        <Confirm title="ลบคลิป" danger confirmLabel="ลบ" text={`ลบ "${del.filename}" ออกจากแอปและทุกเพลย์ลิสต์?`} onClose={() => setDel(null)}
           onConfirm={async () => { try { await api.deleteVideo(del.id); toast('ลบแล้ว'); reload(); } catch (e) { toast(errMsg(e), 'error'); } }} />
       ) : null}
       {preview ? (
@@ -283,7 +278,7 @@ function PlaylistEditor({ p, videos, reload }: { p: Playlist; videos: Video[]; r
 
       {adding ? (
         <Modal title={`เพิ่มคลิปเข้า "${p.name}"`} onClose={() => setAdding(false)} wide>
-          {videos.length === 0 ? <p className="muted">คลังยังว่าง — เพิ่มวิดีโอก่อน</p> : (
+          {videos.length === 0 ? <p className="muted">ยังไม่มีคลิปในแอป กด “นำคลิปเข้าแอป” ก่อน</p> : (
             <div className="pick-grid">
               {videos.map((v) => {
                 const n = pick.filter((x) => x === v.id).length;
@@ -307,7 +302,7 @@ function PlaylistEditor({ p, videos, reload }: { p: Playlist; videos: Video[]; r
       {rulesOpen ? <PlaylistRules p={p} onClose={() => setRulesOpen(false)} /> : null}
       {cuesFor ? <CueEditor item={cuesFor} onClose={() => setCuesFor(null)} onSaved={reload} /> : null}
       {del ? (
-        <Confirm title="ลบเพลย์ลิสต์" danger confirmLabel="ลบ" text={`ลบ "${p.name}"? วิดีโอในคลังยังอยู่${p.usedBy.length ? ` · บัญชีที่ใช้อยู่ (${p.usedBy.join(', ')}) จะต้องเลือกเพลย์ลิสต์ใหม่` : ''}`}
+        <Confirm title="ลบเพลย์ลิสต์" danger confirmLabel="ลบ" text={`ลบ "${p.name}"? คลิปในแอปยังอยู่${p.usedBy.length ? ` · บัญชีที่ใช้อยู่ (${p.usedBy.join(', ')}) จะต้องเลือกเพลย์ลิสต์ใหม่` : ''}`}
           onClose={() => setDel(false)} onConfirm={async () => { try { await api.deletePlaylist(p.id); reload(); } catch (e) { toast(errMsg(e), 'error'); } }} />
       ) : null}
     </section>
@@ -378,10 +373,7 @@ function PlaylistRules({ p, onClose }: { p: Playlist; onClose: () => void }) {
       <p className="muted small">ใช้เฉพาะตอนไลฟ์เพลย์ลิสต์นี้ และถูกตรวจก่อนกฎของบัญชี เหมาะกับคำถามเฉพาะสินค้าในชุดนี้</p>
       <div className="rule-form">
         <input value={kw} maxLength={64} onChange={(e) => setKw(e.target.value)} placeholder="คำค้น" />
-        <select value={mt} onChange={(e) => setMt(e.target.value as 'contains' | 'exact')}>
-          <option value="contains">มีคำนี้</option>
-          <option value="exact">ตรงทั้งข้อความ</option>
-        </select>
+        <Pills label="แบบที่ตรง" value={mt} onPick={setMt} items={[{ key: 'contains', label: 'มีคำนี้' }, { key: 'exact', label: 'ตรงทั้งข้อความ' }]} />
         <textarea value={resp} maxLength={500} onChange={(e) => setResp(e.target.value)} placeholder="ข้อความตอบ" />
         <div className="row end"><button className="btn primary" disabled={!kw.trim() || !resp.trim()} onClick={async () => { try { await api.createPlaylistRule(p.id, { keyword: kw, response: resp, matchType: mt }); setKw(''); setResp(''); rules.reload(); } catch (e) { toast(errMsg(e), 'error'); } }}>{Icon.plus} เพิ่มกฎ</button></div>
       </div>

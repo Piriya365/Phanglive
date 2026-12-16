@@ -160,7 +160,7 @@ pub fn clip_format_warning(db: &Db, clips: &[Clip]) -> Option<String> {
             formats.insert(format!("{w}x{h} {vc} {ac}"));
         }
     }
-    (formats.len() > 1).then(|| "คลิปในเพลย์ลิสต์มีขนาด/รูปแบบต่างกัน — โหมดส่งต่อไฟล์ตรงอาจภาพค้างตอนเปลี่ยนคลิป แนะนำกด “เตรียมคลิป” ในคลังวิดีโอ หรือเปลี่ยนเป็นเข้ารหัสใหม่".to_owned())
+    (formats.len() > 1).then(|| "คลิปในเพลย์ลิสต์มีขนาด/รูปแบบต่างกัน — โหมดส่งต่อไฟล์ตรงอาจภาพค้างตอนเปลี่ยนคลิป แนะนำกด “เตรียมคลิป” ในหน้า “คลิป” หรือเปลี่ยนเป็นเข้ารหัสใหม่".to_owned())
 }
 
 /// The part of Go `accountOptions` the live manager reads.

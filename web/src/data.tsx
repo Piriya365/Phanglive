@@ -1,0 +1,186 @@
+import { createContext, useContext, useState, type ReactNode } from 'react';
+import { api, desktop, type Account, type CaptureLiveStatus, type CloudStatus, type HostLive, type ReplyHub } from './api';
+import { toast, usePoll } from './ui';
+import { useHosts, type HostsTool } from './pages/Hosts';
+
+// What every page needs: the channels (this app's accounts and the ones added by @name, in one
+// list), the assistant, who is on camera. Polled once, here.
+
+export const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+export function accountTitle(a: Account): string {
+  return a.name || a.nickname || (a.handle ? '@' + a.handle : 'บัญชีไม่มีชื่อ');
+}
+
+/** What still blocks going live, in plain words, with the setup section that fixes it. */
+export function missing(a: Account): { text: string; section: string }[] {
+  const out: { text: string; section: string }[] = [];
+  if (!a.playlistId) out.push({ text: 'เลือกเพลย์ลิสต์', section: 'clips' });
+  else if (a.clipCount === 0) out.push({ text: 'เพิ่มคลิปในเพลย์ลิสต์', section: 'clips' });
+  if (a.targetMode === 'rtmp' && (!a.rtmpUrl || !a.hasStreamKey)) out.push({ text: 'ใส่ Server URL + Stream key', section: 'target' });
+  return out;
+}
+
+export interface Channel {
+  id: string;
+  name: string;
+  /** Without @; '' when not known. */
+  handle: string;
+  icon?: string;
+  /** Goes live from this app. */
+  account?: Account;
+  /** The assistant joins its lives. */
+  joined: boolean;
+  live: boolean;
+  /** When the live started (ms), if known. */
+  since?: number;
+  sessionId?: string;
+  /** The assistant's side of the live. */
+  hub?: ReplyHub['live'][number];
+  shot?: CaptureLiveStatus;
+  /** Who is on camera in this live. */
+  host?: HostLive;
+}
+
+export interface Data {
+  hub: ReplyHub;
+  accounts: Account[];
+  channels: Channel[];
+  hosts: HostsTool | null;
+  shots: CaptureLiveStatus[];
+  cloud: CloudStatus | null;
+  /** The account the assistant joins lives with. */
+  helper?: Account;
+  /** …is signed in to TikTok. */
+  signedIn: boolean;
+  busy: boolean;
+  save: (patch: Record<string, unknown>, ok?: string) => Promise<boolean>;
+  /** Sign in to TikTok with `accountId`, or with a new account when empty, and use it. */
+  signIn: (accountId: string) => Promise<void>;
+  switchOn: (on: boolean) => void;
+  reload: () => Promise<void>;
+}
+
+const Ctx = createContext<Data | null>(null);
+export const useData = () => useContext(Ctx)!;
+
+const fresh = (iso: string) => !!iso && Date.now() - new Date(iso).getTime() < 30000;
+
+export function DataProvider({ children }: { children: ReactNode }) {
+  const hubP = usePoll(() => api.replyHub(), 3000);
+  const accP = usePoll(() => api.accounts(), 2000);
+  const shotP = usePoll(async () => (await desktop()?.captureStatus?.()) ?? null, 5000);
+  const hosts = useHosts();
+  const [busy, setBusy] = useState(false);
+  const hub = hubP.data;
+  const accounts = accP.data;
+
+  if (!hub || !accounts) {
+    const e = hubP.error || accP.error;
+    return e
+      ? <div className="page"><div className="alert error">ติดต่อเครื่องยนต์ของแอปไม่ได้: {e}</div></div>
+      : <div className="page muted">กำลังโหลด…</div>;
+  }
+
+  const reload = async () => { await Promise.all([hubP.reload(), accP.reload()]); };
+  const shots = shotP.data?.lives ?? [];
+  const helper = accounts.find((a) => a.id === hub.accountId);
+  const signedIn = !!helper && helper.hasCookie && helper.cookieStatus !== 'expired';
+
+  const save: Data['save'] = async (patch, ok) => {
+    setBusy(true);
+    try {
+      await api.saveReplyHub(patch);
+      if (ok) toast(ok);
+      await hubP.reload();
+      return true;
+    } catch (e) {
+      toast(errMsg(e), 'error');
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // TikTok's own sign-in is the only "key" the assistant needs.
+  const signIn: Data['signIn'] = async (accountId) => {
+    const b = desktop();
+    if (!b) return toast('เข้าสู่ระบบ TikTok ได้ในแอปผังไลฟ์บนเครื่องเท่านั้น', 'info');
+    setBusy(true);
+    try {
+      const id = accountId || (await api.createAccount('บัญชีผู้ช่วย')).id;
+      toast('เข้าสู่ระบบ TikTok ในหน้าต่างที่เปิดขึ้น แล้วรอสักครู่', 'info');
+      const r = await b.loginTikTok(id);
+      if (!r.ok) throw new Error(r.error ?? 'เข้าสู่ระบบไม่สำเร็จ');
+      await api.verify(id).catch(() => null);
+      await api.saveReplyHub({ accountId: id });
+      toast('เข้าสู่ระบบแล้ว ผู้ช่วยจะเข้าไลฟ์ด้วยบัญชีนี้');
+    } catch (e) {
+      toast(errMsg(e), 'error');
+    } finally {
+      await reload();
+      setBusy(false);
+    }
+  };
+
+  const base = (id: string, handle: string) => {
+    const live = hub.live.find((l) => l.accountId === id);
+    const shot = live && shots.find((s) => s.sessionId === live.sessionId);
+    const host = handle ? hosts?.s?.lives.find((l) => l.now && l.handle.toLowerCase() === handle.toLowerCase()) : undefined;
+    return { icon: hub.icons?.[id], joined: hub.channels.includes(id), hub: live, shot, host };
+  };
+  const channels: Channel[] = [
+    ...accounts.map((a): Channel => {
+      const handle = a.handle || hub.handles[a.id] || '';
+      return {
+        id: a.id, name: accountTitle(a), handle, account: a, ...base(a.id, handle),
+        live: !!a.live, since: a.live ? new Date(a.live.startedAt).getTime() : undefined, sessionId: a.live?.sessionId,
+      };
+    }),
+    ...hub.extra.map((x): Channel => {
+      const b = base(x.id, x.handle);
+      const live = !!b.hub && (b.shot ? !!b.shot.onAir : fresh(b.hub.hubSeen));
+      const since = b.shot?.startedAt ? new Date(b.shot.startedAt).getTime() : b.host?.summary.start;
+      return { id: x.id, name: x.name, handle: x.handle, ...b, live, since: live ? since : undefined, sessionId: b.hub?.sessionId };
+    }),
+  ];
+
+  const posts = (!hub.noReplies && hub.lines.length > 0) || (hub.promo.enabled && hub.promoLines.length > 0);
+  const switchOn = (on: boolean) => {
+    if (on && !signedIn) { toast('เข้าสู่ระบบ TikTok ให้ผู้ช่วยก่อน', 'info'); window.location.hash = '#/settings/helper'; return; }
+    save({ enabled: on }, on ? (posts ? 'เปิดผู้ช่วยแล้ว' : 'เปิดผู้ช่วยแล้ว จะเก็บแชทและถ่ายภาพ ไม่ส่งข้อความใด ๆ') : 'ปิดผู้ช่วยแล้ว');
+  };
+
+  return (
+    <Ctx.Provider value={{ hub, accounts, channels, hosts, shots, cloud: shotP.data?.cloud ?? null, helper, signedIn, busy, save, signIn, switchOn, reload }}>
+      {children}
+    </Ctx.Provider>
+  );
+}
+
+/** The assistant's own account, when it is nothing but that: it belongs in the settings, not among the channels. */
+export function onlyHelper(c: Channel, d: Data): boolean {
+  return c.id === d.hub.accountId && !c.joined && !c.live && !!c.account && !c.account.playlistId && !c.account.hasStreamKey;
+}
+
+/** A button that opens the live's screen beside the app, with sound. */
+export async function watch(handle: string) {
+  const b = desktop();
+  if (!b?.monitorLive) return toast('ดูจอสดได้ในแอปผังไลฟ์บนเครื่องเท่านั้น', 'info');
+  const r = await b.monitorLive(handle);
+  if (!r.ok) toast(r.error ?? 'เปิดจอสดไม่ได้', 'error');
+}
+
+export async function watchAll() {
+  const b = desktop();
+  if (!b?.monitorWall) return toast('ดูจอสดได้ในแอปผังไลฟ์บนเครื่องเท่านั้น', 'info');
+  const r = await b.monitorWall();
+  if (!r.ok) toast(r.error ?? 'เปิดจอสดไม่ได้', 'error');
+}
+
+/** Which message a live gets next (0-based), and in how many seconds (-1: not counting). */
+export function nextMessage(hub: ReplyHub, l?: ReplyHub['live'][number]) {
+  const n = hub.promoLines.length;
+  if (!n || !l) return null;
+  return { at: l.promoCount % n, text: hub.promoLines[l.promoCount % n], in: hub.promo.enabled ? l.promoNextIn : -1 };
+}

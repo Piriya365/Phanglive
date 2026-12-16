@@ -4,7 +4,7 @@
 //!
 //! Checks, printing one `SELFTEST …` line each, then `SELFTEST PASS` / `SELFTEST FAIL: …` and
 //! exits 0 / 1 (after the normal shutdown: lives stopped, database checkpointed):
-//! 1. the main window (hidden, incognito) got `window.phang` with preload.js's 11 functions (+ openCaptures, captureSettings, pickCaptureFolder, captureStatus, openPrivacySettings, saveComments, updateState, updateCheck, updateInstall), and a
+//! 1. the main window (hidden, incognito) got `window.phang` with preload.js's 11 functions (+ openCaptures, captureSettings, pickCaptureFolder, captureStatus, lastSnapshot, openPrivacySettings, saveComments, updateState, updateCheck, updateInstall), and a
 //!    call goes through the ACL (`fetchStreamKey` → `ยังไม่รองรับในรุ่นนี้`);
 //! 2. a page on another origin, in a window labelled like a hub window, can reach neither a main
 //!    command nor the frame ingest command;
@@ -614,7 +614,7 @@ async fn panel_checks(app: &AppHandle, shell: &Arc<Shell>) -> Result<(), String>
     println!("SELFTEST panel via window.phang (no channels) -> {mon}");
     check(
         mon == json!([
-            {"ok": false, "error": "ช่องนี้ไม่ได้อยู่ในรายการที่บัญชีกลางตอบ"},
+            {"ok": false, "error": "ช่องนี้ไม่ได้อยู่ในรายการที่ผู้ช่วยเข้าไลฟ์"},
             {"ok": false, "error": "ยังไม่มีช่องที่รู้ชื่อ @ บน TikTok ให้ดู"}
         ]),
         "monitorLive/monitorWall answers changed",

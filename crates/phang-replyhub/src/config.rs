@@ -135,6 +135,13 @@ pub struct HubCfg {
     /// Turns off answering comments from the script (announcements only).
     #[serde(rename = "noReplies", default, deserialize_with = "lenient")]
     pub no_replies: bool,
+    /// Channel id → name of the picture the seller picked for it (drawn by the UI).
+    #[serde(
+        default,
+        deserialize_with = "lenient",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub icons: BTreeMap<String, String>,
 }
 
 impl Default for HubCfg {
@@ -151,6 +158,7 @@ impl Default for HubCfg {
             extra: Vec::new(),
             promo: PromoCfg::default(),
             no_replies: false,
+            icons: BTreeMap::new(),
         };
         c.normalize();
         c
@@ -229,6 +237,8 @@ pub struct HubPatch {
     #[serde(rename = "noReplies")]
     pub no_replies: Option<bool>,
     pub promo: Option<PromoPatch>,
+    /// Channel id → picture name ("" or null = none).
+    pub icons: Option<BTreeMap<String, Option<String>>>,
 }
 
 /// Reads the first JSON value of a request body like Go's `json.NewDecoder(r).Decode` (a body of
@@ -349,6 +359,17 @@ pub fn apply_patch(
             }
             if account_exists(id) {
                 c.handles.insert(id.clone(), h.to_string());
+            }
+        }
+    }
+    if let Some(icons) = &patch.icons {
+        for (id, name) in icons {
+            let name = name.as_deref().unwrap_or("").trim();
+            let simple = name.len() <= 20 && name.bytes().all(|b| b.is_ascii_lowercase());
+            if name.is_empty() {
+                c.icons.remove(id);
+            } else if simple && (c.extra(id).is_some() || account_exists(id)) {
+                c.icons.insert(id.clone(), name.to_string());
             }
         }
     }
@@ -530,6 +551,9 @@ impl HubCfg {
             for c in self.channels.iter_mut().filter(|c| *c == id) {
                 c.clone_from(&fresh);
             }
+            if let Some(icon) = self.icons.remove(id) {
+                self.icons.insert(fresh.clone(), icon);
+            }
             self.extra[at].id = fresh;
         }
         self.extra[at].name = name;
@@ -545,6 +569,7 @@ impl HubCfg {
         }
         self.extra.retain(|x| x.id != id);
         self.channels.retain(|c| c != id);
+        self.icons.remove(id);
         Ok(())
     }
 }

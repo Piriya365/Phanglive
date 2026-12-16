@@ -1098,7 +1098,7 @@ fn prepare_start(i: &Inner, account_id: &str) -> Result<Prepared, StartError> {
     let hub = i.hooks.hub_account_name(account_id);
     if let (Some(hub), false) = (&hub, a.has_cookie()) {
         warnings.push(format!(
-            "บัญชีนี้ยังไม่ได้เชื่อม TikTok — บัญชีกลาง {hub} จะตอบคอมเมนต์ให้ แต่ปักหมุดและยอดขายใช้ไม่ได้"
+            "บัญชีนี้ยังไม่ได้เชื่อม TikTok — ผู้ช่วย ({hub}) จะตอบคอมเมนต์ให้ แต่ปักหมุดและยอดขายใช้ไม่ได้"
         ));
     } else if (opts.keyword_reply || opts.ai_reply) && !a.has_cookie() {
         warnings.push("บัญชีนี้ยังไม่ได้เชื่อม TikTok — ไลฟ์นี้จะไม่มีการอ่านหรือตอบแชท".into());

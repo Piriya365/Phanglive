@@ -110,6 +110,8 @@ export interface ReplyHub {
   account: { id: string; name: string; handle: string; nickname: string; hasCookie: boolean; cookieStatus: string } | null;
   channels: string[];
   handles: Record<string, string>;
+  /** Channel id → the picture picked for it (see `TILES`). */
+  icons: Record<string, string>;
   extra: { id: string; name: string; handle: string; addedAt: string }[];
   monitor: { id: string; name: string; handle: string; external: boolean; live: boolean }[];
   promo: { enabled: boolean; lines: string; everyMin: number; everyMax: number; mode: 'random' | 'fixed'; order: 'random' | 'sequence' };
@@ -383,11 +385,13 @@ export interface DesktopBridge {
   pickCaptureFolder?: () => Promise<CaptureState & { cancelled?: boolean; error?: string; permission?: boolean }>;
   /** How each live's snapshots are going. New in the Tauri build. */
   captureStatus?: () => Promise<{ lives: CaptureLiveStatus[]; canOpenSettings: boolean; cloud?: CloudStatus }>;
+  /** The last snapshot of a live: base64 JPEG, where the video is in it (shares: left, top, width, height), ms since 1970. */
+  lastSnapshot?: (sessionId: string) => Promise<{ jpeg: string; area: [number, number, number, number] | null; at: number } | null>;
   /** Opens the system page where the app is allowed to use a folder (macOS); whether it could. */
   openPrivacySettings?: () => Promise<boolean>;
   /** Saves every comment of a live as CSV (save dialog). New in the Tauri build. */
   saveComments?: (sessionId: string, handle: string) => Promise<{ ok: boolean; path?: string; count?: number; cancelled?: boolean; error?: string }>;
-  /** Who is on camera (an option of the "ผู้ช่วยไลฟ์" page). New in the Tauri build. */
+  /** Who is on camera (the "คนไลฟ์" page). New in the Tauri build. */
   hosts?: (request: HostsRequest) => Promise<unknown>;
   /** Auto-update (Tauri build): current state, check now, install the version on offer. */
   updateState?: () => Promise<UpdateState>;
@@ -480,6 +484,10 @@ export interface CaptureLiveStatus {
   waiting?: boolean;
   /** The live plays but TikTok sends this page no chat. */
   noChat?: boolean;
+  /** The channel is live now. */
+  onAir?: boolean;
+  /** When the app first saw this broadcast; only for channels added by @handle. */
+  startedAt?: string | null;
   error?: string | null;
 }
 

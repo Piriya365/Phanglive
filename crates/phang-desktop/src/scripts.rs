@@ -27,6 +27,7 @@ pub fn phang_shim(origin: &str) -> String {
     captureSettings: (patch) => call('phang_capture_settings', {{ patch }}),
     pickCaptureFolder: () => call('phang_pick_capture_folder', {{}}),
     captureStatus: () => call('phang_capture_status', {{}}),
+    lastSnapshot: (sessionId) => call('phang_last_snapshot', {{ sessionId }}),
     openPrivacySettings: () => call('phang_open_privacy_settings', {{}}),
     saveComments: (sessionId, handle) => call('phang_save_comments', {{ sessionId, handle }}),
     hosts: (request) => call('phang_hosts', {{ request }}),
@@ -56,6 +57,7 @@ pub const SHIM_FUNCTIONS: &[&str] = &[
     "captureSettings",
     "pickCaptureFolder",
     "captureStatus",
+    "lastSnapshot",
     "openPrivacySettings",
     "saveComments",
     "hosts",
@@ -368,7 +370,7 @@ mod tests {
         // Electron's preload exposed these 11; `openCaptures`, `captureSettings`,
         // `pickCaptureFolder`, `captureStatus`, `openPrivacySettings`, `saveComments`, `hosts`
         // and the three `update*` are new.
-        assert_eq!(SHIM_FUNCTIONS.len(), 21);
+        assert_eq!(SHIM_FUNCTIONS.len(), 22);
     }
 
     #[test]

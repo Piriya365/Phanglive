@@ -311,7 +311,7 @@ fn promo_now_not_enabled_and_no_script() {
     let r = promo_now(&c, rooms.iter_mut(), t0);
     assert_eq!(
         r.clone().unwrap_err(),
-        "กด “เปิดใช้” มุมขวาบนก่อน บัญชีคอมเมนต์จึงจะเข้าห้องไลฟ์ได้"
+        "เปิดสวิตช์ “ผู้ช่วย” มุมขวาบนก่อน ผู้ช่วยจึงจะเข้าห้องไลฟ์ได้"
     );
     let e = promo_now_response(r).unwrap_err();
     assert_eq!((e.status, e.code), (409, "NOT_READY"));
@@ -321,7 +321,7 @@ fn promo_now_not_enabled_and_no_script() {
     let r = promo_now(&c, rooms.iter_mut(), t0);
     assert_eq!(
         r.unwrap_err(),
-        "ยังไม่มีสคริปคอมเมนต์ — ใส่ข้อความในกล่อง 1 แล้วกดบันทึกสคริป"
+        "ยังไม่มีข้อความให้ส่ง เพิ่มข้อความในหน้า “คอมเมนต์” ก่อน"
     );
     assert!(rooms[0].outbox.is_empty());
 }
@@ -644,4 +644,46 @@ fn editing_an_outside_channel() {
             .code,
         "NOT_FOUND"
     );
+}
+
+#[test]
+fn channel_pictures_follow_the_channel() {
+    let mut c = HubCfg::default();
+    let id = c.add_external_channel("1", "ร้าน", "shop_one", "");
+    let patch = |v: serde_json::Value| HubPatch::from_json(&v.to_string()).unwrap();
+    let p =
+        patch(serde_json::json!({"icons": {id.clone(): "shirt", "ghost": "box", "acc1": "<b>"}}));
+    let c2 = apply_patch(&c, &p, |x| x == "acc1").unwrap();
+    assert_eq!(
+        c2.icons.len(),
+        1,
+        "unknown channels and odd names are dropped"
+    );
+    assert_eq!(
+        HubCfg::from_stored(Some(&c2.to_stored())).icons[&id],
+        "shirt"
+    );
+    assert!(
+        !c.to_stored().contains("icons"),
+        "nothing picked: saved as before"
+    );
+
+    let mut c3 = c2.clone();
+    let input = AddChannelInput {
+        handle: "shop_two".into(),
+        owned: true,
+        ..Default::default()
+    };
+    c3.edit_external_channel(&id, &input, "2").unwrap();
+    assert_eq!(
+        c3.icons["x-2"], "shirt",
+        "kept when the channel gets another @name"
+    );
+    c3.remove_external_channel("x-2").unwrap();
+    assert!(c3.icons.is_empty());
+    let none = apply_patch(&c2, &patch(serde_json::json!({"icons": {id: ""}})), |_| {
+        false
+    })
+    .unwrap();
+    assert!(none.icons.is_empty());
 }

@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
-import { api, desktop, type Account, type AccountOptions, type Product } from '../api';
+import { useEffect, useState } from 'react';
+import { api, desktop, type Account, type AccountOptions, type Product, type RoomState } from '../api';
 import { formatDate } from '../format';
-import { Badge, Empty, Icon, toast, usePoll } from '../ui';
+import { Badge, Empty, Icon, Pills, Switch, toast, usePoll } from '../ui';
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -22,138 +22,66 @@ export function useOptions(accountId: string) {
 
 export function Toggle({ on, label, hint, onChange }: { on: boolean; label: string; hint?: string; onChange: (v: boolean) => void }) {
   return (
-    <label className="switch-row toggle-line">
-      <input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked)} />
-      <span>
-        <b>{label}</b>
-        {hint ? <span className="muted small block">{hint}</span> : null}
-      </span>
+    <label className="switch-line toggle-line">
+      <span>{label}{hint ? <span className="muted small block">{hint}</span> : null}</span>
+      <Switch on={on} label={label} onChange={onChange} />
     </label>
   );
 }
 
-// ---------- live room panel (chat, viewers, sales, pins) ----------
+// ---------- tools while a live from this app is on ----------
 
-const statusLabel: Record<string, string> = {
-  queued: 'รอส่ง',
-  sent: 'ส่งแล้ว',
-  failed: 'ส่งไม่สำเร็จ',
-  answered: 'ตอบแล้ว',
-  skipped: 'ข้าม',
-  'ai-queued': 'รอ AI',
-};
-
-export function LiveRoomPanel({ a, sessionId }: { a: Account; sessionId: string }) {
-  const { data: room } = usePoll(() => api.room(sessionId), 1500, [sessionId]);
+export function LiveTools({ a, room }: { a: Account; room: RoomState }) {
   const [opts, save] = useOptions(a.id);
   const products = usePoll(() => api.products(a.id), 0, [a.id]);
-  const [text, setText] = useState('');
-  const list = useRef<HTMLDivElement>(null);
-  const atBottom = useRef(true);
-
-  useEffect(() => {
-    const el = list.current;
-    if (el && atBottom.current) el.scrollTop = el.scrollHeight;
-  }, [room?.chat.length]);
-
-  if (!room) return null;
   const keeperOk = room.keeperSeen && Date.now() - new Date(room.keeperSeen).getTime() < 15000;
-  const send = async () => {
-    if (!text.trim()) return;
-    try {
-      await api.roomReply(sessionId, text);
-      setText('');
-    } catch (e) {
-      toast(errMsg(e), 'error');
-    }
-  };
   const pin = async (p: Product, op: 'pin' | 'unpin') => {
     try {
-      await api.roomPin(sessionId, p.productId, op);
+      await api.roomPin(room.sessionId, p.productId, op);
       toast(op === 'pin' ? `สั่งปักหมุด ${p.title}` : `สั่งเลิกปัก ${p.title}`, 'info');
     } catch (e) {
       toast(errMsg(e), 'error');
     }
   };
-
   return (
-    <section className="card room">
-      <div className="room-stats">
+    <section className="card col gap">
+      <div className="stats-3">
         <div><span className="muted small">คนดูตอนนี้</span><b>{room.viewers.toLocaleString('th-TH')}</b></div>
         <div><span className="muted small">สูงสุด</span><b>{room.peakViewers.toLocaleString('th-TH')}</b></div>
-        <div><span className="muted small">ยอดขาย (GMV)</span><b>{room.gmvText || '—'}</b></div>
-        <div><span className="muted small">แชท / ตอบแล้ว</span><b>{room.chatCount} / {room.repliesSent}</b></div>
+        <div><span className="muted small">ยอดขาย</span><b>{room.gmvText || '–'}</b></div>
       </div>
-      <div className="row gap wrap small" style={{ margin: '8px 0' }}>
-        {!a.hasCookie ? (
-          <Badge tone="warn">{room.replyVia ? 'บัญชีนี้ยังไม่ได้เชื่อม TikTok — ปักหมุด/ยอดขายใช้ไม่ได้' : 'ยังไม่ได้เชื่อม TikTok — อ่านแชท/ตอบ/ปักหมุดไม่ได้'}</Badge>
-        ) : keeperOk ? (
-          <Badge tone="ok">ตัวช่วยไลฟ์ทำงาน</Badge>
-        ) : (
-          <Badge tone="warn">กำลังเปิดตัวช่วยไลฟ์…</Badge>
-        )}
-        {room.roomId ? <span className="muted">ห้อง {room.roomId}</span> : <span className="muted">ยังไม่พบห้องไลฟ์บน TikTok</span>}
-        {room.replyVia ? (
-          room.hubNote ? <Badge tone="warn">{room.hubNote}</Badge>
-          : room.hubSeen && Date.now() - new Date(room.hubSeen).getTime() < 30000 ? <Badge tone="ok">ตอบคอมเมนต์ด้วยบัญชีกลาง {room.replyVia}</Badge>
-          : <Badge tone="info">บัญชีกลาง {room.replyVia} กำลังเข้าห้อง…</Badge>
-        ) : null}
+      <div className="row gap wrap small">
+        {!a.hasCookie ? <Badge tone="warn">{room.replyVia ? 'ช่องนี้ยังไม่ได้เชื่อม TikTok จึงปักหมุดและดูยอดขายไม่ได้' : 'ยังไม่ได้เชื่อม TikTok จึงอ่านแชท ตอบ และปักหมุดไม่ได้'}</Badge>
+          : keeperOk ? <Badge tone="ok">เชื่อมกับห้องไลฟ์แล้ว</Badge> : <Badge tone="warn">กำลังเชื่อมกับห้องไลฟ์</Badge>}
         {room.repliesFailed ? <Badge tone="error">ส่งไม่สำเร็จ {room.repliesFailed}</Badge> : null}
         {room.aiStatus ? <span className="muted">AI: {room.aiStatus}</span> : null}
       </div>
       {opts ? (
-        <div className="row gap wrap">
-          <Toggle on={opts.keywordReply} label="ตอบด้วยคำค้น" onChange={(v) => save({ keywordReply: v }, '')} />
-          <Toggle on={opts.aiReply} label="ตอบด้วย AI" onChange={(v) => save({ aiReply: v }, '')} />
-          <Toggle on={opts.autoPin} label="ปักหมุดตามผัง" onChange={(v) => save({ autoPin: v }, '')} />
+        <div className="two-lines">
+          <label className="switch-line">ตอบเมื่อตรงกับคำ<Switch on={opts.keywordReply} label="ตอบเมื่อตรงกับคำ" onChange={(v) => save({ keywordReply: v }, '')} /></label>
+          <label className="switch-line">ตอบด้วย AI<Switch on={opts.aiReply} label="ตอบด้วย AI" onChange={(v) => save({ aiReply: v }, '')} /></label>
+          <label className="switch-line">ปักหมุดตามผัง<Switch on={opts.autoPin} label="ปักหมุดตามผัง" onChange={(v) => save({ autoPin: v }, '')} /></label>
         </div>
       ) : null}
-
-      <div className="room-grid">
+      {products.data?.length ? (
         <div>
-          <div
-            className="chat-list"
-            ref={list}
-            onScroll={(e) => {
-              const el = e.currentTarget;
-              atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-            }}
-          >
-            {room.chat.length === 0 ? <p className="muted small pad">ยังไม่มีแชท — ข้อความจากผู้ชมจะขึ้นที่นี่เมื่อตัวช่วยไลฟ์เชื่อมห้องได้</p> : null}
-            {room.chat.map((m) => (
-              <div key={m.id} className={`chat-line ${m.kind}`}>
-                <span className="chat-user">{m.kind === 'reply' ? `ร้าน${m.source === 'ai' ? ' (AI)' : m.source === 'keyword' ? ' (คำค้น)' : m.source === 'script' ? ' (สคริป)' : m.source === 'promo' ? ' (ประกาศ)' : ''}${room.replyVia ? ' · ' + room.replyVia : ''}` : m.user}</span>
-                <span className="chat-text">{m.text}</span>
-                {m.status ? <span className={`chat-st st-${m.status}`} title={m.note}>{statusLabel[m.status] ?? m.status}{m.note && m.status !== 'failed' ? ` · ${m.note}` : ''}</span> : null}
-              </div>
-            ))}
-          </div>
-          <div className="row gap" style={{ marginTop: 8 }}>
-            <input value={text} maxLength={150} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && send()} placeholder="พิมพ์ตอบในแชทไลฟ์ (ไม่เกิน 150 ตัว)" />
-            <button className="btn primary" disabled={!text.trim()} onClick={send}>ส่ง</button>
-          </div>
-        </div>
-        <div>
-          <div className="row between"><b className="small">สินค้าในตะกร้า</b>{room.pinned ? <Badge tone="info">ปักอยู่: {products.data?.find((p) => p.productId === room.pinned)?.title ?? room.pinned}</Badge> : null}</div>
+          <b>สินค้าในตะกร้า</b>
           <div className="prod-list">
-            {(products.data ?? []).map((p) => (
+            {products.data.map((p) => (
               <div key={p.productId} className={`prod ${room.pinned === p.productId ? 'on' : ''}`}>
                 {p.image ? <img src={p.image} alt="" /> : <div className="prod-ph">{Icon.pin}</div>}
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <div className="truncate small"><b>{p.title || p.productId}</b></div>
+                  <div className="truncate"><b>{p.title || p.productId}</b></div>
                   <div className="muted small">{p.price}</div>
                 </div>
-                {room.pinned === p.productId ? (
-                  <button className="btn small" onClick={() => pin(p, 'unpin')}>เลิกปัก</button>
-                ) : (
-                  <button className="btn small" onClick={() => pin(p, 'pin')}>{Icon.pin} ปัก</button>
-                )}
+                {room.pinned === p.productId
+                  ? <button className="btn small" onClick={() => pin(p, 'unpin')}>เลิกปัก</button>
+                  : <button className="btn small" onClick={() => pin(p, 'pin')}>{Icon.pin} ปัก</button>}
               </div>
             ))}
-            {products.data?.length === 0 ? <p className="muted small">ยังไม่มีสินค้า — นำเข้าที่แท็บ “สินค้า”</p> : null}
           </div>
         </div>
-      </div>
+      ) : null}
     </section>
   );
 }
@@ -193,7 +121,7 @@ export function ProductsTab({ a }: { a: Account }) {
             {data?.length ? <button className="btn ghost danger-text" onClick={async () => { await api.clearProducts(a.id); reload(); }}>ล้างรายการ</button> : null}
           </div>
         </div>
-        {!a.hasCookie ? <p className="error-text small">เชื่อมต่อ TikTok ในแท็บ “เชื่อมต่อ TikTok” ก่อน</p> : null}
+        {!a.hasCookie ? <p className="error-text small">ไปที่ “เชื่อมต่อ TikTok” ก่อน</p> : null}
         {opts ? <Toggle on={opts.autoPin} label="ปักหมุดสินค้าบน TikTok ตามผังเวลาอัตโนมัติ" hint="เมื่อจุดปักหมุดในผังผูกกับสินค้าในตะกร้า แอปจะสั่งปัก/เลิกปักในไลฟ์จริงให้ตรงเวลา" onChange={(v) => save({ autoPin: v })} /> : null}
       </section>
       {data && data.length === 0 ? (
@@ -275,7 +203,7 @@ export function AITab({ a }: { a: Account }) {
             </div>
           ) : <p className="muted">AI เลือกไม่ตอบคำถามนี้ (ไม่เกี่ยวกับสินค้า/การสั่งซื้อ)</p>
         ) : null}
-        <p className="muted small" style={{ marginTop: 12 }}>AI รู้จักสินค้าในแท็บ “สินค้า” และสินค้าที่ปักอยู่ คำตอบส่งผ่านแชทไลฟ์ของบัญชีนี้</p>
+        <p className="muted small" style={{ marginTop: 12 }}>AI รู้จักสินค้าในหัวข้อ “สินค้า” และสินค้าที่ปักอยู่ คำตอบส่งผ่านแชทไลฟ์ของบัญชีนี้</p>
       </section>
     </div>
   );
@@ -328,7 +256,7 @@ export function OverlayTab({ a }: { a: Account }) {
           {ov.path ? <button className="btn ghost danger-text" onClick={async () => { await api.clearOverlay(a.id); reload(); }}>เอาออก</button> : null}
         </div>
         <label className="field"><span>ตำแหน่ง</span>
-          <div className="seg">{positions.map((p) => <button key={p.key} className={ov.pos === p.key ? 'on' : ''} onClick={() => save({ overlay: { ...ov, pos: p.key } }, '')}>{p.label}</button>)}</div>
+          <div><Pills label="ตำแหน่งภาพ" value={ov.pos} items={positions} onPick={(k) => save({ overlay: { ...ov, pos: k as typeof ov.pos } }, '')} /></div>
         </label>
         <label className="field"><span>ขนาด {ov.scale}% ของความกว้างวิดีโอ</span>
           <input type="range" min={5} max={100} value={ov.scale} onChange={(e) => save({ overlay: { ...ov, scale: Number(e.target.value) } }, '')} />
@@ -342,7 +270,7 @@ export function OverlayTab({ a }: { a: Account }) {
         <div className="ov-preview">
           {ov.path ? (
             <img src={`/api/accounts/${a.id}/overlay/image?t=${stamp}`} alt="" style={{ position: 'absolute', width: `${ov.scale}%`, opacity: ov.opacity / 100, ...posStyle[ov.pos] }} />
-          ) : <span className="muted small">ยังไม่มีภาพซ้อน</span>}
+          ) : <span className="small" style={{ color: 'var(--up)' }}>ยังไม่มีภาพซ้อน</span>}
         </div>
         <p className="muted small">ตัวอย่างบนจอแนวตั้ง 9:16 — ภาพจริงขึ้นอยู่กับขนาดคลิป</p>
       </section>

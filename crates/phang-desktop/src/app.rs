@@ -44,6 +44,7 @@ pub const MAIN_COMMANDS: &[&str] = &[
     "phang_capture_settings",
     "phang_pick_capture_folder",
     "phang_capture_status",
+    "phang_last_snapshot",
     "phang_open_privacy_settings",
     "phang_save_comments",
     "phang_hosts",
@@ -65,6 +66,8 @@ pub struct Shell {
     pub capture: Mutex<capture::Settings>,
     /// How each live's snapshots are going, by hub window label.
     pub capture_status: Mutex<capture::Statuses>,
+    /// The last snapshot of each live, by hub window label (in memory only).
+    pub last_shots: Mutex<HashMap<String, capture::LastShot>>,
     /// Who is on camera (see `hosts.rs`).
     pub hosts: hosts::Hosts,
     /// Sending snapshots and comments to the cloud (see `cloud.rs`); `enabled` false when off.
@@ -120,6 +123,7 @@ pub fn run() {
             commands::phang_capture_settings,
             commands::phang_pick_capture_folder,
             commands::phang_capture_status,
+            commands::phang_last_snapshot,
             commands::phang_open_privacy_settings,
             commands::phang_save_comments,
             commands::phang_hosts,
@@ -187,6 +191,7 @@ fn setup(app: &mut tauri::App, selftest: Option<String>) -> Result<(), Box<dyn s
         onair: Mutex::new(onair::OnAir::default()),
         capture: Mutex::new(capture_settings),
         capture_status: Mutex::new(HashMap::new()),
+        last_shots: Mutex::new(HashMap::new()),
         hosts,
         cloud: Mutex::new(cloud::Status {
             enabled: cloud::endpoint().is_some(),
@@ -317,12 +322,16 @@ fn main_window(app: &AppHandle, origin: &str, hidden: bool) -> tauri::Result<Win
         .title("ผังไลฟ์")
         .inner_size(1360.0, 860.0)
         .min_inner_size(900.0, 600.0)
-        .background_color(Color(0xf6, 0xf7, 0xfb, 0xff))
+        // the UI is light only, so the title bar is too
+        .theme(Some(tauri::Theme::Light))
+        .background_color(Color(0xf7, 0xf5, 0xf1, 0xff))
         .visible(!hidden)
         .build()?;
     let (w, h) = monitor::logical_size(&window).unwrap_or((1360.0, 860.0));
     let ui = WebviewBuilder::new(MAIN_LABEL, WebviewUrl::External(url))
-        .background_color(Color(0xf6, 0xf7, 0xfb, 0xff))
+        .background_color(Color(0xf7, 0xf5, 0xf1, 0xff))
+        // The page handles dropped photos itself.
+        .disable_drag_drop_handler()
         // The self-test keeps nothing on disk.
         .incognito(hidden)
         .initialization_script(scripts::phang_shim(origin))
@@ -349,7 +358,7 @@ fn main_window(app: &AppHandle, origin: &str, hidden: bool) -> tauri::Result<Win
 fn error_window(app: &AppHandle, msg: &str) -> tauri::Result<()> {
     let msg: String = msg.chars().filter(|c| !"<>&".contains(*c)).collect();
     let html = format!(
-        r#"<meta charset="utf-8"><body style="font-family:sans-serif;padding:40px;background:#f6f7fb"><h2>ผังไลฟ์เปิดไม่สำเร็จ</h2><p>{msg}</p></body>"#
+        r#"<meta charset="utf-8"><body style="font-family:sans-serif;padding:40px;background:#f7f5f1;color:#2e2c28"><h2>ผังไลฟ์เปิดไม่สำเร็จ</h2><p>{msg}</p></body>"#
     );
     let url = format!(
         "data:text/html;charset=utf-8,{}",

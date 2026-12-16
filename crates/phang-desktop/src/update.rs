@@ -206,17 +206,22 @@ pub async fn busy_reason(shell: &Shell) -> Option<String> {
             "ตอนนี้มีไลฟ์อยู่ {live} ห้อง จบไลฟ์ก่อนแล้วค่อยอัปเดต (อัปเดตแล้วแอปจะเปิดใหม่)"
         ));
     }
-    let watching = lock(&shell.hubs).len();
+    let sessions: Vec<String> = lock(&shell.hubs).keys().cloned().collect();
+    let now = std::time::Instant::now();
+    let watching = {
+        let onair = lock(&shell.onair);
+        sessions.iter().filter(|s| onair.on_air(s, now)).count()
+    };
     if watching > 0 {
         return Some(format!(
-            "บัญชีกลางกำลังอ่านคอมเมนต์อยู่ {watching} ไลฟ์ กด \"ดาวน์โหลดคอมเมนต์\" เก็บไว้ แล้วอัปเดตหลังไลฟ์จบ"
+            "ผู้ช่วยเข้าไลฟ์อยู่ {watching} ช่อง รอไลฟ์จบ หรือปิดสวิตช์ “ผู้ช่วย” ก่อน แล้วค่อยอัปเดต"
         ));
     }
     None
 }
 
 /// Starts installing the update on offer: download (with progress), verify, stop the engine the
-/// way quitting does, install, restart. Returns at once; the sidebar follows [`state`].
+/// way quitting does, install, restart. Returns at once; the top bar follows [`state`].
 pub async fn install(app: &AppHandle, shell: &Arc<Shell>) -> Result<(), String> {
     if let Some(why) = busy_reason(shell).await {
         return Err(why);

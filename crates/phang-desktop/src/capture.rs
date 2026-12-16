@@ -188,6 +188,23 @@ pub struct LiveStatus {
     pub waiting: bool,
     /// The live plays but TikTok sends this page no live data (filled in when asked).
     pub no_chat: bool,
+    /// The channel is live now (filled in when asked).
+    pub on_air: bool,
+    /// When this app first saw this broadcast (RFC 3339), for channels added by @handle (filled
+    /// in when asked).
+    pub started_at: Option<String>,
+}
+
+/// The last snapshot of a live, kept in memory only while its window is open: the channel's page
+/// shows it. Saving and sending don't depend on it.
+#[derive(Clone, Debug)]
+pub struct LastShot {
+    pub session_id: String,
+    pub jpeg: Arc<Vec<u8>>,
+    /// Where the live video is in it, as shares of the picture (left, top, width, height).
+    pub area: Option<Area>,
+    /// ms since 1970.
+    pub at: i64,
 }
 
 /// Status of every live with a capture loop, by hub window label.
@@ -274,6 +291,7 @@ pub async fn run(
     );
     run_inner(&shell, &window, &label, &handle, &session_id).await;
     lock(&shell.capture_status).remove(&label);
+    lock(&shell.last_shots).remove(&label);
 }
 
 async fn run_inner(
@@ -342,6 +360,16 @@ async fn run_inner(
         };
         failures = 0;
         let video = area.is_some();
+        let jpeg = Arc::new(jpeg);
+        lock(&shell.last_shots).insert(
+            label.to_string(),
+            LastShot {
+                session_id: session_id.to_string(),
+                jpeg: Arc::clone(&jpeg),
+                area,
+                at: Local::now().timestamp_millis(),
+            },
+        );
         let picked = s.custom_folder.clone();
         let fallback_root = shell.data_dir.join(DIR);
         let cloud_on = lock(&shell.cloud).enabled;

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { api, type SessionRow } from '../api';
 import { formatDate, formatUptime, thaiDuration } from '../format';
-import { Badge, Empty, Icon, usePoll } from '../ui';
+import { Badge, Empty, Icon, Pills, usePoll } from '../ui';
 import { SessionExtras } from './AccountExtras';
 
 const reasonLabel: Record<string, string> = {
@@ -13,7 +13,7 @@ const reasonLabel: Record<string, string> = {
 };
 
 export function StateBadge({ s }: { s: SessionRow }) {
-  if (s.state === 'live') return <Badge tone="live">● ไลฟ์อยู่</Badge>;
+  if (s.state === 'live') return <Badge tone="live">ไลฟ์อยู่</Badge>;
   if (s.state === 'starting') return <Badge tone="warn">กำลังเปิด</Badge>;
   if (s.state === 'error') return <Badge tone="error">ขัดข้อง</Badge>;
   return <Badge tone="muted">{reasonLabel[s.endReason] ?? 'จบแล้ว'}</Badge>;
@@ -41,7 +41,7 @@ export function SessionTable({ rows }: { rows: SessionRow[] }) {
         <thead>
           <tr>
             <th>เริ่ม</th>
-            <th>บัญชี</th>
+            <th>ช่อง</th>
             <th>เพลย์ลิสต์</th>
             <th>ระยะเวลา</th>
             <th>คลิปที่เล่น</th>
@@ -80,15 +80,10 @@ function HistoryList() {
   return (
     <div className="page">
       <header className="page-head">
-        <div>
-          <h1>สรุปไลฟ์ย้อนหลัง</h1>
-          <p className="muted">ดูว่าแต่ละบัญชีไลฟ์ไปนานแค่ไหน เล่นกี่คลิป และหยุดเพราะอะไร</p>
-        </div>
-        <div className="seg">
-          <button className={days === 7 ? 'on' : ''} onClick={() => setDays(7)}>7 วัน</button>
-          <button className={days === 30 ? 'on' : ''} onClick={() => setDays(30)}>30 วัน</button>
-        </div>
+        <h1>สรุปไลฟ์จากแอปนี้</h1>
+        <Pills label="ช่วงเวลา" value={String(days)} onPick={(k) => setDays(Number(k))} items={[{ key: '7', label: '7 วัน' }, { key: '30', label: '30 วัน' }]} />
       </header>
+      <p className="muted" style={{ margin: '-12px 0 20px' }}>เวลาของคนไลฟ์แต่ละคน รวมถึงไลฟ์จากมือถือ ดูได้ที่ <a href="#/hosts">คนไลฟ์</a></p>
       <div className="stats">
         <div className="card stat"><span className="muted small">จำนวนไลฟ์</span><b>{sum.data?.sessions ?? '—'}</b></div>
         <div className="card stat"><span className="muted small">เวลาไลฟ์รวม</span><b>{sum.data ? thaiDuration(sum.data.seconds) : '—'}</b></div>
@@ -124,16 +119,16 @@ function SessionDetail({ sid }: { sid: string }) {
   const s = data.session;
   return (
     <div className="page">
-      <a className="back" href="#/history">{Icon.back} สรุปไลฟ์ย้อนหลัง</a>
       <header className="page-head">
-        <div>
+        <a className="btn icon" href="#/history" aria-label="กลับไปหน้าสรุป" title="กลับไปหน้าสรุป">{Icon.back}</a>
+        <div className="grow">
           <h1>{s.accountName}</h1>
           <p className="muted">{formatDate(s.startedAt)} · {s.playlistName}</p>
         </div>
         <StateBadge s={s} />
       </header>
-      <div className="stats">
-        <div className="card stat"><span className="muted small">ระยะเวลา</span><b className="mono">{formatUptime(s.seconds)}</b></div>
+      <div className="stats four">
+        <div className="card stat"><span className="muted small">ระยะเวลา</span><b>{formatUptime(s.seconds)}</b></div>
         <div className="card stat"><span className="muted small">คลิปที่เล่น</span><b>{s.clipsPlayed}</b></div>
         <div className="card stat"><span className="muted small">เตือนปักหมุด</span><b>{s.pinsFired}</b></div>
         <div className="card stat"><span className="muted small">จบเพราะ</span><b>{s.endedAt ? reasonLabel[s.endReason] ?? s.endReason : 'ยังไลฟ์อยู่'}</b></div>

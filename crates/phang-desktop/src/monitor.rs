@@ -441,7 +441,7 @@ pub async fn open_monitor(app: &AppHandle, shell: &Arc<Shell>, handle: Option<St
         };
     };
     let Some(ch) = list.iter().find(|c| c.handle.eq_ignore_ascii_case(&handle)) else {
-        return json!({"ok": false, "error": "ช่องนี้ไม่ได้อยู่ในรายการที่บัญชีกลางตอบ"});
+        return json!({"ok": false, "error": "ช่องนี้ไม่ได้อยู่ในรายการที่ผู้ช่วยเข้าไลฟ์"});
     };
     // monitor.js `openOne`.
     if !ids::is_handle(&ch.handle) {

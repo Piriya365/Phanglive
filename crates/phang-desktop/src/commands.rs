@@ -387,13 +387,38 @@ pub async fn phang_capture_status(webview: Webview, shell: Shared<'_>) -> Result
     {
         let onair = lock(&shell.onair);
         for l in &mut lives {
-            l.no_chat = onair.no_chat(&l.session_id, Instant::now());
+            let now = Instant::now();
+            l.no_chat = onair.no_chat(&l.session_id, now);
+            l.on_air = onair.on_air(&l.session_id, now);
+            l.started_at = onair.live(&l.session_id).started_at.filter(|_| l.on_air);
         }
     }
     Ok(json!({
         "lives": lives,
         "canOpenSettings": capture::privacy_settings_url().is_some(),
         "cloud": lock(&shell.cloud).clone(),
+    }))
+}
+
+/// The last snapshot of a live: `{jpeg (base64), area, at}`, or null before the first one.
+#[tauri::command]
+pub async fn phang_last_snapshot(
+    webview: Webview,
+    shell: Shared<'_>,
+    session_id: String,
+) -> Result<Value, String> {
+    use base64::Engine as _;
+    main_only(&webview)?;
+    let shot = lock(&shell.last_shots)
+        .values()
+        .find(|s| s.session_id == session_id)
+        .cloned();
+    Ok(shot.map_or(Value::Null, |s| {
+        json!({
+            "jpeg": base64::engine::general_purpose::STANDARD.encode(s.jpeg.as_slice()),
+            "area": s.area,
+            "at": s.at,
+        })
     }))
 }
 

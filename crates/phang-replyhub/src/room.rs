@@ -212,9 +212,9 @@ pub struct PromoNowOutcome {
 }
 
 /// `promoNow` error: hub switched off (exact Thai text of promo.go).
-pub const PROMO_NOW_NOT_ENABLED: &str = "กด “เปิดใช้” มุมขวาบนก่อน บัญชีคอมเมนต์จึงจะเข้าห้องไลฟ์ได้";
+pub const PROMO_NOW_NOT_ENABLED: &str = "เปิดสวิตช์ “ผู้ช่วย” มุมขวาบนก่อน ผู้ช่วยจึงจะเข้าห้องไลฟ์ได้";
 /// `promoNow` error: no usable announcement lines.
-pub const PROMO_NOW_NO_SCRIPT: &str = "ยังไม่มีสคริปคอมเมนต์ — ใส่ข้อความในกล่อง 1 แล้วกดบันทึกสคริป";
+pub const PROMO_NOW_NO_SCRIPT: &str = "ยังไม่มีข้อความให้ส่ง เพิ่มข้อความในหน้า “คอมเมนต์” ก่อน";
 /// `hPromoNow` when nothing was sent and nothing was waiting.
 pub const PROMO_NOW_NO_LIVE: &str = "ยังไม่มีช่องที่เลือกไว้กำลังไลฟ์ (หรือบัญชีคอมเมนต์ยังเข้าห้องไม่ได้)";
 

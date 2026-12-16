@@ -1,135 +1,34 @@
 import { useEffect, useState } from 'react';
 import { api, desktop, type Account, type ApiResult, type Rule } from '../api';
-import { go } from '../App';
-import { formatCountdown, formatDate, formatUptime, secondsSince, secondsUntil, thaiDuration } from '../format';
-import { Badge, Confirm, Icon, toast, useNow, usePoll } from '../ui';
-import { ConnectionBadge, LiveBadge, accountTitle, readiness } from './Accounts';
-import { StageLog } from './History';
-import { AITab, KeywordReplyToggle, LiveRoomPanel, OverlayTab, ProductsTab, ProxyField, SilenceToggle } from './AccountExtras';
-
-type Tab = 'live' | 'target' | 'auto' | 'chat' | 'ai' | 'products' | 'overlay' | 'tiktok';
-const tabs: { key: Tab; label: string }[] = [
-  { key: 'live', label: 'ไลฟ์' },
-  { key: 'target', label: 'ปลายทางสตรีม' },
-  { key: 'auto', label: 'อัตโนมัติ' },
-  { key: 'chat', label: 'ตอบแชทด้วยคำค้น' },
-  { key: 'ai', label: 'ตอบด้วย AI' },
-  { key: 'products', label: 'สินค้า' },
-  { key: 'overlay', label: 'ภาพซ้อน' },
-  { key: 'tiktok', label: 'เชื่อมต่อ TikTok' },
-];
+import { formatCountdown, formatDate, thaiDuration } from '../format';
+import { Badge, Icon, Pills, Select, Switch, toast, usePoll } from '../ui';
+import { AITab, KeywordReplyToggle, OverlayTab, ProductsTab, ProxyField, SilenceToggle } from './AccountExtras';
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-export function AccountDetail({ id }: { id: string }) {
-  const { data: a, error, reload } = usePoll(() => api.account(id), 2000, [id]);
-  const [tab, setTab] = useState<Tab>('live');
-  const [deleting, setDeleting] = useState(false);
+/** The parts of a channel's setup that only lives from this app have. */
+export const SECTIONS: { key: string; label: string; body: (a: Account, onChange: () => void) => JSX.Element }[] = [
+  { key: 'clips', label: 'คลิปที่จะเล่น', body: (a, f) => <ClipsTab a={a} onChange={f} /> },
+  { key: 'target', label: 'ปลายทางสตรีม', body: (a, f) => <TargetTab a={a} onChange={f} /> },
+  { key: 'auto', label: 'ปิดและเปิดเอง', body: (a, f) => <AutoTab a={a} onChange={f} /> },
+  { key: 'chat', label: 'คำตอบเฉพาะช่องนี้', body: (a) => <ChatTab a={a} /> },
+  { key: 'ai', label: 'ตอบด้วย AI', body: (a) => <AITab a={a} /> },
+  { key: 'products', label: 'สินค้า', body: (a) => <ProductsTab a={a} /> },
+  { key: 'overlay', label: 'ภาพซ้อน', body: (a) => <OverlayTab a={a} /> },
+  { key: 'tiktok', label: 'เชื่อมต่อ TikTok', body: (a, f) => <TikTokTab a={a} onChange={f} /> },
+];
 
-  if (error && !a) return <div className="page"><div className="alert error">{error}</div></div>;
-  if (!a) return <div className="page muted">กำลังโหลด…</div>;
-
-  return (
-    <div className="page">
-      <a className="back" href="#/">{Icon.back} บัญชีไลฟ์</a>
-      <header className="page-head">
-        <div className="row gap">
-          <div className="avatar lg">{(accountTitle(a)[0] ?? '?').toUpperCase()}</div>
-          <div>
-            <h1>{accountTitle(a)}</h1>
-            <div className="row gap small">
-              <LiveBadge a={a} />
-              <ConnectionBadge a={a} />
-              {a.handle ? <span className="muted">@{a.handle}</span> : null}
-            </div>
-          </div>
-        </div>
-        <LiveButton a={a} onChange={reload} />
-      </header>
-
-      <div className="tabs">
-        {tabs.map((t) => (
-          <button key={t.key} className={`tab ${tab === t.key ? 'active' : ''}`} onClick={() => setTab(t.key)}>
-            {t.label}
-          </button>
-        ))}
-      </div>
-
-      {tab === 'live' && <LiveTab a={a} onChange={reload} />}
-      {tab === 'target' && <TargetTab a={a} onChange={reload} />}
-      {tab === 'auto' && <AutoTab a={a} onChange={reload} />}
-      {tab === 'chat' && <ChatTab a={a} />}
-      {tab === 'ai' && <AITab a={a} />}
-      {tab === 'products' && <ProductsTab a={a} />}
-      {tab === 'overlay' && <OverlayTab a={a} />}
-      {tab === 'tiktok' && <TikTokTab a={a} onChange={reload} />}
-
-      <div className="danger-zone">
-        <button className="btn ghost danger-text" onClick={() => setDeleting(true)}>
-          {Icon.trash} ลบบัญชีนี้
-        </button>
-      </div>
-      {deleting ? (
-        <Confirm
-          title="ลบบัญชี"
-          text={`ลบ "${accountTitle(a)}" พร้อม cookie, Stream key และกฎตอบแชทที่เก็บไว้ในเครื่อง? ประวัติไลฟ์ยังอยู่`}
-          confirmLabel="ลบบัญชี"
-          danger
-          onClose={() => setDeleting(false)}
-          onConfirm={async () => {
-            await desktop()?.logoutTikTok(a.id);
-            await api.deleteAccount(a.id);
-            toast('ลบบัญชีแล้ว');
-            go('');
-          }}
-        />
-      ) : null}
-    </div>
-  );
+export function ConnectionBadge({ a }: { a: Account }) {
+  if (!a.hasCookie) return <Badge tone="muted">ยังไม่เชื่อมต่อ TikTok</Badge>;
+  if (a.cookieStatus === 'ok') return <Badge tone="ok">เชื่อมต่อแล้ว</Badge>;
+  if (a.cookieStatus === 'expired') return <Badge tone="error">Cookie หมดอายุ</Badge>;
+  return <Badge tone="warn">ยังยืนยันไม่ได้</Badge>;
 }
 
-function LiveButton({ a, onChange }: { a: Account; onChange: () => void }) {
-  const [busy, setBusy] = useState(false);
-  const missing = readiness(a);
-  return (
-    <div className="col end">
-      <button
-        className={`btn lg ${a.live ? 'danger' : 'primary'}`}
-        disabled={busy || (!a.live && missing.length > 0)}
-        onClick={async () => {
-          setBusy(true);
-          try {
-            if (a.live) {
-              await api.stopLive(a.id);
-              toast('สั่งปิดไลฟ์แล้ว');
-            } else {
-              const r = await api.startLive(a.id);
-              toast('เปิดไลฟ์แล้ว');
-              r.warnings?.forEach((w) => toast(w, 'info'));
-            }
-            onChange();
-          } catch (e) {
-            toast(errMsg(e), 'error');
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        {a.live ? Icon.stop : Icon.play} {a.live ? 'ปิดไลฟ์' : 'เริ่มไลฟ์'}
-      </button>
-      {!a.live && missing.length ? <span className="muted small">ยังขาด: {missing.join(' · ')}</span> : null}
-    </div>
-  );
-}
-
-function LiveTab({ a, onChange }: { a: Account; onChange: () => void }) {
-  const now = useNow();
+function ClipsTab({ a, onChange }: { a: Account; onChange: () => void }) {
   const playlists = usePoll(() => api.playlists(), 0);
-  const sessions = usePoll(() => api.sessions(a.id), 3000, [a.id]);
-  const latest = sessions.data?.[0];
   const [title, setTitle] = useState(a.title);
   useEffect(() => setTitle(a.title), [a.id]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const live = a.live;
   const pl = playlists.data?.find((p) => p.id === a.playlistId);
 
@@ -142,98 +41,37 @@ function LiveTab({ a, onChange }: { a: Account; onChange: () => void }) {
       toast(errMsg(e), 'error');
     }
   }
-
   return (
-    <>
-    {live ? <LiveRoomPanel a={a} sessionId={live.sessionId} /> : null}
-    <div className="two-col">
-      <div className="col gap">
-        <section className="card">
-          <h3>ตอนนี้</h3>
-          {live ? (
-            <div className="live-panel">
-              <div className="row between">
-                <div>
-                  <div className="muted small">ไลฟ์มาแล้ว</div>
-                  <div className="mono huge">{formatUptime(secondsSince(live.startedAt, now))}</div>
-                </div>
-                <div className="right">
-                  <div className="muted small">คลิปที่กำลังเล่น</div>
-                  <div><b>{live.clipIndex + 1}</b> / {live.clipCount} · รอบที่ {live.loops + 1}</div>
-                </div>
-              </div>
-              <div className="progress lg">
-                <div style={{ width: `${live.clipDuration ? Math.min(100, (live.clipOffset / live.clipDuration) * 100) : 0}%` }} />
-              </div>
-              <div className="row between small">
-                <span className="truncate">{live.clipName}</span>
-                <span className="mono">{formatCountdown(live.clipOffset)} / {formatCountdown(live.clipDuration)}</span>
-              </div>
-              <div className={`pin-card ${live.pinned ? 'on' : ''}`}>
-                {Icon.pin}
-                {live.pinned ? (
-                  <span>ปักหมุดสินค้านี้ตอนนี้: <b>{live.pinned}</b></span>
-                ) : live.nextPin ? (
-                  <span>สินค้าถัดไป <b>{live.nextPin}</b> ในอีก <b className="mono">{formatCountdown(live.nextPinIn)}</b></span>
-                ) : (
-                  <span className="muted">คลิปนี้ไม่มีผังปักหมุด</span>
-                )}
-              </div>
-            </div>
-          ) : a.nextRestartAt ? (
-            <p>ปิดรอบที่แล้วตามเวลา จะเปิดรอบใหม่ในอีก <b className="mono">{formatCountdown(secondsUntil(a.nextRestartAt, now))}</b></p>
-          ) : (
-            <p className="muted">ยังไม่ได้ไลฟ์ — กด “เริ่มไลฟ์” ด้านบนเมื่อพร้อม</p>
-          )}
-        </section>
-
-        <section className="card">
-          <div className="row between">
-            <h3>บันทึกขั้นตอนของไลฟ์ล่าสุด</h3>
-            {latest ? <a href={`#/history/${latest.id}`} className="small">ดูทั้งหมด</a> : null}
-          </div>
-          {latest ? <StageLog sessionId={latest.id} live={!!live} /> : <p className="muted">ยังไม่มีประวัติไลฟ์ของบัญชีนี้</p>}
-        </section>
-      </div>
-
-      <div className="col gap">
-        <section className="card">
-          <h3>เพลย์ลิสต์ที่จะไลฟ์</h3>
-          <select value={a.playlistId} disabled={!!live} onChange={(e) => save({ playlistId: e.target.value }, 'เปลี่ยนเพลย์ลิสต์แล้ว')}>
-            <option value="">— เลือกเพลย์ลิสต์ —</option>
-            {playlists.data?.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} ({p.items.length} คลิป)
-              </option>
+    <div className="col gap">
+      <section className="card">
+        <h3>เพลย์ลิสต์ที่จะไลฟ์</h3>
+        <Select label="เพลย์ลิสต์ที่จะไลฟ์" value={a.playlistId} disabled={!!live} placeholder="เลือกเพลย์ลิสต์" onPick={(k) => save({ playlistId: k }, 'เปลี่ยนเพลย์ลิสต์แล้ว')}
+          items={(playlists.data ?? []).map((p) => ({ key: p.id, label: p.name, hint: `${p.items.length} คลิป` }))} />
+        {live ? <p className="muted small">เปลี่ยนเพลย์ลิสต์ได้หลังปิดไลฟ์</p> : null}
+        {pl ? (
+          <ol className="clip-mini">
+            {pl.items.map((it, i) => (
+              <li key={it.id} className={live && live.clipIndex === i ? 'now' : ''}>
+                <span className="truncate">{it.filename}</span>
+                <span className="muted mono">{formatCountdown(it.duration)}{it.cues.length ? ` · ${it.cues.length} หมุด` : ''}</span>
+              </li>
             ))}
-          </select>
-          {live ? <p className="muted small">เปลี่ยนเพลย์ลิสต์ได้หลังปิดไลฟ์</p> : null}
-          {pl ? (
-            <ol className="clip-mini">
-              {pl.items.map((it, i) => (
-                <li key={it.id} className={live && live.clipIndex === i ? 'now' : ''}>
-                  <span className="truncate">{it.filename}</span>
-                  <span className="muted mono">{formatCountdown(it.duration)}{it.cues.length ? ` · ${it.cues.length} หมุด` : ''}</span>
-                </li>
-              ))}
-              {pl.items.length === 0 ? <li className="muted">เพลย์ลิสต์ว่าง — เพิ่มคลิปที่คลังวิดีโอ</li> : null}
-            </ol>
-          ) : (
-            <p className="muted small">จัดเพลย์ลิสต์และผังปักหมุดสินค้าได้ที่ <a href="#/videos">คลังวิดีโอ</a></p>
-          )}
-        </section>
+            {pl.items.length === 0 ? <li className="muted">เพลย์ลิสต์ว่าง — เพิ่มคลิปที่หน้า “คลิป”</li> : null}
+          </ol>
+        ) : (
+          <p className="muted small">จัดเพลย์ลิสต์และผังปักหมุดสินค้าได้ที่ <a href="#/videos">หน้าคลิป</a></p>
+        )}
+      </section>
 
-        <section className="card">
-          <h3>ชื่อไลฟ์ (บันทึกไว้ใช้เอง)</h3>
-          <div className="row gap">
-            <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="เช่น ลดล้างสต็อก 9.9" />
-            <button className="btn" onClick={() => save({ title })}>บันทึก</button>
-          </div>
-          <p className="muted small">ตั้งชื่อห้องจริงใน TikTok ตอนสร้าง Stream key</p>
-        </section>
-      </div>
+      <section className="card">
+        <h3>ชื่อไลฟ์ (บันทึกไว้ใช้เอง)</h3>
+        <div className="row gap">
+          <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="เช่น ลดล้างสต็อก 9.9" />
+          <button className="btn" onClick={() => save({ title })}>บันทึก</button>
+        </div>
+        <p className="muted small">ตั้งชื่อห้องจริงใน TikTok ตอนสร้าง Stream key</p>
+      </section>
     </div>
-    </>
   );
 }
 
@@ -278,13 +116,13 @@ function TargetTab({ a, onChange }: { a: Account; onChange: () => void }) {
           <span>Stream key {a.hasStreamKey ? <Badge tone="ok">บันทึกไว้แล้ว</Badge> : null}</span>
           <input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder={a.hasStreamKey ? 'เว้นว่างไว้เพื่อใช้ค่าเดิม' : 'วาง Stream key'} disabled={mode === 'test'} autoComplete="off" />
         </label>
-        <label className="field">
+        <div className="field">
           <span>วิธีส่งภาพ</span>
-          <select value={enc} onChange={(e) => setEnc(e.target.value as Account['encodeMode'])}>
-            <option value="copy">ส่งต่อไฟล์ตรง — เบาเครื่อง (คลิปต้องเป็น H.264/AAC ขนาดเดียวกัน)</option>
-            <option value="encode">เข้ารหัสใหม่ระหว่างไลฟ์ — รองรับคลิปหลายแบบ แต่ใช้ CPU มากกว่า</option>
-          </select>
-        </label>
+          <Select label="วิธีส่งภาพ" value={enc} onPick={setEnc} items={[
+            { key: 'copy', label: 'ส่งต่อไฟล์ตรง', hint: 'เบาเครื่อง คลิปต้องเป็น H.264/AAC ขนาดเดียวกัน' },
+            { key: 'encode', label: 'เข้ารหัสใหม่ระหว่างไลฟ์', hint: 'รองรับคลิปหลายแบบ แต่ใช้ CPU มากกว่า' },
+          ]} />
+        </div>
         <div className="row end"><button className="btn primary" disabled={!!a.live} onClick={save}>บันทึก</button></div>
         {a.live ? <p className="muted small">แก้ได้หลังปิดไลฟ์</p> : null}
       </section>
@@ -300,7 +138,7 @@ function TargetTab({ a, onChange }: { a: Account; onChange: () => void }) {
             ) : (
               <span>เปิด <span className="mono">livecenter.tiktok.com/producer</span> ในเบราว์เซอร์ที่ล็อกอินบัญชีนี้ไว้</span>
             )}
-            {!a.hasCookie ? <div className="muted small">เชื่อมต่อ TikTok ในแท็บ “เชื่อมต่อ TikTok” ก่อน หน้านี้จะเปิดแบบล็อกอินอยู่แล้ว</div> : null}
+            {!a.hasCookie ? <div className="muted small">ไปที่ “เชื่อมต่อ TikTok” ก่อน หน้านี้จะเปิดแบบล็อกอินอยู่แล้ว</div> : null}
           </li>
           <li>แอปเปิดหน้า LIVE Producer ของ TikTok ในบัญชีนี้ ถ้าบัญชีมีสิทธิ์ จะเห็นช่อง <b>Server URL</b> และ <b>Stream key</b> (บางทีต้องตั้งชื่อไลฟ์แล้วกด “สร้าง/Generate” ก่อน) — พอค่าขึ้นบนหน้า แอปจะดึงมาบันทึกให้เอง ไม่ต้องคัดลอก</li>
           <li>ถ้าไม่เห็นช่องเหล่านี้ แปลว่า TikTok ยังไม่เปิดสิทธิ์ให้บัญชีนี้ โดยทั่วไปต้องอายุ 18+ บัญชีไม่ติดการลงโทษ และมีผู้ติดตามตามเกณฑ์ (มักอยู่ที่ราว 1,000 คน) เกณฑ์จริงแต่ละประเทศ/บัญชีต่างกัน — ดูได้ที่หน้า LIVE ในแอป TikTok หรือ LIVE Center</li>
@@ -323,15 +161,12 @@ function DurationInput({ label, hint, value, min, onSave }: { label: string; hin
   const bad = on && (total < min || total > 86400);
   return (
     <section className="card">
-      <label className="switch-row">
-        <input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} />
-        <b>{label}</b>
-      </label>
+      <label className="switch-line"><b>{label}</b><Switch on={on} label={label} onChange={setOn} /></label>
       <p className="muted small">{hint}</p>
-      <div className="row gap" style={{ opacity: on ? 1 : 0.45 }}>
-        <label className="field tiny"><span>ชั่วโมง</span><input type="number" min={0} max={24} value={h} disabled={!on} onChange={(e) => setH(Math.max(0, Number(e.target.value)))} /></label>
-        <label className="field tiny"><span>นาที</span><input type="number" min={0} max={59} value={m} disabled={!on} onChange={(e) => setM(Math.min(59, Math.max(0, Number(e.target.value))))} /></label>
-        <label className="field tiny"><span>วินาที</span><input type="number" min={0} max={59} value={s} disabled={!on} onChange={(e) => setS(Math.min(59, Math.max(0, Number(e.target.value))))} /></label>
+      <div className={`hms ${on ? '' : 'off'} ${bad ? 'bad' : ''}`}>
+        {([['ชม.', h, setH, 24], ['นาที', m, setM, 59], ['วินาที', s, setS, 59]] as const).map(([unit, v, set, max]) => (
+          <label key={unit}><input type="text" inputMode="numeric" value={v} disabled={!on} onFocus={(e) => e.target.select()} onChange={(e) => set(Math.min(max, Number(e.target.value.replace(/\D/g, ''))))} />{unit}</label>
+        ))}
       </div>
       {bad ? <p className="error-text small">ต้องอยู่ระหว่าง {thaiDuration(min)} ถึง 24 ชม.</p> : on ? <p className="small">= {thaiDuration(total)}</p> : null}
       <div className="row end">
@@ -400,10 +235,7 @@ function ChatTab({ a }: { a: Account }) {
         <p className="muted small">เมื่อข้อความผู้ชมตรงกับคำค้น ให้ตอบด้วยข้อความที่ตั้งไว้ กฎที่อยู่บนสุดชนะก่อน</p>
         <div className="rule-form">
           <input value={kw} maxLength={64} onChange={(e) => setKw(e.target.value)} placeholder="คำค้น เช่น ราคา" />
-          <select value={mt} onChange={(e) => setMt(e.target.value as Rule['matchType'])}>
-            <option value="contains">มีคำนี้</option>
-            <option value="exact">ตรงทั้งข้อความ</option>
-          </select>
+          <Pills label="แบบที่ตรง" value={mt} onPick={setMt} items={[{ key: 'contains', label: 'มีคำนี้' }, { key: 'exact', label: 'ตรงทั้งข้อความ' }]} />
           <textarea value={resp} maxLength={500} onChange={(e) => setResp(e.target.value)} placeholder="ข้อความตอบ เช่น ราคาอยู่ในตะกร้าเลยค่ะ" />
           <div className="row between small">
             <span className="muted">{kw.length}/64 · {resp.length}/500</span>
@@ -441,7 +273,7 @@ function ChatTab({ a }: { a: Account }) {
         ) : (
           <p className="muted">ไม่มีกฎที่ตรง — ข้อความนี้จะไม่ถูกตอบ</p>
         )}
-        <p className="muted small" style={{ marginTop: 16 }}>ระหว่างไลฟ์ แอปอ่านแชทจริงผ่านตัวช่วยไลฟ์และตอบตามกฎเหล่านี้ ดูแชทสดได้ในแท็บ “ไลฟ์”</p>
+        <p className="muted small" style={{ marginTop: 16 }}>ระหว่างไลฟ์ แอปอ่านแชทจริงผ่านตัวช่วยไลฟ์และตอบตามกฎเหล่านี้ ดูแชทสดได้ที่หน้าช่อง แท็บ “ตอนนี้”</p>
       </section>
     </div>
   );

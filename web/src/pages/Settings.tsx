@@ -1,75 +1,112 @@
 import { useEffect, useState } from 'react';
 import { api, desktop } from '../api';
-import { Badge, toast, usePoll } from '../ui';
+import { accountTitle, useData } from '../data';
+import { Badge, Icon, Notice, Select, toast, usePoll } from '../ui';
+import { CaptureCard } from './Captures';
+import { Sections } from './Channel';
 import { AICard, AuditCard, TelegramCard } from './SettingsExtras';
 
-export function SettingsPage() {
+const ITEMS = [
+  { key: 'helper', label: 'บัญชีของผู้ช่วย' },
+  { key: 'captures', label: 'ภาพหน้าไลฟ์' },
+  { key: 'telegram', label: 'แจ้งเตือนทาง Telegram' },
+  { key: 'ai', label: 'AI ตอบแชท' },
+  { key: 'system', label: 'ระบบและข้อมูล' },
+  { key: 'about', label: 'แอปทำอะไรได้บ้าง' },
+];
+
+export function SettingsPage({ section }: { section: string }) {
+  const items = ITEMS.filter((i) => i.key !== 'captures' || desktop()?.captureSettings);
+  const on = items.some((i) => i.key === section) ? section : 'helper';
+  return (
+    <div className="page">
+      <header className="page-head"><h1>ตั้งค่า</h1></header>
+      <Sections items={items} value={on} href={(k) => `#/settings/${k}`}>
+        {on === 'helper' ? <HelperCard /> : on === 'captures' ? <CaptureCard /> : on === 'telegram' ? <TelegramCard /> : on === 'ai' ? <AICard /> : on === 'system' ? <SystemCards /> : <About />}
+      </Sections>
+    </div>
+  );
+}
+
+/** The TikTok account the assistant joins lives with. */
+function HelperCard() {
+  const { hub, accounts, helper, signedIn, busy, save, signIn } = useData();
+  const usable = accounts.filter((a) => a.hasCookie || a.id === hub.accountId);
+  return (
+    <section className="card">
+      <h3>บัญชีของผู้ช่วย</h3>
+      <p className="muted" style={{ marginTop: -6 }}>บัญชี TikTok ที่เข้าไปในไลฟ์แทนคุณในฐานะผู้ชม ใช้บัญชีเดียวกับทุกช่อง ไม่ต้องใช้ API key หรือ Stream key</p>
+      {helper && !signedIn ? <Notice>{helper.hasCookie ? 'บัญชีนี้หลุดจากระบบ TikTok แล้ว เข้าสู่ระบบใหม่ก่อน ผู้ช่วยจึงจะเข้าไลฟ์ได้' : 'บัญชีนี้ยังไม่ได้เข้าสู่ระบบ TikTok'}</Notice> : null}
+      {usable.length ? (
+        <div className="field"><span>เข้าไลฟ์ด้วย</span>
+          <Select label="เข้าไลฟ์ด้วย" value={hub.accountId} disabled={busy} placeholder="เลือกบัญชี" onPick={(k) => save({ accountId: k }, 'เปลี่ยนบัญชีของผู้ช่วยแล้ว')}
+            items={usable.map((a) => ({ key: a.id, label: accountTitle(a), hint: a.handle ? `@${a.handle}` : undefined }))} />
+        </div>
+      ) : null}
+      <div className="row gap wrap" style={{ marginTop: 14 }}>
+        {helper && !signedIn ? <button className="btn primary" disabled={busy} onClick={() => signIn(helper.id)}>เข้าสู่ระบบ TikTok</button> : null}
+        <button className={`btn ${usable.length ? '' : 'primary'}`} disabled={busy} onClick={() => signIn('')}>{Icon.plus} เข้าสู่ระบบด้วยบัญชีใหม่</button>
+        {helper ? <a className="btn ghost" href={`#/channel/${helper.id}/setup/tiktok`}>รายละเอียดการเชื่อมต่อ</a> : null}
+      </div>
+    </section>
+  );
+}
+
+function SystemCards() {
   const sys = usePoll(() => api.system(), 0);
   const [path, setPath] = useState('');
   useEffect(() => setPath(sys.data?.ffmpegPath ?? ''), [sys.data?.ffmpegPath]);
   const bridge = desktop();
   return (
-    <div className="page">
-      <header className="page-head">
-        <div>
-          <h1>ตั้งค่าและระบบ</h1>
-          <p className="muted">โปรแกรมส่งภาพ ที่เก็บข้อมูล และเวอร์ชัน</p>
+    <div className="col gap">
+      <section className="card">
+        <h3>โปรแกรมส่งภาพ (ffmpeg)</h3>
+        <div className="kv">
+          <div><span className="muted">สถานะ</span>{sys.data ? sys.data.ffmpegFound ? <Badge tone="ok">พร้อม</Badge> : <Badge tone="error">ไม่พบ</Badge> : '—'}</div>
+          <div><span className="muted">ffmpeg</span><b className="mono small truncate">{sys.data?.ffmpeg || '—'}</b></div>
+          <div><span className="muted">ffprobe</span><b className="mono small truncate">{sys.data?.ffprobe || '—'}</b></div>
         </div>
-      </header>
-      <div className="two-col">
-        <section className="card">
-          <h3>โปรแกรมส่งภาพ (ffmpeg)</h3>
-          <div className="kv">
-            <div><span className="muted">สถานะ</span>{sys.data ? sys.data.ffmpegFound ? <Badge tone="ok">พร้อม</Badge> : <Badge tone="error">ไม่พบ</Badge> : '—'}</div>
-            <div><span className="muted">ffmpeg</span><b className="mono small truncate">{sys.data?.ffmpeg || '—'}</b></div>
-            <div><span className="muted">ffprobe</span><b className="mono small truncate">{sys.data?.ffprobe || '—'}</b></div>
-          </div>
-          <label className="field">
-            <span>ระบุที่อยู่ ffmpeg เอง (ไม่บังคับ)</span>
-            <input className="mono" value={path} onChange={(e) => setPath(e.target.value)} placeholder="/opt/homebrew/bin/ffmpeg" />
-          </label>
-          <div className="row end">
-            <button className="btn primary" onClick={async () => { await api.saveSettings({ ffmpeg_path: path }); toast('บันทึกแล้ว'); sys.reload(); }}>บันทึก</button>
-          </div>
-        </section>
-        <section className="card">
-          <h3>ข้อมูลในเครื่อง</h3>
-          <div className="kv">
-            <div><span className="muted">เวอร์ชัน</span><b>ผังไลฟ์ {sys.data?.version ?? '—'}</b></div>
-            <div><span className="muted">ที่เก็บข้อมูล</span><b className="mono small truncate">{sys.data?.dataDir ?? '—'}</b></div>
-          </div>
-          <p className="muted small">ฐานข้อมูล คลังวิดีโอ ภาพตัวอย่าง และกุญแจเข้ารหัส cookie/Stream key อยู่ในโฟลเดอร์นี้ทั้งหมด</p>
-          {bridge ? <button className="btn" onClick={() => bridge.openDataFolder()}>เปิดโฟลเดอร์ข้อมูล</button> : null}
-        </section>
-      </div>
-      <div className="two-col" style={{ marginTop: 16 }}>
-        <TelegramCard />
-        <AICard />
-      </div>
-      <div style={{ marginTop: 16 }}><AuditCard /></div>
-      <section className="card" style={{ marginTop: 16 }}>
-        <h3>แอปทำอะไรได้บ้าง</h3>
-        <ol className="changes">
-          {CHANGES.map((c) => (
-            <li key={c.title}>
-              <b>{c.title}</b>
-              <span className="muted">{c.text}</span>
-            </li>
-          ))}
-        </ol>
+        <label className="field">
+          <span>ระบุที่อยู่ ffmpeg เอง (ไม่บังคับ)</span>
+          <input className="mono" value={path} onChange={(e) => setPath(e.target.value)} placeholder="/opt/homebrew/bin/ffmpeg" />
+        </label>
+        <div className="row end">
+          <button className="btn primary" onClick={async () => { await api.saveSettings({ ffmpeg_path: path }); toast('บันทึกแล้ว'); sys.reload(); }}>บันทึก</button>
+        </div>
       </section>
+      <section className="card">
+        <h3>ข้อมูลในเครื่อง</h3>
+        <div className="kv">
+          <div><span className="muted">เวอร์ชัน</span><b>ผังไลฟ์ {sys.data?.version ?? '—'}</b></div>
+          <div><span className="muted">ที่เก็บข้อมูล</span><b className="mono small truncate">{sys.data?.dataDir ?? '—'}</b></div>
+        </div>
+        <p className="muted small">ฐานข้อมูล คลิป ภาพตัวอย่าง และกุญแจเข้ารหัส cookie/Stream key อยู่ในโฟลเดอร์นี้ทั้งหมด</p>
+        {bridge ? <button className="btn" onClick={() => bridge.openDataFolder()}>เปิดโฟลเดอร์ข้อมูล</button> : null}
+      </section>
+      <AuditCard />
     </div>
+  );
+}
+
+function About() {
+  return (
+    <section className="card">
+      <h3>แอปทำอะไรได้บ้าง</h3>
+      <ol className="changes">
+        {CHANGES.map((c) => <li key={c.title}><b>{c.title}</b><span className="muted">{c.text}</span></li>)}
+      </ol>
+    </section>
   );
 }
 
 const CHANGES: { title: string; text: string }[] = [
   {
     title: 'ยังใช้ไม่ได้ในรุ่นนี้',
-    text: 'ดึง Server URL / Stream key จาก TikTok ให้อัตโนมัติ (ต้องคัดลอกมาวางเอง) · ดึงสินค้าจาก TikTok Shop · ปักหมุดสินค้าบน TikTok ให้เอง (แอปเตือนเวลาให้ปักเอง) · ยอดขาย (GMV) · ตอบคอมเมนต์ด้วยบัญชีของร้านเอง (ใช้บัญชีคอมเมนต์ในหน้า “ผู้ช่วยไลฟ์” แทน)',
+    text: 'ดึง Server URL / Stream key จาก TikTok ให้อัตโนมัติ (ต้องคัดลอกมาวางเอง) · ดึงสินค้าจาก TikTok Shop · ปักหมุดสินค้าบน TikTok ให้เอง (แอปเตือนเวลาให้ปักเอง) · ยอดขาย (GMV) · ตอบคอมเมนต์ด้วยบัญชีของร้านเอง (ใช้ผู้ช่วยแทน)',
   },
   {
     title: 'อ่านแชทและตอบอัตโนมัติ',
-    text: 'ระหว่างไลฟ์ บัญชีคอมเมนต์ในหน้า “ผู้ช่วยไลฟ์” อ่านแชทและจำนวนคนดู แล้วตอบตามสคริปต์หรือกฎคำค้น (สุ่มรอ 0–7 วินาที) หรือให้ AI ตอบคำถามสินค้า (รอบละ 15 วินาที สูงสุด 3 คำตอบ)',
+    text: 'ระหว่างไลฟ์ ผู้ช่วยอ่านแชทและจำนวนคนดู แล้วตอบตามสคริปต์หรือกฎคำค้น (สุ่มรอ 0–7 วินาที) หรือให้ AI ตอบคำถามสินค้า (รอบละ 15 วินาที สูงสุด 3 คำตอบ)',
   },
   {
     title: 'กันเครื่องหลับระหว่างไลฟ์',
@@ -96,7 +133,7 @@ const CHANGES: { title: string; text: string }[] = [
     text: 'สินค้าเดียวกันใส่ได้ครั้งเดียวต่อคลิป เวลาต้องอยู่ก่อนคลิปจบ เตือนปักตรงวินาทีที่ตั้งทุกครั้งที่คลิปเล่น และถ้าเวลาเลิกปักเลยตอนคลิปจบ สินค้าจะปักค้างไว้ (แบบเดียวกับต้นฉบับ)',
   },
   {
-    title: 'คลังวิดีโอรับเฉพาะ .mp4',
+    title: 'หน้าคลิปรับเฉพาะ .mp4',
     text: 'ชื่อไฟล์ยาวได้ไม่เกิน 255 ตัวอักษร ตรงกับแอปต้นฉบับ',
   },
   {

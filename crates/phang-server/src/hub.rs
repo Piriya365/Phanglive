@@ -28,6 +28,17 @@ fn api_error(e: &ApiError) -> Resp {
     resp::api_err(e.status, e.code, &e.message)
 }
 
+/// An optional `map[string]string` of the patch.
+fn set_opt_map(val: &J, out: &mut Option<BTreeMap<String, Option<String>>>, err: &mut bool) {
+    let mut m: Option<Vec<(String, String)>> = out.take().map(|h| {
+        h.into_iter()
+            .map(|(k, v)| (k, v.unwrap_or_default()))
+            .collect()
+    });
+    gojson::set_map_str(val, &mut m, err);
+    *out = m.map(|m| m.into_iter().map(|(k, v)| (k, Some(v))).collect());
+}
+
 /// Decode `PUT /api/reply-hub` like Go (keys match case-insensitively; a wrong type = 400).
 fn decode_patch(v: &J) -> Option<HubPatch> {
     let mut err = false;
@@ -42,6 +53,7 @@ fn decode_patch(v: &J) -> Option<HubPatch> {
         "handles",
         "noReplies",
         "promo",
+        "icons",
     ];
     for (i, val) in Fields::of(v, &names, &mut err).items {
         match i {
@@ -51,20 +63,9 @@ fn decode_patch(v: &J) -> Option<HubPatch> {
             3 => gojson::set_opt_int(val, &mut p.gap_seconds, &mut err),
             4 => gojson::set_opt_bool(val, &mut p.mention, &mut err),
             5 => gojson::set_opt_str(val, &mut p.script, &mut err),
-            6 => {
-                let mut m: Option<Vec<(String, String)>> = p.handles.take().map(|h| {
-                    h.into_iter()
-                        .map(|(k, v)| (k, v.unwrap_or_default()))
-                        .collect()
-                });
-                gojson::set_map_str(val, &mut m, &mut err);
-                p.handles = m.map(|m| {
-                    m.into_iter()
-                        .map(|(k, v)| (k, Some(v)))
-                        .collect::<BTreeMap<_, _>>()
-                });
-            }
+            6 => set_opt_map(val, &mut p.handles, &mut err),
             7 => gojson::set_opt_bool(val, &mut p.no_replies, &mut err),
+            9 => set_opt_map(val, &mut p.icons, &mut err),
             _ => match val {
                 J::Null => p.promo = None,
                 J::Obj(_) => {
@@ -277,6 +278,10 @@ impl App {
             (
                 "handles",
                 J::map(c.handles.iter().map(|(k, v)| (k.clone(), J::str(v)))),
+            ),
+            (
+                "icons",
+                J::map(c.icons.iter().map(|(k, v)| (k.clone(), J::str(v)))),
             ),
             ("extra", from_serde(&c.extra)),
             ("live", J::Arr(live)),
