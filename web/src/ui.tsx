@@ -200,8 +200,10 @@ export const TILES: Record<string, { label: string; art: ReactNode }> = {
   paw: { label: 'สัตว์เลี้ยง', art: <><path fill={A} d="M24 23c8 0 13 8 13 13 0 4-3 6-6 6s-4-1.5-7-1.500S20 42 17 42s-6-2-6-6c0-5 5-13 13-13z" /><ellipse cx="8" cy="21" rx="4" ry="5.5" fill={O} /><ellipse cx="18" cy="12" rx="4.5" ry="6" fill={O} /><ellipse cx="30" cy="12" rx="4.5" ry="6" fill={O} /><ellipse cx="40" cy="21" rx="4" ry="5.5" fill={O} /></> },
 };
 
-export function Tile({ name, icon, size }: { name: string; icon?: string; size: number }) {
+/** A channel's picture: the one chosen in the app, else its TikTok picture, else its first letter. */
+export function Tile({ name, icon, photo, size }: { name: string; icon?: string; photo?: string; size: number }) {
   const t = icon ? TILES[icon] : undefined;
+  if (!icon && photo) return <div className="tile" style={{ width: size, height: size }} aria-hidden><img src={photo} alt="" /></div>;
   return (
     <div className="tile" style={{ width: size, height: size, fontSize: size * 0.42 }} aria-hidden>
       {t ? <svg viewBox="0 0 48 48">{t.art}</svg> : <span className="letter">{firstLetter(name)}</span>}

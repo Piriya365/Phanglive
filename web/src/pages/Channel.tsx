@@ -20,7 +20,7 @@ export function ChannelPage({ id, tab, section }: { id: string; tab: string; sec
     <div className="page">
       <header className="ch-head">
         <a className="btn icon" href="#/" aria-label="กลับไปหน้าช่อง" title="กลับไปหน้าช่อง">{Icon.back}</a>
-        <Tile name={c.name} icon={c.icon} size={48} />
+        <Tile name={c.name} icon={c.icon} photo={c.photo} size={48} />
         <div className="who"><h1 className="truncate">{c.name}</h1><div className="muted">{c.handle ? '@' + c.handle : <a href={`#/channel/${id}/setup`}>ใส่ชื่อ @ ของช่อง</a>}</div></div>
         <LivePill c={c} />
         <div className="right">

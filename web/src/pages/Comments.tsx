@@ -159,7 +159,7 @@ function Timed() {
         <span className="muted">ส่งในช่องที่ผู้ช่วยเข้าไลฟ์อยู่</span>
         <div className="who-gets">
           {joined.map((c) => (
-            <div key={c.id}><Tile name={c.name} icon={c.icon} size={36} /><span className="truncate">{c.name}</span>
+            <div key={c.id}><Tile name={c.name} icon={c.icon} photo={c.photo} size={36} /><span className="truncate">{c.name}</span>
               <span style={c.live ? { color: 'var(--primary-strong)' } : undefined} className={c.live ? '' : 'muted'}>{c.live ? 'ไลฟ์อยู่' : 'รอขึ้นไลฟ์'}</span></div>
           ))}
           {!joined.length ? <div className="muted">ยังไม่มีช่องที่ให้ผู้ช่วยเข้าไลฟ์ <a href="#/">เลือกช่อง</a></div> : null}

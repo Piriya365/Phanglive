@@ -28,6 +28,7 @@ pub fn phang_shim(origin: &str) -> String {
     pickCaptureFolder: () => call('phang_pick_capture_folder', {{}}),
     captureStatus: () => call('phang_capture_status', {{}}),
     lastSnapshot: (sessionId) => call('phang_last_snapshot', {{ sessionId }}),
+    avatars: (handle) => call('phang_avatars', {{ handle }}),
     openPrivacySettings: () => call('phang_open_privacy_settings', {{}}),
     saveComments: (sessionId, handle) => call('phang_save_comments', {{ sessionId, handle }}),
     hosts: (request) => call('phang_hosts', {{ request }}),
@@ -58,6 +59,7 @@ pub const SHIM_FUNCTIONS: &[&str] = &[
     "pickCaptureFolder",
     "captureStatus",
     "lastSnapshot",
+    "avatars",
     "openPrivacySettings",
     "saveComments",
     "hosts",
@@ -135,6 +137,11 @@ pub const HUB_WEBCAST_JS: &str = r#"(() => {
     };
   } catch (_) {}
 })();"#;
+
+/// Whose profile page this is and the address of its picture (`avatars::PageAvatar`), or `null`,
+/// from the JSON TikTok renders into the page (`__UNIVERSAL_DATA_FOR_REHYDRATION__`:
+/// `webapp.user-detail` → `userInfo.user`; `SIGI_STATE` on older pages).
+pub const PAGE_AVATAR_JS: &str = r#"(()=>{try{const read=(id)=>{const el=document.getElementById(id);return el?JSON.parse(el.textContent||'null'):null;};let u=null;const d=read('__UNIVERSAL_DATA_FOR_REHYDRATION__');const s=d&&d.__DEFAULT_SCOPE__&&d.__DEFAULT_SCOPE__['webapp.user-detail'];u=s&&s.userInfo&&s.userInfo.user;if(!u){const o=read('SIGI_STATE');const m=o&&o.UserModule&&o.UserModule.users;u=m&&Object.values(m)[0];}if(!u)return null;const url=u.avatarMedium||u.avatarLarger||u.avatarThumb;return url?{handle:String(u.uniqueId||''),url:String(url)}:null;}catch(e){return null;}})()"#;
 
 /// What the hub page's own data says about the room it loaded (`onair::PageRoom`), or `null`.
 /// `SIGI_STATE` is the JSON TikTok renders into the live page (`LiveRoom.liveRoomUserInfo`:
@@ -370,7 +377,7 @@ mod tests {
         // Electron's preload exposed these 11; `openCaptures`, `captureSettings`,
         // `pickCaptureFolder`, `captureStatus`, `openPrivacySettings`, `saveComments`, `hosts`
         // and the three `update*` are new.
-        assert_eq!(SHIM_FUNCTIONS.len(), 22);
+        assert_eq!(SHIM_FUNCTIONS.len(), 23);
     }
 
     #[test]

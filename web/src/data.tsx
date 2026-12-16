@@ -26,7 +26,10 @@ export interface Channel {
   name: string;
   /** Without @; '' when not known. */
   handle: string;
+  /** Picture chosen in the app; 'letter' = the first letter; none = the TikTok picture. */
   icon?: string;
+  /** Its TikTok picture. */
+  photo?: string;
   /** Goes live from this app. */
   account?: Account;
   /** The assistant joins its lives. */
@@ -59,6 +62,8 @@ export interface Data {
   signIn: (accountId: string) => Promise<void>;
   switchOn: (on: boolean) => void;
   reload: () => Promise<void>;
+  /** Looks a channel's TikTok picture up again; only in the desktop app. */
+  findPhoto?: (handle: string) => Promise<boolean>;
 }
 
 const Ctx = createContext<Data | null>(null);
@@ -70,6 +75,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const hubP = usePoll(() => api.replyHub(), 3000);
   const accP = usePoll(() => api.accounts(), 2000);
   const shotP = usePoll(async () => (await desktop()?.captureStatus?.()) ?? null, 5000);
+  const photoP = usePoll(async () => (await desktop()?.avatars?.('')) ?? {}, 20000);
   const hosts = useHosts();
   const [busy, setBusy] = useState(false);
   const hub = hubP.data;
@@ -123,11 +129,23 @@ export function DataProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const find = desktop()?.avatars;
+  const findPhoto: Data['findPhoto'] = find && (async (handle) => {
+    try {
+      await find(handle);
+      await photoP.reload();
+      return true;
+    } catch (e) {
+      toast(errMsg(e), 'error');
+      return false;
+    }
+  });
+
   const base = (id: string, handle: string) => {
     const live = hub.live.find((l) => l.accountId === id);
     const shot = live && shots.find((s) => s.sessionId === live.sessionId);
     const host = handle ? hosts?.s?.lives.find((l) => l.now && l.handle.toLowerCase() === handle.toLowerCase()) : undefined;
-    return { icon: hub.icons?.[id], joined: hub.channels.includes(id), hub: live, shot, host };
+    return { icon: hub.icons?.[id], photo: photoP.data?.[handle.toLowerCase()], joined: hub.channels.includes(id), hub: live, shot, host };
   };
   const channels: Channel[] = [
     ...accounts.map((a): Channel => {
@@ -152,7 +170,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <Ctx.Provider value={{ hub, accounts, channels, hosts, shots, cloud: shotP.data?.cloud ?? null, helper, signedIn, busy, save, signIn, switchOn, reload }}>
+    <Ctx.Provider value={{ hub, accounts, channels, hosts, shots, cloud: shotP.data?.cloud ?? null, helper, signedIn, busy, save, signIn, switchOn, reload, findPhoto }}>
       {children}
     </Ctx.Provider>
   );

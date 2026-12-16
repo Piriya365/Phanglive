@@ -19,8 +19,8 @@ use url::Url;
 
 use crate::engine::EngineApi;
 use crate::{
-    awake, capture, cloud, commands, hosts, hub, ids, ingest, monitor, onair, paths, scripts,
-    selftest, update,
+    avatars, awake, capture, cloud, commands, hosts, hub, ids, ingest, monitor, onair, paths,
+    scripts, selftest, update,
 };
 
 /// The main window, and the UI webview inside it (left part; the monitor panel's webviews sit on
@@ -45,6 +45,7 @@ pub const MAIN_COMMANDS: &[&str] = &[
     "phang_pick_capture_folder",
     "phang_capture_status",
     "phang_last_snapshot",
+    "phang_avatars",
     "phang_open_privacy_settings",
     "phang_save_comments",
     "phang_hosts",
@@ -68,6 +69,8 @@ pub struct Shell {
     pub capture_status: Mutex<capture::Statuses>,
     /// The last snapshot of each live, by hub window label (in memory only).
     pub last_shots: Mutex<HashMap<String, capture::LastShot>>,
+    /// Held while a channel picture is looked up (see `avatars.rs`).
+    pub avatar_gate: tokio::sync::Mutex<()>,
     /// Who is on camera (see `hosts.rs`).
     pub hosts: hosts::Hosts,
     /// Sending snapshots and comments to the cloud (see `cloud.rs`); `enabled` false when off.
@@ -124,6 +127,7 @@ pub fn run() {
             commands::phang_pick_capture_folder,
             commands::phang_capture_status,
             commands::phang_last_snapshot,
+            commands::phang_avatars,
             commands::phang_open_privacy_settings,
             commands::phang_save_comments,
             commands::phang_hosts,
@@ -192,6 +196,7 @@ fn setup(app: &mut tauri::App, selftest: Option<String>) -> Result<(), Box<dyn s
         capture: Mutex::new(capture_settings),
         capture_status: Mutex::new(HashMap::new()),
         last_shots: Mutex::new(HashMap::new()),
+        avatar_gate: tokio::sync::Mutex::new(()),
         hosts,
         cloud: Mutex::new(cloud::Status {
             enabled: cloud::endpoint().is_some(),
@@ -283,6 +288,9 @@ fn setup(app: &mut tauri::App, selftest: Option<String>) -> Result<(), Box<dyn s
                 tauri::async_runtime::spawn(cloud::send_loop(Arc::clone(&shell), url));
                 tauri::async_runtime::spawn(cloud::collect_loop(Arc::clone(&shell)));
                 tauri::async_runtime::spawn(hosts::share_loop(Arc::clone(&shell)));
+            }
+            if avatars::automatic() {
+                tauri::async_runtime::spawn(avatars::run_loop(handle.clone(), Arc::clone(&shell)));
             }
             tauri::async_runtime::spawn(update::run_loop(handle.clone(), Arc::clone(&shell)));
             tauri::async_runtime::spawn(hub::run_loop(handle, shell));

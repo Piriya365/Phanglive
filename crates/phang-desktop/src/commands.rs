@@ -14,7 +14,7 @@ use tauri_plugin_dialog::DialogExt;
 use tokio::sync::oneshot;
 
 use crate::app::{MAIN_LABEL, Shell, lock};
-use crate::{capture, comments, hosts, hub, ids, ingest, login, monitor, update};
+use crate::{avatars, capture, comments, hosts, hub, ids, ingest, login, monitor, update};
 
 type Shared<'a> = State<'a, Arc<Shell>>;
 
@@ -420,6 +420,18 @@ pub async fn phang_last_snapshot(
             "at": s.at,
         })
     }))
+}
+
+/// The channels' TikTok pictures; `handle` ("" = none) is looked up again first.
+#[tauri::command]
+pub async fn phang_avatars(
+    app: AppHandle,
+    webview: Webview,
+    shell: Shared<'_>,
+    handle: String,
+) -> Result<Value, String> {
+    main_only(&webview)?;
+    avatars::run(&app, &shell, &handle).await
 }
 
 /// Opens the system page where the seller lets the app use a folder (macOS); whether it could.

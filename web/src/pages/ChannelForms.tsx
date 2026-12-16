@@ -58,13 +58,20 @@ export function AddChannel({ onClose }: { onClose: () => void }) {
 
 /** Name, @name and picture of one channel, in its setup. */
 export function ChannelBasics({ c }: { c: Channel }) {
-  const { hosts, save, reload } = useData();
+  const { hosts, save, reload, findPhoto } = useData();
+  const [finding, setFinding] = useState(false);
   const [name, setName] = useState(c.name);
   const [handle, setHandle] = useState(c.handle);
   const [owned, setOwned] = useState(false);
   const [busy, setBusy] = useState(false);
   const [gone, setGone] = useState(false);
   const linked = !!c.account?.handle;
+  const pictures = [
+    ...(c.photo ? [{ key: '', label: 'รูปโปรไฟล์จาก TikTok' }] : []),
+    { key: 'letter', label: 'ตัวอักษรแรกของชื่อ' },
+    ...Object.entries(TILES).map(([key, t]) => ({ key, label: t.label })),
+  ];
+  const chosen = c.icon || (c.photo ? '' : 'letter');
   const moved = plain(handle).toLowerCase() !== c.handle.toLowerCase();
   const dirty = name.trim() !== c.name || moved;
   const ready = dirty && (c.account ? name.trim() !== '' : plain(handle) !== '' && (!moved || owned));
@@ -95,12 +102,22 @@ export function ChannelBasics({ c }: { c: Channel }) {
       <section className="card">
         <h3>รูปช่อง</h3>
         <div className="icon-pick">
-          {['', ...Object.keys(TILES)].map((k) => (
-            <button key={k} className={(c.icon ?? '') === k ? 'on' : ''} aria-pressed={(c.icon ?? '') === k} aria-label={k ? TILES[k].label : 'ตัวอักษรแรกของชื่อ'} title={k ? TILES[k].label : 'ตัวอักษรแรกของชื่อ'} onClick={() => save({ icons: { [c.id]: k } })}>
-              <Tile name={c.name} icon={k} size={52} />
+          {pictures.map((p) => (
+            <button key={p.key} className={chosen === p.key ? 'on' : ''} aria-pressed={chosen === p.key} aria-label={p.label} title={p.label} onClick={() => save({ icons: { [c.id]: p.key } })}>
+              <Tile name={c.name} icon={p.key} photo={c.photo} size={52} />
             </button>
           ))}
         </div>
+        {findPhoto && c.handle ? (
+          <div className="row gap wrap" style={{ marginTop: 14 }}>
+            <button className="btn" disabled={finding} onClick={async () => {
+              setFinding(true);
+              if (await findPhoto(c.handle)) { if (c.icon) await save({ icons: { [c.id]: '' } }); toast('ใช้รูปโปรไฟล์จาก TikTok แล้ว'); }
+              setFinding(false);
+            }}>{Icon.down2} {finding ? 'กำลังดึงรูป…' : c.photo ? 'ดึงรูปใหม่จาก TikTok' : 'ใช้รูปโปรไฟล์จาก TikTok'}</button>
+            <span className="muted small">รูปของ @{c.handle} เก็บไว้ในเครื่องนี้</span>
+          </div>
+        ) : null}
       </section>
       <form className="card" onSubmit={(e) => { e.preventDefault(); if (ready && !busy) submit(); }}>
         <h3>ชื่อ</h3>

@@ -14,6 +14,7 @@
 //! - typing itself is `phang_native::type_comment`.
 
 pub mod app;
+pub mod avatars;
 pub mod awake;
 pub mod capture;
 pub mod cloud;

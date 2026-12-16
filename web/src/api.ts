@@ -387,6 +387,8 @@ export interface DesktopBridge {
   captureStatus?: () => Promise<{ lives: CaptureLiveStatus[]; canOpenSettings: boolean; cloud?: CloudStatus }>;
   /** The last snapshot of a live: base64 JPEG, where the video is in it (shares: left, top, width, height), ms since 1970. */
   lastSnapshot?: (sessionId: string) => Promise<{ jpeg: string; area: [number, number, number, number] | null; at: number } | null>;
+  /** The channels' TikTok pictures: lower-case @name → data address. With a @name, that one is looked up again first. */
+  avatars?: (handle: string) => Promise<Record<string, string>>;
   /** Opens the system page where the app is allowed to use a folder (macOS); whether it could. */
   openPrivacySettings?: () => Promise<boolean>;
   /** Saves every comment of a live as CSV (save dialog). New in the Tauri build. */

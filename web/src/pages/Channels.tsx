@@ -113,7 +113,7 @@ function LiveCard({ c }: { c: Channel }) {
   return (
     <section className="card live-card">
       <div className="top">
-        <Tile name={c.name} icon={c.icon} size={76} />
+        <Tile name={c.name} icon={c.icon} photo={c.photo} size={76} />
         <div>
           <a className="ch-name" href={`#/channel/${c.id}`}>{c.name}</a>
           <div className="muted truncate">{c.handle ? '@' + c.handle : 'ยังไม่ได้ใส่ชื่อ @'}</div>
@@ -187,7 +187,7 @@ function IdleRow({ c }: { c: Channel }) {
     : !c.handle ? 'ยังไม่ได้ใส่ชื่อ @ ของช่อง' : joinNote;
   return (
     <section className="card idle">
-      <Tile name={c.name} icon={c.icon} size={48} />
+      <Tile name={c.name} icon={c.icon} photo={c.photo} size={48} />
       <div>
         <a className="ch-name" href={`#/channel/${c.id}`}>{c.name}</a>
         <div className="muted truncate">{text}</div>
