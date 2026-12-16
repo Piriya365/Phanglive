@@ -181,8 +181,17 @@ function Grow({ value, label, placeholder, keep, onChange, onDone, onCancel }: {
   const ref = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     const el = ref.current!;
-    el.style.height = '0';
-    el.style.height = `${el.scrollHeight}px`;
+    const fit = () => {
+      if (!el.clientWidth) return; // the page is mounted but hidden: there is nothing to measure yet
+      el.style.height = '0';
+      el.style.height = `${el.scrollHeight}px`;
+    };
+    fit();
+    // again when the page is shown and when the window changes width
+    let width = el.clientWidth;
+    const seen = new ResizeObserver(() => { if (el.clientWidth !== width) { width = el.clientWidth; fit(); } });
+    seen.observe(el);
+    return () => seen.disconnect();
   }, [value]);
   useEffect(() => {
     if (keep) return;
