@@ -319,10 +319,7 @@ fn promo_now_not_enabled_and_no_script() {
     // Only refused or comment lines → no script.
     let c = on_cfg("# โน้ต\nซื้อแล้วค่ะ");
     let r = promo_now(&c, rooms.iter_mut(), t0);
-    assert_eq!(
-        r.unwrap_err(),
-        "ยังไม่มีข้อความให้ส่ง เพิ่มข้อความในหน้า “คอมเมนต์” ก่อน"
-    );
+    assert_eq!(r.unwrap_err(), "ยังไม่มีข้อความให้ส่ง เพิ่มข้อความใน “ตั้งค่าช่อง” ก่อน");
     assert!(rooms[0].outbox.is_empty());
 }
 
@@ -719,4 +716,60 @@ fn order_and_stars_follow_the_channel() {
     c.remove_external_channel("x-9").unwrap();
     assert_eq!(c.order, [b]);
     assert!(c.stars.is_empty());
+}
+
+#[test]
+fn each_channel_says_its_own() {
+    let t0 = Instant::now();
+    let mut c = on_cfg("ของทุกช่อง");
+    c.script = "ราคา = ดูในตะกร้าค่ะ".into();
+    let here = |x: &str| x == "acc1" || x == "acc2";
+    let patch = |v: serde_json::Value| HubPatch::from_json(&v.to_string()).unwrap();
+
+    // Changing one channel leaves the other with what was set for all of them.
+    let p = patch(serde_json::json!({"for": ["acc1"], "promo": {"lines": "ของช่องหนึ่ง"}}));
+    let mut c = apply_patch(&c, &p, here).unwrap();
+    assert_eq!(c.say("acc1").promo.lines, "ของช่องหนึ่ง");
+    assert_eq!(c.say("acc1").script, "ราคา = ดูในตะกร้าค่ะ");
+    assert!(c.say("acc1").promo.enabled);
+    assert_eq!(c.say("acc2").promo.lines, "ของทุกช่อง");
+    assert_eq!(HubCfg::from_stored(Some(&c.to_stored())), c);
+
+    let mut rooms = [room("acc1", Some(t0)), room("acc2", Some(t0))];
+    assert_eq!(promo_now(&c, rooms.iter_mut(), t0).unwrap().sent, 2);
+    assert_eq!(rooms[0].outbox[0].text, "ของช่องหนึ่ง");
+    assert_eq!(rooms[1].outbox[0].text, "ของทุกช่อง");
+
+    // The timer of one channel can be off while the other's runs, each at its own pace.
+    let p = patch(serde_json::json!({"for": ["acc1"], "promo": {"enabled": false}}));
+    let off = apply_patch(&c, &p, here).unwrap();
+    let mut rooms = [room("acc1", Some(t0)), room("acc2", Some(t0))];
+    assert_eq!(promo_tick(&off, rooms.iter_mut(), t0).started, vec![1]);
+
+    // A bad line or an unknown channel changes nothing; several channels can get the same.
+    let p = patch(serde_json::json!({"for": ["acc1", "acc2"], "promo": {"lines": "ซื้อแล้วค่ะ"}}));
+    assert_eq!(
+        apply_patch(&c, &p, here).unwrap_err().code,
+        "PROMO_PROBLEMS"
+    );
+    let p = patch(serde_json::json!({"for": ["ghost"], "mention": true}));
+    assert_eq!(apply_patch(&c, &p, here).unwrap_err().status, 404);
+    let p = patch(serde_json::json!({"for": ["acc1", "acc2"], "mention": true}));
+    let both = apply_patch(&c, &p, here).unwrap();
+    assert!(both.say("acc1").mention && both.say("acc2").mention);
+
+    // A new channel is silent, and its own words move with it to another @name.
+    let a = c.add_external_channel("1", "ก", "shop_one", "");
+    assert_eq!(c.say(&a), Say::default());
+    let p = patch(serde_json::json!({"for": [a], "script": "ส่ง = ส่งทุกวันค่ะ"}));
+    let mut c = apply_patch(&c, &p, here).unwrap();
+    let input = AddChannelInput {
+        handle: "shop_two".into(),
+        owned: true,
+        ..Default::default()
+    };
+    c.edit_external_channel(&a, &input, "9").unwrap();
+    assert_eq!(c.say("x-9").script, "ส่ง = ส่งทุกวันค่ะ");
+    c.remove_external_channel("x-9").unwrap();
+    assert!(!c.own.contains_key("x-9") && !c.own.contains_key(&a));
 }

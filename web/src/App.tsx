@@ -7,10 +7,8 @@ import { ChannelPage } from './pages/Channel';
 import { VideosPage } from './pages/Videos';
 import { HistoryPage } from './pages/History';
 import { SettingsPage } from './pages/Settings';
-import { CommentsPage } from './pages/Comments';
-import { HostsPage } from './pages/Hosts';
 
-// Hash routes: #/ · #/channel/<id>[/past | /setup/<section>] · #/hosts · #/comments[/replies] ·
+// Hash routes: #/ · #/channel/<id>[/past | /setup/<section>] ·
 // #/videos · #/history[/<sid>] · #/settings/<section>
 function useRoute(): string[] {
   const read = () => renamed((window.location.hash.replace(/^#\/?/, '') || '').split('/').filter(Boolean));
@@ -26,7 +24,9 @@ function useRoute(): string[] {
 /** Addresses from before the pages were rearranged. */
 function renamed(r: string[]): string[] {
   if (r[0] === 'account') return ['channel', ...r.slice(1)];
-  if (r[0] === 'replies') return r[1] === 'captures' ? ['settings', 'captures'] : r[1] ? [r[1]] : [];
+  if (r[0] === 'replies') return r[1] === 'captures' ? ['settings', 'captures'] : [];
+  if (r[0] === 'hosts') return ['history'];
+  if (r[0] === 'comments') return [];
   return r;
 }
 
@@ -36,8 +36,6 @@ export function go(path: string) {
 
 const TABS = [
   { key: '', label: 'ช่อง' },
-  { key: 'hosts', label: 'คนไลฟ์' },
-  { key: 'comments', label: 'คอมเมนต์' },
   { key: 'videos', label: 'คลิป' },
   { key: 'history', label: 'สรุป' },
 ];
@@ -53,10 +51,8 @@ export function App() {
 
 function Shell() {
   const route = useRoute();
-  const d = useData();
   const u = useUpdate();
   const section = route[0] === 'channel' ? '' : route[0] ?? '';
-  const tabs = TABS.filter((t) => t.key !== 'hosts' || d.hosts);
 
   let page = null;
   if (route[0] === 'channel' && route[1]) page = <ChannelPage key={route[1]} id={route[1]} tab={route[2] ?? ''} section={route[3] ?? ''} />;
@@ -69,7 +65,7 @@ function Shell() {
     <div className="shell">
       <header className="topbar">
         <a className="brand" href="#/" aria-label="ผังไลฟ์"><Logo /><span>ผังไลฟ์</span></a>
-        <Pills label="หน้า" items={tabs} value={section} href={(k) => `#/${k}`} />
+        <Pills label="หน้า" items={TABS} value={section} href={(k) => `#/${k}`} />
         <div className="topbar-right">
           <UpdateButton u={u} />
           <Assistant />
@@ -79,9 +75,6 @@ function Shell() {
       <main className="main">
         <Troubles />
         {page}
-        {/* Always there, so that text not saved yet survives a look at another page. */}
-        <div hidden={section !== 'comments'}><CommentsPage tab={route[1] ?? ''} /></div>
-        {d.hosts ? <div hidden={section !== 'hosts'}><HostsPage /></div> : null}
       </main>
     </div>
   );

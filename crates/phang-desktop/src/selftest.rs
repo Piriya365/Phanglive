@@ -614,7 +614,7 @@ async fn panel_checks(app: &AppHandle, shell: &Arc<Shell>) -> Result<(), String>
     println!("SELFTEST panel via window.phang (no channels) -> {mon}");
     check(
         mon == json!([
-            {"ok": false, "error": "ช่องนี้ไม่ได้อยู่ในรายการที่ผู้ช่วยเข้าไลฟ์"},
+            {"ok": false, "error": "ไม่พบช่องนี้ในรายการช่องของคุณ"},
             {"ok": false, "error": "ยังไม่มีช่องที่รู้ชื่อ @ บน TikTok ให้ดู"}
         ]),
         "monitorLive/monitorWall answers changed",

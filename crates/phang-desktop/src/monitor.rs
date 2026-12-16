@@ -42,15 +42,16 @@ pub const TWO_COLUMNS_MIN: f64 = 520.0;
 /// Space between wall tiles.
 const GAP: f64 = 2.0;
 
-/// One entry of `GET /api/reply-hub` → `monitor`.
+/// One entry of `GET /api/reply-hub` → `monitor` (the channels the assistant joins) or `known`
+/// (every channel of the seller).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Channel {
     pub name: String,
     pub handle: String,
 }
 
-pub fn channels(hub: &Value) -> Vec<Channel> {
-    hub.get("monitor")
+pub fn channels(hub: &Value, list: &str) -> Vec<Channel> {
+    hub.get(list)
         .and_then(Value::as_array)
         .map(|a| {
             a.iter()
@@ -416,7 +417,6 @@ pub async fn open_monitor(app: &AppHandle, shell: &Arc<Shell>, handle: Option<St
     let Ok(hub) = shell.api.get("/api/reply-hub").await else {
         return json!({"ok": false, "error": "อ่านรายการช่องไม่ได้"});
     };
-    let list = channels(&hub);
     let acct = profile_key(&hub);
     let profile = Profile {
         key: acct.clone().unwrap_or_else(|| "monitor".to_string()),
@@ -427,7 +427,7 @@ pub async fn open_monitor(app: &AppHandle, shell: &Arc<Shell>, handle: Option<St
     };
     let Some(handle) = handle else {
         // monitor.js `openWall`.
-        let list: Vec<Channel> = list
+        let list: Vec<Channel> = channels(&hub, "monitor")
             .into_iter()
             .filter(|c| ids::is_handle(&c.handle))
             .take(MAX_TILES)
@@ -440,8 +440,9 @@ pub async fn open_monitor(app: &AppHandle, shell: &Arc<Shell>, handle: Option<St
             Err(e) => json!({"ok": false, "error": e}),
         };
     };
+    let list = channels(&hub, "known");
     let Some(ch) = list.iter().find(|c| c.handle.eq_ignore_ascii_case(&handle)) else {
-        return json!({"ok": false, "error": "ช่องนี้ไม่ได้อยู่ในรายการที่ผู้ช่วยเข้าไลฟ์"});
+        return json!({"ok": false, "error": "ไม่พบช่องนี้ในรายการช่องของคุณ"});
     };
     // monitor.js `openOne`.
     if !ids::is_handle(&ch.handle) {
@@ -1028,7 +1029,7 @@ mod tests {
             {"id": "b", "handle": "x.y"}
         ]});
         assert_eq!(
-            channels(&hub),
+            channels(&hub, "monitor"),
             vec![
                 Channel {
                     name: "ร้าน".into(),
@@ -1045,6 +1046,6 @@ mod tests {
             Some("0123456789abcdef01234567")
         );
         assert_eq!(profile_key(&json!({"accountId": ""})), None);
-        assert!(channels(&json!({})).is_empty());
+        assert!(channels(&json!({}), "monitor").is_empty());
     }
 }

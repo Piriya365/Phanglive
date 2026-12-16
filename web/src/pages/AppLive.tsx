@@ -11,7 +11,7 @@ export const SECTIONS: { key: string; label: string; body: (a: Account, onChange
   { key: 'clips', label: 'คลิปที่จะเล่น', body: (a, f) => <ClipsTab a={a} onChange={f} /> },
   { key: 'target', label: 'ปลายทางสตรีม', body: (a, f) => <TargetTab a={a} onChange={f} /> },
   { key: 'auto', label: 'ปิดและเปิดเอง', body: (a, f) => <AutoTab a={a} onChange={f} /> },
-  { key: 'chat', label: 'คำตอบเฉพาะช่องนี้', body: (a) => <ChatTab a={a} /> },
+  { key: 'chat', label: 'กฎตอบแชทเพิ่มเติม', body: (a) => <ChatTab a={a} /> },
   { key: 'ai', label: 'ตอบด้วย AI', body: (a) => <AITab a={a} /> },
   { key: 'products', label: 'สินค้า', body: (a) => <ProductsTab a={a} /> },
   { key: 'overlay', label: 'ภาพซ้อน', body: (a) => <OverlayTab a={a} /> },

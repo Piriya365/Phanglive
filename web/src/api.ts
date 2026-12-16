@@ -104,6 +104,18 @@ export interface HubProblem {
   message: string;
 }
 
+/** What the shop says in the lives of one channel. */
+export interface Say {
+  promo: { enabled: boolean; lines: string; everyMin: number; everyMax: number; mode: 'random' | 'fixed'; order: 'random' | 'sequence' };
+  promoLines: string[];
+  promoProblems: HubProblem[];
+  script: string;
+  lines: HubLine[];
+  problems: HubProblem[];
+  mention: boolean;
+  noReplies: boolean;
+}
+
 export interface ReplyHub {
   enabled: boolean;
   accountId: string;
@@ -118,20 +130,14 @@ export interface ReplyHub {
   stars: string[];
   extra: { id: string; name: string; handle: string; addedAt: string }[];
   monitor: { id: string; name: string; handle: string; external: boolean; live: boolean }[];
-  promo: { enabled: boolean; lines: string; everyMin: number; everyMax: number; mode: 'random' | 'fixed'; order: 'random' | 'sequence' };
-  promoLines: string[];
-  promoProblems: HubProblem[];
+  /** Channel id → what is said there; every channel has one. */
+  says: Record<string, Say>;
   promoSample: string;
   promoMinFloor: number;
   promoMaxCeil: number;
-  noReplies: boolean;
   gapSeconds: number;
   gapMin: number;
   gapMax: number;
-  mention: boolean;
-  script: string;
-  lines: HubLine[];
-  problems: HubProblem[];
   sample: string;
   live: {
     external: boolean;
@@ -350,11 +356,11 @@ export const api = {
   addHubChannel: (c: { kind: 'app' | 'external'; name: string; handle: string; owned?: boolean }) => call<ReplyHub>('POST', '/reply-hub/channels', c),
   editHubChannel: (id: string, c: { name: string; handle: string; owned?: boolean }) => call<ReplyHub>('PUT', `/reply-hub/channels/${id}`, c),
   removeHubChannel: (id: string) => call<ReplyHub>('DELETE', `/reply-hub/channels/${id}`),
-  testReplyHub: (comments: string, script?: string, name?: string) =>
-    call<{ results: HubTestRow[]; problems: HubProblem[]; lineCount: number }>('POST', '/reply-hub/test', { comments, script, name }),
+  testReplyHub: (channel: string, comments: string, script?: string, name?: string) =>
+    call<{ results: HubTestRow[]; problems: HubProblem[]; lineCount: number }>('POST', '/reply-hub/test', { channel, comments, script, name }),
   checkPromo: (promoLines: string) =>
     call<{ promoProblems: HubProblem[]; promoCount: number }>('POST', '/reply-hub/test', { comments: '', promoLines }),
-  promoNow: () => call<{ sent: number; waiting: number }>('POST', '/reply-hub/promo/now'),
+  promoNow: (channel: string) => call<{ sent: number; waiting: number }>('POST', '/reply-hub/promo/now', { channel }),
   audit: () => call<{ items: { at: string; action: string; detail: string }[] }>('GET', '/audit').then((r) => r.items),
   prepareVideo: (vid: string) => call('POST', `/videos/${vid}/prepare`),
 

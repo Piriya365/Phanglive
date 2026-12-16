@@ -78,7 +78,7 @@ pub struct App {
     pub media: phang_media::Media,
     pub rooms: Mutex<HashMap<String, Arc<Room>>>,
     pub pacer: Mutex<HubPacer>,
-    pub hub_cache: Mutex<Option<(String, Vec<HubLine>)>>,
+    pub hub_cache: Mutex<HashMap<String, (String, Vec<HubLine>)>>,
     pub rng: Mutex<fastrand::Rng>,
     pub rt: tokio::runtime::Handle,
     pub mux: Mux,
@@ -118,7 +118,7 @@ impl App {
             cookie,
             rooms: Mutex::new(HashMap::new()),
             pacer: Mutex::new(HubPacer::default()),
-            hub_cache: Mutex::new(None),
+            hub_cache: Mutex::default(),
             rng: Mutex::new(fastrand::Rng::new()),
             rt,
             mux: Mux::new(with_ui),
@@ -359,7 +359,7 @@ impl App {
             H::AddHubChannel => self.h_add_hub_channel(r),
             H::EditHubChannel => self.h_edit_hub_channel(r),
             H::RemoveHubChannel => self.h_remove_hub_channel(r.p(0)),
-            H::PromoNow => self.h_promo_now(),
+            H::PromoNow => self.h_promo_now(r),
             H::Web => self.h_web(r),
             // Async handlers are dispatched before this point.
             H::Verify

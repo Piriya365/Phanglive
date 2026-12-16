@@ -617,8 +617,9 @@ impl App {
         let hub_handle = hub_acct
             .as_ref()
             .map_or(String::new(), |h| h.handle.clone());
-        let script = if via_hub && !hub_cfg.no_replies {
-            self.hub_script()
+        let say = hub_cfg.say(&acct);
+        let script = if via_hub && !say.no_replies {
+            self.hub_script(&acct, &say.script)
         } else {
             Vec::new()
         };
@@ -670,7 +671,7 @@ impl App {
                         let mut rng = lock(&self.rng);
                         pick_reply(hl, Some(&mut st.hub.hub_pick), &mut rng).to_string()
                     };
-                    let text = fill_reply(&picked, &m.user, hub_cfg.mention);
+                    let text = fill_reply(&picked, &m.user, say.mention);
                     self.delayed_reply(&rm, text, "script");
                 }
             } else if let Some(hit) = match_rule(&rules, &m.text) {

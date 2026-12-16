@@ -55,6 +55,8 @@ port จาก `backend/replyhub.go` + `backend/promo.go` และตัวช�
 
 พฤติกรรมเดิมที่ตั้งใจคงไว้: patch ที่ส่งแค่ `everyMin` จะเทียบกับ `everyMax` เดิม (= `everyMin` เดิม) จึงตั้งค่าที่มากกว่าเดิมไม่ได้ถ้าไม่ส่ง `everyMax` มาด้วย (`INVALID_EVERY`)
 
+เพิ่มจาก Go: แต่ละช่องมีข้อความ คำตอบ และเวลาของตัวเอง (`HubCfg::own`, อ่านด้วย `HubCfg::say(id)`); patch ที่มี `"for": [id…]` แก้เฉพาะช่องเหล่านั้น ช่องที่ยังไม่มีของตัวเองใช้ชุดเดิมที่เคยใช้ร่วมกัน
+
 ## สิ่งที่ server ต้องต่อ
 
 - เส้นทาง: `GET/PUT /api/reply-hub`, `POST /api/reply-hub/test`, `POST /api/reply-hub/channels`, `DELETE /api/reply-hub/channels/{cid}`, `POST /api/reply-hub/promo/now` — อ่าน/บันทึก setting `reply_hub`, audit (`replyhub.update`, `account.create`, `replyhub.channel.add`), สร้าง id/เวลา, สร้างบัญชีใหม่, ประกอบ `hubView` (monitor, live, ค่าคงที่ gapMin/gapMax/promoMinFloor/promoMaxCeil/sample/promoSample)

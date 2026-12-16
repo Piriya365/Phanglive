@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, type HostLive } from '../api';
+import { api, desktop, type HostLive } from '../api';
 import { go } from '../App';
 import { errMsg, missing, nextMessage, onlyHelper, useData, watch, watchAll, type Channel } from '../data';
 import { formatCountdown, secondsUntil } from '../format';
@@ -209,9 +209,15 @@ export function trouble(c: Channel, on: boolean): string {
   return c.shot?.noChat ? 'เข้าไลฟ์แล้ว แต่ TikTok ยังไม่ส่งแชทมา' : 'ผู้ช่วยกำลังเข้าห้องไลฟ์';
 }
 
+/** Opens the channel's TikTok live beside the app, whether or not the assistant goes there. */
+export function WatchButton({ c }: { c: Channel }) {
+  if (!desktop()?.monitorLive || !c.handle) return null;
+  return <button className="btn fill" onClick={() => watch(c)}>{Icon.play} ดูไลฟ์</button>;
+}
+
 function LiveCard({ c, move }: { c: Channel; move: Move }) {
   const { hub, hosts } = useData();
-  const next = nextMessage(hub, c.hub);
+  const next = nextMessage(c);
   const l = c.account?.live;
   const bad = trouble(c, hub.enabled);
   return (
@@ -227,7 +233,7 @@ function LiveCard({ c, move }: { c: Channel; move: Move }) {
       </div>
 
       {c.host ? <OnCamera l={c.host} /> : hosts && c.handle && !hosts.isOn(c.handle)
-        ? <div className="muted">ยังไม่ได้จับเวลาคนไลฟ์ของช่องนี้ <a href={`#/channel/${c.id}`}>เปิดใช้</a></div> : null}
+        ? <div className="muted">ยังไม่ได้จับเวลาคนไลฟ์ของช่องนี้ <a href={`#/channel/${c.id}/setup/hosts`}>เปิดใช้</a></div> : null}
 
       {l ? (
         <div>
@@ -245,8 +251,9 @@ function LiveCard({ c, move }: { c: Channel; move: Move }) {
       </div>
 
       <div className="acts">
-        {hub.monitor.some((m) => m.id === c.id) ? <button className="btn fill" onClick={() => watch(c.handle)}>{Icon.play} ดูจอสด</button> : null}
+        <WatchButton c={c} />
         <a className="btn" href={`#/channel/${c.id}`}>เปิดช่อง</a>
+        <a className="btn" href={`#/channel/${c.id}/setup`}>ตั้งค่า</a>
         {l ? <StopButton c={c} /> : null}
       </div>
     </section>
@@ -298,11 +305,15 @@ function IdleRow({ c, move }: { c: Channel; move: Move }) {
         <div className="named"><a className="ch-name" href={`#/channel/${c.id}`}>{c.name}</a><ChannelStar c={c} /></div>
         <div className="muted truncate">{text}</div>
       </div>
-      {ready ? <StartButton c={c} /> : todo.length ? <a className="btn" href={`#/channel/${c.id}/setup/${todo[0].section}`}>ตั้งค่าต่อ</a> : null}
+      <div className="acts">
+        {ready ? <StartButton c={c} /> : null}
+        <WatchButton c={c} />
+        <a className="btn" href={`#/channel/${c.id}/setup${todo.length ? '/' + todo[0].section : ''}`}>{todo.length ? 'ตั้งค่าต่อ' : 'ตั้งค่า'}</a>
+      </div>
       <More label={`เพิ่มเติมของ ${c.name}`}>
         <button onClick={() => go(`channel/${c.id}`)}>เปิดช่อง</button>
-        <button onClick={() => go(`channel/${c.id}/setup`)}>แก้ชื่อและรูปช่อง</button>
-        {a ? <button onClick={() => go(`channel/${c.id}/setup/clips`)}>ตั้งค่าการไลฟ์จากแอป</button> : null}
+        {hosts ? <button onClick={() => go(`channel/${c.id}/setup/hosts`)}>คนไลฟ์</button> : null}
+        <button onClick={() => go(`channel/${c.id}/setup/messages`)}>ข้อความในไลฟ์</button>
         {hosts && c.handle ? <button onClick={() => go(`channel/${c.id}/past`)}>ไลฟ์ที่ผ่านมา</button> : null}
         <button className="danger-text" onClick={() => setGone(true)}>ลบช่อง</button>
       </More>

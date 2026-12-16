@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { desktop, type HostLive, type HostsRequest, type HostsState } from '../api';
-import { errMsg, useData, type Channel } from '../data';
-import { Confirm, Face, Icon, Modal, Notice, Pills, toast, usePoll } from '../ui';
+import { errMsg, onlyHelper, useData, type Channel } from '../data';
+import { Confirm, Face, Icon, Modal, Notice, Pills, Switch, toast, usePoll } from '../ui';
 
 // Who is on camera: today's hours, the people and their photos, and the time in each live.
 
@@ -187,66 +187,89 @@ export function HostLives({ handle }: { handle: string }) {
   );
 }
 
-export function HostsPage() {
+/** The people timed in one channel: the switch, their photos, and people already known from other channels. */
+export function PeopleSetup({ c }: { c: Channel }) {
   const d = useData();
   const tool = d.hosts!;
   const s = tool.s;
   const photo = usePhotos(s);
   const run = useRun();
-  const [picked, setPicked] = useState('');
   const [open, setOpen] = useState<string | null>(null);
   const [adding, setAdding] = useState<File[] | null>(null);
-  if (!s) return <div className="page muted">กำลังโหลด…</div>;
-
-  // Every channel with an @name, then names that only old lives or people still carry.
-  const known = new Map<string, Channel>();
-  for (const c of d.channels) if (c.handle && (c.id !== d.hub.accountId || c.joined)) known.set(c.handle.toLowerCase(), c);
-  const all = [...new Set([...known.keys(), ...s.channels, ...s.hosts.flatMap((h) => h.channels), ...s.lives.map((l) => l.handle.toLowerCase())])];
-  const now = s.lives.find((l) => l.now);
-  const on = all.includes(picked) ? picked : now?.handle.toLowerCase() ?? all.find((c) => s.channels.includes(c)) ?? all[0] ?? '';
-  const title = (h: string) => known.get(h)?.name ?? '@' + h;
-  const ch = known.get(on);
-  const here = s.hosts.filter((h) => h.channels.includes(on));
-  const nowhere = s.hosts.filter((h) => !h.channels.length);
-  const hours = new Map(s.hours.filter((x) => x.handle === on).map((x) => [x.host, x]));
-  const live = s.lives.find((l) => l.now && l.handle.toLowerCase() === on);
-  const person = open ? s.hosts.find((h) => h.id === open) : undefined;
-  const card = (h: Host) => <PersonCard key={h.id} h={h} src={photo(h.id)} on={!!live?.now?.hosts.includes(h.id)} hours={hours.get(h.id)} onOpen={() => setOpen(h.id)} />;
-
+  if (!c.handle) return <Notice action={<a className="btn" href={`#/channel/${c.id}/setup`}>ใส่ชื่อ @</a>}>ใส่ชื่อ @ ของช่องก่อน จึงจะจับเวลาคนไลฟ์ได้</Notice>;
+  if (!s) return <p className="muted">กำลังโหลด…</p>;
+  const h = c.handle.toLowerCase();
+  const on = tool.isOn(h);
+  const title = (k: string) => d.channels.find((x) => x.handle.toLowerCase() === k)?.name ?? '@' + k;
+  const here = s.hosts.filter((x) => x.channels.includes(h));
+  const others = s.hosts.filter((x) => !x.channels.includes(h));
+  const hours = new Map(s.hours.filter((x) => x.handle === h).map((x) => [x.host, x]));
+  const live = s.lives.find((l) => l.now && l.handle.toLowerCase() === h);
+  const person = open ? s.hosts.find((x) => x.id === open) : undefined;
+  const all = [...new Set([...d.channels.filter((x) => x.handle && !onlyHelper(x, d)).map((x) => x.handle.toLowerCase()), ...s.hosts.flatMap((x) => x.channels)])];
+  const turn = async (v: boolean) => {
+    if (v && !c.joined && !(await d.save({ channels: [...d.hub.channels, c.id] }))) return;
+    await tool.setOn(c.handle, v);
+  };
   return (
-    <div className="page">
-      <header className="page-head">
-        <h1>วันนี้ใครไลฟ์กี่ชั่วโมง</h1>
-        {all.length > 1 ? <Pills label="ช่อง" items={all.map((k) => ({ key: k, label: title(k) }))} value={on} onPick={setPicked} /> : null}
-      </header>
-
-      {!on ? <Notice action={<a className="btn" href="#/">ไปหน้าช่อง</a>}>ยังไม่มีช่อง เพิ่มช่องพร้อมชื่อ @ ก่อน แล้วค่อยเพิ่มคนไลฟ์</Notice>
-        : !s.channels.includes(on) ? <Notice action={ch ? <button className="btn" onClick={async () => { if (!ch.joined && !(await d.save({ channels: [...d.hub.channels, ch.id] }))) return; await tool.setOn(ch.handle, true); }}>เปิดจับเวลา</button> : null}>ยังไม่ได้เปิดจับเวลาคนไลฟ์ของ {title(on)}</Notice>
-        : ch && !ch.joined ? <Notice action={<button className="btn" disabled={d.busy} onClick={() => d.save({ channels: [...d.hub.channels, ch.id] }, `ผู้ช่วยจะเข้าไลฟ์ ${ch.name}`)}>ให้ผู้ช่วยเข้าไลฟ์</button>}>ผู้ช่วยยังไม่เข้าไลฟ์ {title(on)} จึงจับเวลาไม่ได้</Notice>
-        : !d.hub.enabled ? <Notice action={<button className="btn" disabled={d.busy} onClick={() => d.switchOn(true)}>เปิดผู้ช่วย</button>}>ผู้ช่วยปิดอยู่ จึงยังไม่จับเวลา</Notice> : null}
-      {s.error ? <div className="alert error">จับเวลาไม่ได้: {s.error}</div> : null}
-
-      {on ? <>
-        <Today s={s} handle={on} here={here} hours={hours} photo={photo} />
-
-        <div className="row between wrap gap" style={{ margin: '28px 0 16px' }}>
-          <h2 style={{ margin: 0 }}>คนที่จับเวลาในช่องนี้</h2>
-          <span className="muted">{ch ? <><a href={`#/channel/${ch.id}/past`}>เวลาแยกแต่ละไลฟ์</a> · </> : null}รูปอยู่ในเครื่องนี้เท่านั้น</span>
-        </div>
-        <div className="people">
-          {here.map(card)}
-          <DropZone className="person add card" onFiles={setAdding} onClick={() => setAdding([])}>
-            {Icon.plus}<b>เพิ่มคนไลฟ์</b><span className="muted">ลากรูปมาวางที่นี่ก็ได้</span>
-          </DropZone>
-        </div>
-        {!ch ? <><h2 style={{ margin: '28px 0 12px' }}>เวลาในแต่ละไลฟ์</h2><HostLives handle={on} /></> : null}
-      </> : null}
-
-      {nowhere.length ? <><h2 style={{ margin: '28px 0 12px' }}>ยังไม่ได้เลือกช่อง</h2><div className="people">{nowhere.map(card)}</div></> : null}
-
-      {adding ? <AddPerson key={on} handle={on} title={title(on)} files={adding} onClose={() => setAdding(null)} /> : null}
+    <div className="col gap">
+      <section className="card">
+        <label className="switch-line"><span><b>จับเวลาคนไลฟ์</b><span className="muted small block">ดูจากวิดีโอสดว่าใครอยู่หน้ากล้อง แล้วนับเวลาให้แต่ละคน ไม่เก็บภาพ</span></span><Switch on={on} label="จับเวลาคนไลฟ์" disabled={d.busy} onChange={turn} /></label>
+      </section>
+      {s.error ? <div className="alert error" style={{ margin: 0 }}>จับเวลาไม่ได้: {s.error}</div> : null}
+      <div className="row between wrap gap" style={{ marginTop: 8 }}>
+        <h2 style={{ margin: 0 }}>คนที่ไลฟ์ช่องนี้</h2>
+        <span className="muted">รูปอยู่ในเครื่องนี้เท่านั้น</span>
+      </div>
+      <div className="people">
+        {here.map((x) => <PersonCard key={x.id} h={x} src={photo(x.id)} on={!!live?.now?.hosts.includes(x.id)} hours={hours.get(x.id)} onOpen={() => setOpen(x.id)} />)}
+        <DropZone className="person add card" onFiles={setAdding} onClick={() => setAdding([])}>
+          {Icon.plus}<b>เพิ่มคนไลฟ์</b><span className="muted">ลากรูปมาวางที่นี่ก็ได้</span>
+        </DropZone>
+      </div>
+      {others.length ? (
+        <section className="card">
+          <h3>มีรูปอยู่แล้วจากช่องอื่น</h3>
+          <div className="known">
+            {others.map((x) => (
+              <div key={x.id}>
+                <Face src={photo(x.id)} size={40} />
+                <span><b className="truncate">{x.name}</b><small className="truncate">{x.channels.length ? `อยู่ใน ${x.channels.map(title).join(', ')}` : 'ยังไม่อยู่ในช่องไหน'}</small></span>
+                <button className="btn" onClick={() => run({ op: 'hostChannel', host: x.id, handle: h, on: true }, `เพิ่ม ${x.name} ในช่องนี้แล้ว`)}>{Icon.plus} เพิ่มในช่องนี้</button>
+                <button className="btn icon" aria-label={`รูปและช่องของ ${x.name}`} title="รูป ช่อง และลบ" onClick={() => setOpen(x.id)}>{Icon.dots}</button>
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : null}
+      {adding ? <AddPerson handle={h} title={c.name} files={adding} onClose={() => setAdding(null)} /> : null}
       {person ? <PersonDialog h={person} channels={all.map((k) => ({ key: k, label: title(k) }))} run={run} onClose={() => setOpen(null)} /> : null}
     </div>
+  );
+}
+
+/** Today's hours of one channel after another, for the summary page. */
+export function TodayHours() {
+  const d = useData();
+  const s = d.hosts?.s;
+  const [picked, setPicked] = useState('');
+  if (!s) return null;
+  const known = new Map<string, Channel>();
+  for (const c of d.channels) if (c.handle && !onlyHelper(c, d)) known.set(c.handle.toLowerCase(), c);
+  // Channels with times or with timing on; some may have been removed since.
+  const all = [...new Set([...[...known.keys()].filter((k) => s.channels.includes(k)), ...s.lives.map((l) => l.handle.toLowerCase())])];
+  if (!all.length) return null;
+  const on = all.includes(picked) ? picked : s.lives.find((l) => l.now)?.handle.toLowerCase() ?? all[0];
+  const ch = known.get(on);
+  return (
+    <section style={{ marginBottom: 36 }}>
+      <div className="row between wrap gap" style={{ marginBottom: 14 }}>
+        <h2 style={{ margin: 0 }}>วันนี้ใครไลฟ์กี่ชั่วโมง</h2>
+        {all.length > 1 ? <Pills label="ช่อง" items={all.map((k) => ({ key: k, label: known.get(k)?.name ?? '@' + k }))} value={on} onPick={setPicked} /> : <span className="muted">{ch?.name ?? '@' + on}</span>}
+      </div>
+      <Today handle={on} />
+      {ch ? <p style={{ margin: '12px 0 0' }}><a href={`#/channel/${ch.id}/past`}>เวลาแยกแต่ละไลฟ์</a></p> : <div style={{ marginTop: 16 }}><HostLives handle={on} /></div>}
+    </section>
   );
 }
 
@@ -255,7 +278,12 @@ type Hours = HostsState['hours'][number];
 
 const HOUR = 3600000;
 /** Today's lives of a channel on one clock. */
-function Today({ s, handle, here, hours, photo }: { s: HostsState; handle: string; here: Host[]; hours: Map<string, Hours>; photo: (id: string) => string | undefined }) {
+export function Today({ handle: at }: { handle: string }) {
+  const s = useData().hosts!.s!;
+  const photo = usePhotos(s);
+  const handle = at.toLowerCase();
+  const here = s.hosts.filter((h) => h.channels.includes(handle));
+  const hours = new Map(s.hours.filter((x) => x.handle === handle).map((x) => [x.host, x]));
   const midnight = new Date().setHours(0, 0, 0, 0);
   const lives = s.lives.filter((l) => l.handle.toLowerCase() === handle && l.summary.end > midnight);
   if (!lives.length) return <section className="card muted">วันนี้ยังไม่มีไลฟ์ที่จับเวลา</section>;

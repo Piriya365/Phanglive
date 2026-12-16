@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, type ReactNode } from 'react';
-import { api, desktop, type Account, type CaptureLiveStatus, type CloudStatus, type HostLive, type ReplyHub } from './api';
+import { api, desktop, type Account, type CaptureLiveStatus, type CloudStatus, type HostLive, type ReplyHub, type Say } from './api';
 import { toast, usePoll } from './ui';
 import { useHosts, type HostsTool } from './pages/Hosts';
 
@@ -42,6 +42,8 @@ export interface Channel {
   sessionId?: string;
   /** The assistant's side of the live. */
   hub?: ReplyHub['live'][number];
+  /** What the shop says in its lives. */
+  say: Say;
   shot?: CaptureLiveStatus;
   /** Who is on camera in this live. */
   host?: HostLive;
@@ -67,6 +69,8 @@ export interface Data {
   /** Looks a channel's TikTok picture up again; only in the desktop app. */
   findPhoto?: (handle: string) => Promise<boolean>;
 }
+
+const SILENT: Say = { promo: { enabled: false, lines: '', everyMin: 120, everyMax: 120, mode: 'fixed', order: 'sequence' }, promoLines: [], promoProblems: [], script: '', lines: [], problems: [], mention: false, noReplies: false };
 
 const Ctx = createContext<Data | null>(null);
 export const useData = () => useContext(Ctx)!;
@@ -147,7 +151,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     const live = hub.live.find((l) => l.accountId === id);
     const shot = live && shots.find((s) => s.sessionId === live.sessionId);
     const host = handle ? hosts?.s?.lives.find((l) => l.now && l.handle.toLowerCase() === handle.toLowerCase()) : undefined;
-    return { icon: hub.icons?.[id], photo: photoP.data?.[handle.toLowerCase()], star: !!hub.stars?.includes(id), joined: hub.channels.includes(id), hub: live, shot, host };
+    return { icon: hub.icons?.[id], photo: photoP.data?.[handle.toLowerCase()], star: !!hub.stars?.includes(id), joined: hub.channels.includes(id), say: hub.says[id] ?? SILENT, hub: live, shot, host };
   };
   const channels: Channel[] = [
     ...accounts.map((a): Channel => {
@@ -168,7 +172,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const place = (c: Channel) => { const at = hub.order?.indexOf(c.id) ?? -1; return at < 0 ? Infinity : at; };
   channels.sort((a, b) => Number(b.star) - Number(a.star) || (place(a) === place(b) ? 0 : place(a) - place(b)));
 
-  const posts = (!hub.noReplies && hub.lines.length > 0) || (hub.promo.enabled && hub.promoLines.length > 0);
+  const posts = channels.some((c) => c.joined && ((!c.say.noReplies && c.say.lines.length > 0) || (c.say.promo.enabled && c.say.promoLines.length > 0)));
   const switchOn = (on: boolean) => {
     if (on && !signedIn) { toast('เข้าสู่ระบบ TikTok ให้ผู้ช่วยก่อน', 'info'); window.location.hash = '#/settings/helper'; return; }
     save({ enabled: on }, on ? (posts ? 'เปิดผู้ช่วยแล้ว' : 'เปิดผู้ช่วยแล้ว จะเก็บแชทและถ่ายภาพ ไม่ส่งข้อความใด ๆ') : 'ปิดผู้ช่วยแล้ว');
@@ -187,11 +191,12 @@ export function onlyHelper(c: Channel, d: Data): boolean {
 }
 
 /** A button that opens the live's screen beside the app, with sound. */
-export async function watch(handle: string) {
+export async function watch(c: Channel) {
   const b = desktop();
   if (!b?.monitorLive) return toast('ดูจอสดได้ในแอปผังไลฟ์บนเครื่องเท่านั้น', 'info');
-  const r = await b.monitorLive(handle);
+  const r = await b.monitorLive(c.handle);
   if (!r.ok) toast(r.error ?? 'เปิดจอสดไม่ได้', 'error');
+  else if (!c.live) toast(`ถ้า ${c.name} ยังไม่ขึ้นไลฟ์ TikTok อาจแสดงไลฟ์ของช่องอื่นแทน`, 'info');
 }
 
 export async function watchAll() {
@@ -202,8 +207,10 @@ export async function watchAll() {
 }
 
 /** Which message a live gets next (0-based), and in how many seconds (-1: not counting). */
-export function nextMessage(hub: ReplyHub, l?: ReplyHub['live'][number]) {
-  const n = hub.promoLines.length;
-  if (!n || !l) return null;
-  return { at: l.promoCount % n, text: hub.promoLines[l.promoCount % n], in: hub.promo.enabled ? l.promoNextIn : -1 };
+export function nextMessage(c: Channel) {
+  const { promo, promoLines } = c.say;
+  const n = promoLines.length;
+  if (!n || !c.hub) return null;
+  const at = c.hub.promoCount % n;
+  return { at, text: promoLines[at], in: promo.enabled ? c.hub.promoNextIn : -1 };
 }

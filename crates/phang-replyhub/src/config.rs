@@ -107,6 +107,33 @@ pub struct HubExtra {
     pub added_at: String,
 }
 
+/// What the shop says in the lives of one channel: the timed messages and the answers to words.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Say {
+    #[serde(default, deserialize_with = "lenient")]
+    pub promo: PromoCfg,
+    #[serde(default, deserialize_with = "lenient")]
+    pub script: String,
+    #[serde(default, deserialize_with = "lenient")]
+    pub mention: bool,
+    #[serde(rename = "noReplies", default, deserialize_with = "lenient")]
+    pub no_replies: bool,
+}
+
+impl Default for Say {
+    /// Says nothing.
+    fn default() -> Self {
+        let mut promo = PromoCfg::default();
+        promo.normalize();
+        Self {
+            promo,
+            script: String::new(),
+            mention: false,
+            no_replies: false,
+        }
+    }
+}
+
 /// `hubCfg`. Field names and order follow the Go JSON tags, so a saved setting reads the same in
 /// both engines.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,6 +183,15 @@ pub struct HubCfg {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub stars: Vec<String>,
+    /// Channel id → what is said there. A channel not in it still says what was set for every
+    /// channel together (`promo`, `script`, `mention`, `no_replies` above), as it was before each
+    /// channel had its own.
+    #[serde(
+        default,
+        deserialize_with = "lenient",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub own: BTreeMap<String, Say>,
 }
 
 impl Default for HubCfg {
@@ -175,6 +211,7 @@ impl Default for HubCfg {
             icons: BTreeMap::new(),
             order: Vec::new(),
             stars: Vec::new(),
+            own: BTreeMap::new(),
         };
         c.normalize();
         c
@@ -206,6 +243,9 @@ impl HubCfg {
     /// interval, and a gap inside 3..=120 s (else 6 s).
     pub fn normalize(&mut self) {
         self.promo.normalize();
+        for s in self.own.values_mut() {
+            s.promo.normalize();
+        }
         if self.gap_seconds < HUB_GAP_MIN || self.gap_seconds > HUB_GAP_MAX {
             self.gap_seconds = HUB_GAP_DEFAULT;
         }
@@ -214,6 +254,28 @@ impl HubCfg {
     /// `hubCfg.extra`: the outside channel with this id.
     pub fn extra(&self, id: &str) -> Option<&HubExtra> {
         self.extra.iter().find(|x| x.id == id)
+    }
+
+    /// What was set for every channel together.
+    fn shared(&self) -> Say {
+        Say {
+            promo: self.promo.clone(),
+            script: self.script.clone(),
+            mention: self.mention,
+            no_replies: self.no_replies,
+        }
+    }
+
+    /// What is said in the lives of this channel.
+    pub fn say(&self, id: &str) -> Say {
+        self.own.get(id).cloned().unwrap_or_else(|| self.shared())
+    }
+
+    /// A new channel says nothing until the seller decides so.
+    fn start_silent(&mut self, id: &str) {
+        if !self.promo.lines.is_empty() || !self.script.is_empty() {
+            self.own.insert(id.to_string(), Say::default());
+        }
     }
 
     /// Sorts channels as the seller sees them: stars first, then their order, then the rest.
@@ -268,6 +330,79 @@ pub struct HubPatch {
     pub order: Option<Vec<String>>,
     /// The whole list of channels with a star.
     pub stars: Option<Vec<String>>,
+    /// The channels that `promo`, `script`, `mention` and `noReplies` are for; absent = every
+    /// channel without its own.
+    #[serde(rename = "for")]
+    pub only: Option<Vec<String>>,
+}
+
+impl HubPatch {
+    /// Applies the parts about what is said. The first problem stops it.
+    fn change_replies(&self, c: &mut Say) -> Result<(), ApiError> {
+        if let Some(m) = self.mention {
+            c.mention = m;
+        }
+        if let Some(script) = &self.script {
+            if script.len() > HUB_SCRIPT_BYTES {
+                return Err(ApiError::bad("TOO_LONG", "สคริปยาวเกินไป"));
+            }
+            let (_, probs) = parse_reply_script(script);
+            if let Some(first) = probs.first() {
+                return Err(ApiError::bad(
+                    "SCRIPT_PROBLEMS",
+                    format!("สคริปบรรทัด {}: {}", first.line, first.message),
+                ));
+            }
+            c.script.clone_from(script);
+        }
+        Ok(())
+    }
+
+    fn change_promo(&self, c: &mut Say) -> Result<(), ApiError> {
+        if let Some(v) = self.no_replies {
+            c.no_replies = v;
+        }
+        if let Some(p) = &self.promo {
+            if let Some(lines) = &p.lines {
+                if lines.len() > HUB_SCRIPT_BYTES {
+                    return Err(ApiError::bad("TOO_LONG", "สคริปคอมเมนต์ยาวเกินไป"));
+                }
+                let (_, probs) = parse_promo_lines(lines);
+                if let Some(first) = probs.first() {
+                    return Err(ApiError::bad(
+                        "PROMO_PROBLEMS",
+                        format!("คอมเมนต์บรรทัด {}: {}", first.line, first.message),
+                    ));
+                }
+                c.promo.lines = lines.clone();
+            }
+            // Current behaviour kept from Go: a missing everyMax falls back to the stored one, which
+            // after normalize equals the stored everyMin, so raising only everyMin is refused.
+            let mn = p.every_min.unwrap_or(c.promo.every_min);
+            let mx = p.every_max.unwrap_or(c.promo.every_max);
+            if mn < PROMO_EVERY_MIN_FLOOR || mx > PROMO_EVERY_MAX_CEIL || mx < mn {
+                return Err(ApiError::bad(
+                    "INVALID_EVERY",
+                    format!(
+                        "ตั้งเวลาคอมเมนต์ได้ทุก {PROMO_EVERY_MIN_FLOOR}–{PROMO_EVERY_MAX_CEIL} วินาที (ค่าแรกต้องไม่มากกว่าค่าหลัง)"
+                    ),
+                ));
+            }
+            c.promo.every_min = mn;
+            c.promo.every_max = mx;
+            if let Some(m) = &p.mode {
+                c.promo.mode = m.clone();
+            }
+            if let Some(o) = &p.order {
+                c.promo.order = o.clone();
+            }
+            c.promo.normalize();
+            if let Some(e) = p.enabled {
+                c.promo.enabled = e;
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Reads the first JSON value of a request body like Go's `json.NewDecoder(r).Decode` (a body of
@@ -300,47 +435,19 @@ pub fn apply_patch(
     account_exists: impl Fn(&str) -> bool,
 ) -> Result<HubCfg, ApiError> {
     let mut c = current.clone();
-    if let Some(v) = patch.no_replies {
-        c.no_replies = v;
+    let mut says: Vec<(Option<&String>, Say)> = match &patch.only {
+        None => vec![(None, c.shared())],
+        Some(ids) => ids
+            .iter()
+            .filter(|id| c.extra(id).is_some() || account_exists(id))
+            .map(|id| (Some(id), c.say(id)))
+            .collect(),
+    };
+    if says.is_empty() {
+        return Err(ApiError::new(404, "NOT_FOUND", "ไม่พบช่องนี้"));
     }
-    if let Some(p) = &patch.promo {
-        if let Some(lines) = &p.lines {
-            if lines.len() > HUB_SCRIPT_BYTES {
-                return Err(ApiError::bad("TOO_LONG", "สคริปคอมเมนต์ยาวเกินไป"));
-            }
-            let (_, probs) = parse_promo_lines(lines);
-            if let Some(first) = probs.first() {
-                return Err(ApiError::bad(
-                    "PROMO_PROBLEMS",
-                    format!("คอมเมนต์บรรทัด {}: {}", first.line, first.message),
-                ));
-            }
-            c.promo.lines = lines.clone();
-        }
-        // Current behaviour kept from Go: a missing everyMax falls back to the stored one, which
-        // after normalize equals the stored everyMin, so raising only everyMin is refused.
-        let mn = p.every_min.unwrap_or(c.promo.every_min);
-        let mx = p.every_max.unwrap_or(c.promo.every_max);
-        if mn < PROMO_EVERY_MIN_FLOOR || mx > PROMO_EVERY_MAX_CEIL || mx < mn {
-            return Err(ApiError::bad(
-                "INVALID_EVERY",
-                format!(
-                    "ตั้งเวลาคอมเมนต์ได้ทุก {PROMO_EVERY_MIN_FLOOR}–{PROMO_EVERY_MAX_CEIL} วินาที (ค่าแรกต้องไม่มากกว่าค่าหลัง)"
-                ),
-            ));
-        }
-        c.promo.every_min = mn;
-        c.promo.every_max = mx;
-        if let Some(m) = &p.mode {
-            c.promo.mode = m.clone();
-        }
-        if let Some(o) = &p.order {
-            c.promo.order = o.clone();
-        }
-        c.promo.normalize();
-        if let Some(e) = p.enabled {
-            c.promo.enabled = e;
-        }
+    for (_, say) in &mut says {
+        patch.change_promo(say)?;
     }
     if let Some(id) = &patch.account_id {
         let id = id.trim();
@@ -417,21 +524,19 @@ pub fn apply_patch(
     if let Some(ids) = &patch.stars {
         c.stars = known_ids(&c, ids);
     }
-    if let Some(m) = patch.mention {
-        c.mention = m;
-    }
-    if let Some(script) = &patch.script {
-        if script.len() > HUB_SCRIPT_BYTES {
-            return Err(ApiError::bad("TOO_LONG", "สคริปยาวเกินไป"));
+    for (id, mut say) in says {
+        patch.change_replies(&mut say)?;
+        match id {
+            Some(id) => {
+                c.own.insert(id.clone(), say);
+            }
+            None => {
+                c.promo = say.promo;
+                c.script = say.script;
+                c.mention = say.mention;
+                c.no_replies = say.no_replies;
+            }
         }
-        let (_, probs) = parse_reply_script(script);
-        if let Some(first) = probs.first() {
-            return Err(ApiError::bad(
-                "SCRIPT_PROBLEMS",
-                format!("สคริปบรรทัด {}: {}", first.line, first.message),
-            ));
-        }
-        c.script = script.clone();
     }
     if let Some(e) = patch.enabled {
         c.enabled = e;
@@ -541,6 +646,7 @@ impl HubCfg {
         if !handle.is_empty() {
             self.handles.insert(id.to_string(), handle.to_string());
         }
+        self.start_silent(id);
         self.channels.push(id.to_string());
     }
 
@@ -560,6 +666,7 @@ impl HubCfg {
             handle: handle.to_string(),
             added_at: added_at.to_string(),
         });
+        self.start_silent(&id);
         self.channels.push(id.clone());
         id
     }
@@ -599,6 +706,9 @@ impl HubCfg {
             if let Some(icon) = self.icons.remove(id) {
                 self.icons.insert(fresh.clone(), icon);
             }
+            if let Some(say) = self.own.remove(id) {
+                self.own.insert(fresh.clone(), say);
+            }
             self.extra[at].id = fresh;
         }
         self.extra[at].name = name;
@@ -617,6 +727,7 @@ impl HubCfg {
             list.retain(|c| c != id);
         }
         self.icons.remove(id);
+        self.own.remove(id);
         Ok(())
     }
 }

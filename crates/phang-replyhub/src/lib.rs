@@ -16,8 +16,8 @@ pub mod text;
 
 pub use config::{
     AddChannelInput, AddChannelPlan, ApiError, EXT_PREFIX, HUB_EXTRA_MAX, HUB_GAP_DEFAULT,
-    HUB_GAP_MAX, HUB_GAP_MIN, HubCfg, HubExtra, HubPatch, PromoPatch, apply_patch, invalid_request,
-    is_ext_id, plan_add_channel,
+    HUB_GAP_MAX, HUB_GAP_MIN, HubCfg, HubExtra, HubPatch, PromoPatch, Say, apply_patch,
+    invalid_request, is_ext_id, plan_add_channel,
 };
 pub use promo::{
     FAKE_BUYER_PHRASES, PROMO_ACTIVE_WINDOW, PROMO_DEFAULT_MAX, PROMO_DEFAULT_MIN,

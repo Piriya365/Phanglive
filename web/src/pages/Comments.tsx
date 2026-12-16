@@ -1,22 +1,83 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, type HubProblem, type HubTestRow } from '../api';
-import { errMsg, nextMessage, useData } from '../data';
+import { api, type HubProblem, type HubTestRow, type Say } from '../api';
+import { errMsg, nextMessage, onlyHelper, useData, type Channel } from '../data';
 import { formatCountdown } from '../format';
-import { Badge, Icon, Notice, Pills, Switch, Tile, toast } from '../ui';
+import { Badge, Icon, Modal, Notice, Switch, Tile, toast } from '../ui';
 
-// What the shop says in its lives: messages sent on a timer, and answers to words customers type.
+// What the shop says in the lives of one channel: messages sent on a timer, and answers to words
+// customers type. Both are sections of the channel's setup.
 
-export function CommentsPage({ tab }: { tab: string }) {
-  const on = tab === 'replies' ? 'replies' : '';
+type What = 'timed' | 'answers';
+
+/** Saves what is said in this channel only. */
+function useSay(c: Channel) {
+  const { save } = useData();
+  return (patch: Record<string, unknown>, ok?: string) => save({ for: [c.id], ...patch }, ok);
+}
+
+/** Text typed but not saved, kept while other pages are looked at. */
+const drafts = new Map<string, string>();
+function useDraft(key: string): [string | undefined, (t: string | undefined) => void] {
+  const [, again] = useState(0);
+  return [drafts.get(key), (t) => { if (t === undefined) drafts.delete(key); else drafts.set(key, t); again((n) => n + 1); }];
+}
+
+export const every = (sec: number) => `${+(sec / 60).toFixed(1)} นาที`;
+/** One line about what is set, for the setup menu and for choosing a channel to copy. */
+export function saySummary(s: Say, what: What): string {
+  const n = what === 'timed' ? s.promoLines.length : s.lines.length;
+  if (!n) return what === 'timed' ? 'ยังไม่มีข้อความ' : 'ยังไม่มีคำตอบ';
+  const on = what === 'timed' ? s.promo.enabled : !s.noReplies;
+  return `${n} ${what === 'timed' ? 'ข้อความ' : 'เรื่อง'} · ${!on ? 'ปิดอยู่' : what === 'timed' ? `ทุก ${every(s.promo.everyMin)}` : 'ตอบอยู่'}`;
+}
+
+/** Brings another channel's messages here, or gives these to other channels. */
+function CopySay({ c, what, hidden }: { c: Channel; what: What; hidden?: boolean }) {
+  const { channels, save, busy } = useData();
+  const [open, setOpen] = useState<'' | 'to' | 'from'>('');
+  const [to, setTo] = useState<string[]>([]);
+  const d = useData();
+  const others = channels.filter((x) => x.id !== c.id && !onlyHelper(x, d));
+  const has = (s: Say) => (what === 'timed' ? s.promo.lines : s.script).trim() !== '';
+  const from = others.filter((x) => has(x.say));
+  const word = what === 'timed' ? 'ข้อความ' : 'คำตอบ';
+  const part = (s: Say) => what === 'timed'
+    ? { promo: { lines: s.promo.lines, enabled: s.promo.enabled, everyMin: s.promo.everyMin, everyMax: s.promo.everyMin } }
+    : { script: s.script, noReplies: s.noReplies, mention: s.mention };
+  const copy = async (s: Say, ids: string[], ok: string) => {
+    const before = channels.filter((x) => ids.includes(x.id)).map((x) => ({ id: x.id, say: x.say }));
+    if (!(await save({ for: ids, ...part(s) }))) return;
+    setOpen('');
+    toast(ok, 'ok', async () => { for (const b of before) await save({ for: [b.id], ...part(b.say) }); });
+  };
+  if (hidden || !(has(c.say) ? others.length : from.length)) return null;
   return (
-    <div className="page">
-      <header className="page-head">
-        <h1>{on ? 'คำตอบเมื่อลูกค้าถาม' : 'ข้อความที่ร้านจะพูดในไลฟ์'}</h1>
-        <Pills label="แบบข้อความ" items={[{ key: '', label: 'ส่งตามเวลา' }, { key: 'replies', label: 'ตอบตามคำ' }]} value={on} href={(k) => `#/comments${k ? '/' + k : ''}`} />
-      </header>
-      <div hidden={on !== ''}><Timed /></div>
-      <div hidden={on !== 'replies'}><Replies /></div>
-    </div>
+    <>
+      {has(c.say) ? <button className="btn" onClick={() => { setTo([]); setOpen('to'); }}>ใช้{word}ชุดนี้กับช่องอื่น</button>
+        : <button className="btn" onClick={() => setOpen('from')}>คัดลอก{word}จากช่องอื่น</button>}
+      {open === 'from' ? (
+        <Modal title={`คัดลอก${word}จากช่องไหน`} onClose={() => setOpen('')}>
+          <div className="copy-list">
+            {from.map((x) => <button key={x.id} disabled={busy} onClick={() => copy(x.say, [c.id], `คัดลอกจาก ${x.name} แล้ว`)}><Tile name={x.name} icon={x.icon} photo={x.photo} size={36} /><span><b className="truncate">{x.name}</b><small>{saySummary(x.say, what)}</small></span></button>)}
+          </div>
+        </Modal>
+      ) : null}
+      {open === 'to' ? (
+        <Modal title={`ใช้${word}ชุดนี้กับช่องไหนบ้าง`} onClose={() => setOpen('')}>
+          <div className="copy-list">
+            {others.map((x) => (
+              <label key={x.id}><input type="checkbox" checked={to.includes(x.id)} onChange={(e) => setTo(e.target.checked ? [...to, x.id] : to.filter((y) => y !== x.id))} /><Tile name={x.name} icon={x.icon} photo={x.photo} size={36} />
+                <span><b className="truncate">{x.name}</b><small>{saySummary(x.say, what)}{has(x.say) ? ' · จะถูกแทนที่' : ''}</small></span></label>
+            ))}
+          </div>
+          <p className="muted small">{what === 'timed' ? 'รวมเวลาที่ตั้งไว้ และสวิตช์เปิดปิด' : 'รวมสวิตช์เปิดปิด'} หลังจากนี้แต่ละช่องแก้แยกกันได้</p>
+          <div className="row end gap">
+            <button className="btn ghost" onClick={() => setOpen('')}>ยกเลิก</button>
+            <button className="btn primary" disabled={busy || !to.length} onClick={() => copy(c.say, to, `ใช้${word}ชุดนี้กับอีก ${to.length} ช่องแล้ว`)}>คัดลอก{to.length ? ` ${to.length} ช่อง` : ''}</button>
+          </div>
+        </Modal>
+      ) : null}
+    </>
   );
 }
 
@@ -26,13 +87,16 @@ export function CommentsPage({ tab }: { tab: string }) {
 const split = (text: string) => text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
 const isNote = (l: string) => l.startsWith('#');
 
-function Timed() {
-  const { hub, channels, save, busy } = useData();
+export function Timed({ c }: { c: Channel }) {
+  const { hub, busy } = useData();
+  const save = useSay(c);
+  const promo = c.say.promo;
   // What was just changed, until the engine has it.
   const [ahead, setAhead] = useState<string[] | null>(null);
-  const lines = ahead ?? split(hub.promo.lines);
+  const lines = ahead ?? split(promo.lines);
   const [edit, setEdit] = useState<{ at: number; text: string; error?: string } | null>(null);
-  const [fresh, setFresh] = useState('');
+  const [typed, setFresh] = useDraft(`new:${c.id}`);
+  const fresh = typed ?? '';
   const [freshError, setFreshError] = useState('');
   const [sending, setSending] = useState(false);
   const drag = useDrag(lines.length, (from, to) => move(from, to));
@@ -79,28 +143,17 @@ function Timed() {
     const bad = await put([...lines, ...typed], lines.length);
     setFreshError(bad);
     if (bad) return;
-    setFresh('');
+    setFresh(undefined);
     if (typed.length > 1) toast(`เพิ่ม ${typed.length} ข้อความแล้ว`);
   };
 
-  // Which lives get which message next (each live keeps its own place in the list).
-  const joined = channels.filter((c) => c.joined);
-  const lives = joined.filter((c) => c.live && c.hub);
-  const nexts = lives.map((c) => ({ c, n: nextMessage(hub, c.hub)! })).filter((x) => x.n);
-  const same = new Set(nexts.map((x) => x.n.at)).size === 1;
-  const soon = (msg: number) => {
-    const here = nexts.filter((x) => x.n.at === msg).sort((a, b) => a.n.in - b.n.in);
-    if (!here.length) return '';
-    const t = here[0].n.in >= 0 ? ` ${formatCountdown(here[0].n.in)}` : '';
-    return same ? `ถัดไป${t}` : `ถัดไป ${here.map((x) => x.c.name).join(', ')}${t}`;
-  };
+  const next = c.live ? nextMessage(c) : null;
 
   const sendNow = async () => {
     setSending(true);
     try {
-      const r = await api.promoNow();
-      const more = r.waiting ? ` อีก ${r.waiting} ช่องยังมีข้อความรอส่งอยู่` : '';
-      toast(r.sent ? `ส่งข้อความใน ${r.sent} ช่องแล้ว${more}` : 'ทุกช่องยังมีข้อความรอส่งอยู่ รอสักครู่แล้วกดใหม่', r.sent ? 'ok' : 'info');
+      const r = await api.promoNow(c.id);
+      toast(r.sent ? 'ส่งข้อความแล้ว' : 'ยังมีข้อความรอส่งอยู่ รอสักครู่แล้วกดใหม่', r.sent ? 'ok' : 'info');
     } catch (e) {
       toast(errMsg(e), 'error');
     } finally {
@@ -115,7 +168,7 @@ function Timed() {
         {lines.map((l, i) => {
           const note = isNote(l);
           const no = note ? 0 : ++n;
-          const when = note ? '' : soon(no - 1);
+          const when = !note && next?.at === no - 1 ? `ถัดไป${next.in >= 0 ? ` ${formatCountdown(next.in)}` : ''}` : '';
           const editing = edit?.at === i;
           return (
             <div key={`${i}:${l}`} {...drag.row(i)}>
@@ -146,29 +199,22 @@ function Timed() {
           <span>พูดในนามร้านเท่านั้น ข้อความที่แกล้งเป็นลูกค้าจะไม่ถูกส่ง</span>
           {!lines.length ? <button className="link" disabled={busy} onClick={() => put(split(hub.promoSample))}>ใส่ข้อความตัวอย่าง</button> : null}
         </div>
+        <div className="row gap wrap" style={{ marginTop: 14 }}><CopySay c={c} what="timed" /></div>
         {lines.length ? null : <p className="muted small">ข้อความส่งตามลำดับจากบนลงล่าง แล้ววนใหม่ เช่น ทักทาย แจ้งโปร ชวนกดติดตาม</p>}
       </div>
 
       <section className="card" style={{ padding: 24 }}>
         <label className="switch-line" style={{ marginBottom: 20 }}>
           <b style={{ fontSize: 17 }}>ส่งเองตามเวลา</b>
-          <Switch on={hub.promo.enabled} label="ส่งเองตามเวลา" disabled={busy} onChange={(v) => save({ promo: { enabled: v } }, v ? 'เปิดส่งตามเวลาแล้ว' : 'ปิดส่งตามเวลาแล้ว')} />
+          <Switch on={promo.enabled} label="ส่งเองตามเวลา" disabled={busy} onChange={(v) => save({ promo: { enabled: v } }, v ? 'เปิดส่งตามเวลาแล้ว' : 'ปิดส่งตามเวลาแล้ว')} />
         </label>
         <span className="muted">ส่งทุก</span>
-        <Stepper />
-        <span className="muted">ส่งในช่องที่ผู้ช่วยเข้าไลฟ์อยู่</span>
-        <div className="who-gets">
-          {joined.map((c) => (
-            <div key={c.id}><Tile name={c.name} icon={c.icon} photo={c.photo} size={36} /><span className="truncate">{c.name}</span>
-              <span style={c.live ? { color: 'var(--primary-strong)' } : undefined} className={c.live ? '' : 'muted'}>{c.live ? 'ไลฟ์อยู่' : 'รอขึ้นไลฟ์'}</span></div>
-          ))}
-          {!joined.length ? <div className="muted">ยังไม่มีช่องที่ให้ผู้ช่วยเข้าไลฟ์ <a href="#/">เลือกช่อง</a></div> : null}
-        </div>
-        {!hub.enabled ? <Notice>ผู้ช่วยปิดอยู่ เปิดสวิตช์ “ผู้ช่วย” มุมขวาบนก่อน จึงจะส่งข้อความได้</Notice> : null}
-        <button className="btn primary full" disabled={sending || !lives.length || !hub.promoLines.length || !hub.enabled} onClick={sendNow}>
-          {Icon.send} {sending ? 'กำลังส่ง…' : same && nexts.length ? `ส่งข้อความที่ ${nexts[0].n.at + 1} ตอนนี้` : 'ส่งข้อความถัดไปตอนนี้'}
-        </button>
-        <p className="muted" style={{ textAlign: 'center', margin: '10px 0 0' }}>{lives.length ? `ส่งใน ${lives.length} ช่องที่ไลฟ์อยู่` : 'ส่งได้เมื่อมีช่องไลฟ์อยู่'}</p>
+        <Stepper c={c} />
+        {!c.joined ? <Notice>เปิด “เข้าไลฟ์เองเมื่อช่องขึ้น” ด้านบนก่อน จึงจะส่งข้อความได้</Notice>
+          : !hub.enabled ? <Notice>ผู้ช่วยปิดอยู่ เปิดสวิตช์ “ผู้ช่วย” มุมขวาบนก่อน จึงจะส่งข้อความได้</Notice> : null}
+        {next && hub.enabled
+          ? <button className="btn primary full" disabled={sending} onClick={sendNow}>{Icon.send} {sending ? 'กำลังส่ง…' : `ส่งข้อความที่ ${next.at + 1} ตอนนี้`}</button>
+          : <p className="muted" style={{ margin: 0 }}>เริ่มส่งเมื่อ {c.name} ขึ้นไลฟ์ เรียงจากบนลงล่างแล้ววนใหม่</p>}
       </section>
     </div>
   );
@@ -243,9 +289,10 @@ function useDrag(count: number, onMove: (from: number, to: number) => void) {
 
 const STEPS = [0.5, 1, 1.5, 2, 3, 4, 5, 7, 10, 15, 20, 30, 45, 60];
 
-function Stepper() {
-  const { hub, busy, save } = useData();
-  const now = +(hub.promo.everyMin / 60).toFixed(1);
+function Stepper({ c }: { c: Channel }) {
+  const { hub, busy } = useData();
+  const save = useSay(c);
+  const now = +(c.say.promo.everyMin / 60).toFixed(1);
   const [lo, hi] = [hub.promoMinFloor / 60, hub.promoMaxCeil / 60];
   const [text, setText] = useState(String(now));
   useEffect(() => setText(String(now)), [now]);
@@ -254,7 +301,7 @@ function Stepper() {
     if (!Number.isFinite(sec) || sec < hub.promoMinFloor || sec > hub.promoMaxCeil) {
       toast(`ตั้งได้ตั้งแต่ทุก ${lo} ถึง ${hi} นาที`, 'error');
       setText(String(now));
-    } else if (sec !== hub.promo.everyMin) await save({ promo: { everyMin: sec, everyMax: sec } }, `จะส่งทุก ${m} นาที`);
+    } else if (sec !== c.say.promo.everyMin) await save({ promo: { everyMin: sec, everyMax: sec } }, `จะส่งทุก ${m} นาที`);
   };
   const down = STEPS.filter((s) => s < now && s >= lo).at(-1);
   const up = STEPS.find((s) => s > now && s <= hi);
@@ -271,12 +318,14 @@ function Stepper() {
 
 const SAMPLE_COMMENTS = ['ราคาเท่าไหร่คะ', 'สั่งยังไงคะ', 'มีเก็บปลายทางไหม', 'สวัสดีค่ะ', 'สวยมากเลย'].join('\n');
 
-function Replies() {
-  const { hub, busy, save } = useData();
-  const [typed, setTyped] = useState<string | null>(null);
+export function Answers({ c }: { c: Channel }) {
+  const { hub, busy } = useData();
+  const save = useSay(c);
+  const say = c.say;
+  const [typed, setTyped] = useDraft(`answers:${c.id}`);
   const file = useRef<HTMLInputElement>(null);
-  const script = typed ?? hub.script;
-  const dirty = script !== hub.script;
+  const script = typed ?? say.script;
+  const dirty = script !== say.script;
   return (
     <div className="say-grid">
       <section className="card">
@@ -285,12 +334,13 @@ function Replies() {
           ใส่ <span className="mono">{'{name}'}</span> แทนชื่อลูกค้า · บรรทัดที่ขึ้นต้นด้วย # คือหมายเหตุ · วางจาก Google Sheets 2 คอลัมน์ได้
         </p>
         <textarea className="mono hub-script" rows={16} aria-label="คำและคำตอบ" value={script} onChange={(e) => setTyped(e.target.value)} placeholder={'ราคา, เท่าไหร่ = ราคาอยู่ในตะกร้าค่ะ | กดตะกร้าดูราคาได้เลยค่ะ'} />
-        {dirty ? <ScriptCheck script={script} /> : hub.problems.length ? <Problems list={hub.problems} /> : null}
+        {dirty ? <ScriptCheck script={script} /> : say.problems.length ? <Problems list={say.problems} /> : null}
         <div className="row gap wrap" style={{ marginTop: 12 }}>
-          <button className="btn primary" disabled={busy || !dirty} onClick={async () => { if (await save({ script }, 'บันทึกคำตอบแล้ว')) setTyped(null); }}>บันทึก</button>
-          {dirty ? <button className="btn ghost" onClick={() => setTyped(null)}>ยกเลิกที่แก้</button> : null}
+          <button className="btn primary" disabled={busy || !dirty} onClick={async () => { if (await save({ script }, 'บันทึกคำตอบแล้ว')) setTyped(undefined); }}>บันทึก</button>
+          {dirty ? <button className="btn ghost" onClick={() => setTyped(undefined)}>ยกเลิกที่แก้</button> : null}
           <button className="btn" disabled={busy} onClick={() => file.current?.click()}>เปิดไฟล์ .txt / .csv</button>
           {!script.trim() ? <button className="btn" onClick={() => setTyped(hub.sample)}>ใส่ตัวอย่าง</button> : null}
+          <CopySay c={c} what="answers" hidden={dirty} />
           <input ref={file} type="file" accept=".txt,.csv,.tsv,text/plain" hidden onChange={async (e) => {
             const f = e.target.files?.[0];
             e.target.value = '';
@@ -303,10 +353,10 @@ function Replies() {
       </section>
       <div className="col gap">
         <section className="card col" style={{ gap: 18 }}>
-          <label className="switch-line"><span><b>ตอบเองเมื่อคำตรง</b><span className="muted small block">{hub.noReplies ? 'ปิดอยู่' : `ใช้อยู่ ${hub.lines.length} เรื่อง`}</span></span><Switch on={!hub.noReplies} label="ตอบเองเมื่อคำตรง" disabled={busy} onChange={(v) => save({ noReplies: !v }, v ? 'เปิดตอบตามคำแล้ว' : 'ปิดตอบตามคำแล้ว')} /></label>
-          <label className="switch-line"><span><b>ใส่ @ชื่อลูกค้านำหน้า</b><span className="muted small block">ใช้กับคำตอบที่ไม่ได้ใส่ {'{name}'} เอง</span></span><Switch on={hub.mention} label="ใส่ @ชื่อลูกค้านำหน้า" disabled={busy} onChange={(v) => save({ mention: v })} /></label>
+          <label className="switch-line"><span><b>ตอบเองเมื่อคำตรง</b><span className="muted small block">{say.noReplies ? 'ปิดอยู่' : `ใช้อยู่ ${say.lines.length} เรื่อง`}</span></span><Switch on={!say.noReplies} label="ตอบเองเมื่อคำตรง" disabled={busy} onChange={(v) => save({ noReplies: !v }, v ? 'เปิดตอบตามคำแล้ว' : 'ปิดตอบตามคำแล้ว')} /></label>
+          <label className="switch-line"><span><b>ใส่ @ชื่อลูกค้านำหน้า</b><span className="muted small block">ใช้กับคำตอบที่ไม่ได้ใส่ {'{name}'} เอง</span></span><Switch on={say.mention} label="ใส่ @ชื่อลูกค้านำหน้า" disabled={busy} onChange={(v) => save({ mention: v })} /></label>
         </section>
-        <TestBox script={script} dirty={dirty} />
+        <TestBox c={c} script={script} dirty={dirty} />
       </div>
     </div>
   );
@@ -350,20 +400,20 @@ function Problems({ list }: { list: HubProblem[] }) {
 function ScriptCheck({ script }: { script: string }) {
   const [r, setR] = useState<{ problems: HubProblem[]; lineCount: number } | null>(null);
   useEffect(() => {
-    const t = setTimeout(() => { api.testReplyHub('', script).then(setR).catch(() => { /* checked again on save */ }); }, 400);
+    const t = setTimeout(() => { api.testReplyHub('', '', script).then(setR).catch(() => { /* checked again on save */ }); }, 400);
     return () => clearTimeout(t);
   }, [script]);
   if (!r) return null;
   return r.problems.length ? <Problems list={r.problems} /> : <p className="small"><Badge tone="ok">ใช้ได้ {r.lineCount} เรื่อง</Badge> <span className="muted">ยังไม่ได้บันทึก</span></p>;
 }
 
-function TestBox({ script, dirty }: { script: string; dirty: boolean }) {
+function TestBox({ c, script, dirty }: { c: Channel; script: string; dirty: boolean }) {
   const { hub } = useData();
   const [comments, setComments] = useState(SAMPLE_COMMENTS);
   const [name, setName] = useState('น้องนก');
   const [rows, setRows] = useState<HubTestRow[] | null>(null);
   const run = async () => {
-    try { setRows((await api.testReplyHub(comments, dirty ? script : undefined, name)).results); } catch (e) { toast(errMsg(e), 'error'); }
+    try { setRows((await api.testReplyHub(c.id, comments, dirty ? script : undefined, name)).results); } catch (e) { toast(errMsg(e), 'error'); }
   };
   return (
     <section className="card">

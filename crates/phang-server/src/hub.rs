@@ -9,7 +9,7 @@ use phang_replyhub::config::{HUB_GAP_MAX, HUB_GAP_MIN};
 use phang_replyhub::promo::{PROMO_EVERY_MAX_CEIL, PROMO_EVERY_MIN_FLOOR};
 use phang_replyhub::{
     AddChannelInput, AddChannelPlan, ApiError, HubCfg, HubLine, HubPatch, RoomState,
-    SAMPLE_PROMO_LINES, SAMPLE_REPLY_SCRIPT, apply_patch, is_ext_id, parse_promo_lines,
+    SAMPLE_PROMO_LINES, SAMPLE_REPLY_SCRIPT, Say, apply_patch, is_ext_id, parse_promo_lines,
     parse_reply_script, plan_add_channel, promo_next_in, promo_now, promo_now_response, promo_tick,
     test_script,
 };
@@ -56,6 +56,7 @@ fn decode_patch(v: &J) -> Option<HubPatch> {
         "icons",
         "order",
         "stars",
+        "for",
     ];
     for (i, val) in Fields::of(v, &names, &mut err).items {
         match i {
@@ -70,6 +71,7 @@ fn decode_patch(v: &J) -> Option<HubPatch> {
             9 => set_opt_map(val, &mut p.icons, &mut err),
             10 => gojson::set_opt_vec_str(val, &mut p.order, &mut err),
             11 => gojson::set_opt_vec_str(val, &mut p.stars, &mut err),
+            12 => gojson::set_opt_vec_str(val, &mut p.only, &mut err),
             _ => match val {
                 J::Null => p.promo = None,
                 J::Obj(_) => {
@@ -94,6 +96,22 @@ fn decode_patch(v: &J) -> Option<HubPatch> {
     (!err).then_some(p)
 }
 
+/// What is said in a channel, with the usable lines and what is wrong with the others.
+fn say_view(say: &Say) -> J {
+    let (lines, probs) = parse_reply_script(&say.script);
+    let (promo_lines, promo_probs) = parse_promo_lines(&say.promo.lines);
+    J::map([
+        ("promo", from_serde(&say.promo)),
+        ("promoLines", J::strs(promo_lines)),
+        ("promoProblems", from_serde(&promo_probs)),
+        ("script", J::str(&say.script)),
+        ("lines", from_serde(&lines)),
+        ("problems", from_serde(&probs)),
+        ("mention", J::Bool(say.mention)),
+        ("noReplies", J::Bool(say.no_replies)),
+    ])
+}
+
 impl App {
     /// Go `hubConfig()`.
     pub fn hub_config(&self) -> HubCfg {
@@ -101,15 +119,14 @@ impl App {
         HubCfg::from_stored(Some(&js))
     }
 
-    /// Go `hubScript()`: the parsed script, cached by its text.
-    pub fn hub_script(&self) -> Vec<HubLine> {
-        let c = self.hub_config();
+    /// A channel's parsed answers, kept until their text changes.
+    pub fn hub_script(&self, channel: &str, script: &str) -> Vec<HubLine> {
         let mut cache = lock(&self.hub_cache);
-        match cache.as_ref() {
-            Some((text, lines)) if *text == c.script => lines.clone(),
+        match cache.get(channel) {
+            Some((text, lines)) if text == script => lines.clone(),
             _ => {
-                let (lines, _) = parse_reply_script(&c.script);
-                *cache = Some((c.script.clone(), lines.clone()));
+                let (lines, _) = parse_reply_script(script);
+                cache.insert(channel.to_string(), (script.to_string(), lines.clone()));
                 lines
             }
         }
@@ -179,8 +196,6 @@ impl App {
     /// Go `hubView()`.
     pub fn hub_view(&self) -> J {
         let c = self.hub_config();
-        let (lines, probs) = parse_reply_script(&c.script);
-        let (promo_lines, promo_probs) = parse_promo_lines(&c.promo.lines);
         let mut hub_acct = J::Null;
         if !c.account_id.is_empty()
             && let Some(a) = self.load_account(&c.account_id)
@@ -262,22 +277,34 @@ impl App {
                 ]));
             }
         }
+        // Every channel of the seller: what is said there, and its @name for watching it.
+        let mut says = Vec::new();
+        let mut known = Vec::new();
+        let accounts = self.account_ids();
+        for id in accounts.iter().chain(c.extra.iter().map(|x| &x.id)) {
+            says.push((id.clone(), say_view(&c.say(id))));
+            let (name, mut handle) = match (c.extra(id), self.load_account(id)) {
+                (Some(x), _) => (x.name.clone(), x.handle.clone()),
+                (_, Some(a)) => (a.display_name(), a.handle.clone()),
+                _ => continue,
+            };
+            if handle.is_empty() {
+                handle = c.handles.get(id).cloned().unwrap_or_default();
+            }
+            if !handle.is_empty() {
+                known.push(J::map([("name", J::str(name)), ("handle", J::str(handle))]));
+            }
+        }
         J::map([
             ("monitor", J::Arr(monitor)),
+            ("known", J::Arr(known)),
+            ("says", J::map(says)),
             ("enabled", J::Bool(c.enabled)),
             ("accountId", J::str(&c.account_id)),
             ("account", hub_acct),
             ("channels", J::strs(c.channels.clone())),
             ("gapSeconds", J::int(c.gap_seconds)),
-            ("mention", J::Bool(c.mention)),
-            ("script", J::str(&c.script)),
-            ("lines", from_serde(&lines)),
-            ("problems", from_serde(&probs)),
-            ("promo", from_serde(&c.promo)),
-            ("promoLines", J::strs(promo_lines)),
-            ("promoProblems", from_serde(&promo_probs)),
             ("promoSample", J::str(SAMPLE_PROMO_LINES)),
-            ("noReplies", J::Bool(c.no_replies)),
             ("promoMinFloor", J::int(PROMO_EVERY_MIN_FLOOR)),
             ("promoMaxCeil", J::int(PROMO_EVERY_MAX_CEIL)),
             ("sample", J::str(SAMPLE_REPLY_SCRIPT)),
@@ -296,6 +323,13 @@ impl App {
             ("gapMin", J::int(HUB_GAP_MIN)),
             ("gapMax", J::int(HUB_GAP_MAX)),
         ])
+    }
+
+    fn account_ids(&self) -> Vec<String> {
+        let conn = self.conn();
+        conn.prepare("SELECT id FROM accounts ORDER BY created_at")
+            .and_then(|mut q| q.query_map([], |r| r.get(0))?.collect())
+            .unwrap_or_default()
     }
 
     pub fn h_get_hub(&self) -> Resp {
@@ -408,27 +442,29 @@ impl App {
         let mut err = false;
         let (mut script, mut comments, mut name, mut promo) =
             (None, String::new(), String::new(), None);
-        let names = ["script", "comments", "name", "promoLines"];
+        let mut channel = String::new();
+        let names = ["script", "comments", "name", "promoLines", "channel"];
         for (i, val) in Fields::of(&v, &names, &mut err).items {
             match i {
                 0 => gojson::set_opt_str(val, &mut script, &mut err),
                 1 => gojson::set_str(val, &mut comments, &mut err),
                 2 => gojson::set_str(val, &mut name, &mut err),
-                _ => gojson::set_opt_str(val, &mut promo, &mut err),
+                3 => gojson::set_opt_str(val, &mut promo, &mut err),
+                _ => gojson::set_str(val, &mut channel, &mut err),
             }
         }
         if err {
             return resp::invalid_request();
         }
-        let c = self.hub_config();
-        let script = script.unwrap_or(c.script.clone());
+        let say = self.hub_config().say(&channel);
+        let script = script.unwrap_or(say.script);
         let res = {
             let mut rng = lock(&self.rng);
             test_script(
                 &script,
                 &comments,
                 &name,
-                c.mention,
+                say.mention,
                 promo.as_deref(),
                 &mut rng,
             )
@@ -475,8 +511,19 @@ impl App {
         }
     }
 
-    pub fn h_promo_now(&self) -> Resp {
-        let (cfg, rooms) = self.covered_rooms();
+    /// Body `{"channel": id}` = only in that channel's live.
+    pub fn h_promo_now(&self, r: &Req) -> Resp {
+        let (cfg, mut rooms) = self.covered_rooms();
+        if let Ok(v) = r.json() {
+            let (mut channel, mut err) = (String::new(), false);
+            for (_, val) in Fields::of(&v, &["channel"], &mut err).items {
+                gojson::set_str(val, &mut channel, &mut err);
+            }
+            if err {
+                return resp::invalid_request();
+            }
+            rooms.retain(|rm| channel.is_empty() || rm.lock().hub.account_id == channel);
+        }
         let mut guards: Vec<_> = rooms.iter().map(|r| r.lock()).collect();
         let res = promo_now(&cfg, guards.iter_mut().map(|g| &mut g.hub), Instant::now());
         if let Ok(o) = &res {

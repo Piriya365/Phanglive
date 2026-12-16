@@ -164,33 +164,34 @@ pub struct PromoTickReport {
 ///
 /// `rooms` must be the rooms the shared account covers (Go `hubFor(rm.AccountID)` on: hub
 /// enabled, hub account set and signed in to TikTok, channel chosen) — see [`HubCfg::covers`].
-/// Nothing happens (not even timer resets) while the hub or the announcements are off or there
-/// are no usable lines, like Go.
+/// Each live gets the lines and the interval of its own channel. Nothing happens in a live (not even
+/// a timer reset) while the hub or the channel's announcements are off or it has no usable lines.
 pub fn promo_tick<'a>(
     cfg: &HubCfg,
     rooms: impl IntoIterator<Item = &'a mut RoomState>,
     now: Instant,
 ) -> PromoTickReport {
     let mut rep = PromoTickReport::default();
-    if !cfg.enabled || !cfg.promo.enabled {
-        return rep;
-    }
-    let (lines, _) = parse_promo_lines(&cfg.promo.lines);
-    if lines.is_empty() {
+    if !cfg.enabled {
         return rep;
     }
     for (i, rm) in rooms.into_iter().enumerate() {
+        let promo = cfg.say(&rm.account_id).promo;
+        let (lines, _) = parse_promo_lines(&promo.lines);
+        if !promo.enabled || lines.is_empty() {
+            continue;
+        }
         let own = cfg.account_id == rm.account_id;
         if !rm.promo_on_air(own, now) {
             continue;
         }
         match rm.promo_next {
             None => {
-                rm.promo_next = Some(now + promo_delay(&cfg.promo));
+                rm.promo_next = Some(now + promo_delay(&promo));
                 rep.started.push(i);
             }
             Some(next) if now >= next && !rm.has_pending_promo() => {
-                rm.post_next_promo(&lines, &cfg.promo, now);
+                rm.post_next_promo(&lines, &promo, now);
                 rep.posted.push(i);
             }
             Some(_) => {}
@@ -214,7 +215,7 @@ pub struct PromoNowOutcome {
 /// `promoNow` error: hub switched off (exact Thai text of promo.go).
 pub const PROMO_NOW_NOT_ENABLED: &str = "เปิดสวิตช์ “ผู้ช่วย” มุมขวาบนก่อน ผู้ช่วยจึงจะเข้าห้องไลฟ์ได้";
 /// `promoNow` error: no usable announcement lines.
-pub const PROMO_NOW_NO_SCRIPT: &str = "ยังไม่มีข้อความให้ส่ง เพิ่มข้อความในหน้า “คอมเมนต์” ก่อน";
+pub const PROMO_NOW_NO_SCRIPT: &str = "ยังไม่มีข้อความให้ส่ง เพิ่มข้อความใน “ตั้งค่าช่อง” ก่อน";
 /// `hPromoNow` when nothing was sent and nothing was waiting.
 pub const PROMO_NOW_NO_LIVE: &str = "ยังไม่มีช่องที่เลือกไว้กำลังไลฟ์ (หรือบัญชีคอมเมนต์ยังเข้าห้องไม่ได้)";
 
@@ -230,12 +231,15 @@ pub fn promo_now<'a>(
     if !cfg.enabled {
         return Err(PROMO_NOW_NOT_ENABLED);
     }
-    let (lines, _) = parse_promo_lines(&cfg.promo.lines);
-    if lines.is_empty() {
-        return Err(PROMO_NOW_NO_SCRIPT);
-    }
     let mut out = PromoNowOutcome::default();
+    let mut silent = false;
     for (i, rm) in rooms.into_iter().enumerate() {
+        let promo = cfg.say(&rm.account_id).promo;
+        let (lines, _) = parse_promo_lines(&promo.lines);
+        if lines.is_empty() {
+            silent = true;
+            continue;
+        }
         let own = cfg.account_id == rm.account_id;
         if !rm.promo_on_air(own, now) {
             continue;
@@ -243,10 +247,13 @@ pub fn promo_now<'a>(
         if rm.has_pending_promo() {
             out.waiting += 1;
         } else {
-            rm.post_next_promo(&lines, &cfg.promo, now);
+            rm.post_next_promo(&lines, &promo, now);
             out.sent += 1;
             out.posted.push(i);
         }
+    }
+    if silent && out.sent == 0 && out.waiting == 0 {
+        return Err(PROMO_NOW_NO_SCRIPT);
     }
     Ok(out)
 }

@@ -1,14 +1,15 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, desktop, type RoomState } from '../api';
-import { errMsg, missing, nextMessage, useData, watch, type Channel } from '../data';
+import { errMsg, missing, nextMessage, useData, type Channel, type Data } from '../data';
 import { formatCountdown, secondsUntil } from '../format';
 import { Empty, Face, Icon, Notice, Pills, Switch, Tile, toast, useNow, usePoll } from '../ui';
 import { LiveTools } from './AccountExtras';
 import { SECTIONS } from './AppLive';
 import { ChannelBasics } from './ChannelForms';
-import { ChannelStar, LivePill, StartButton, StopButton, trouble } from './Channels';
+import { ChannelStar, LivePill, StartButton, StopButton, WatchButton, trouble } from './Channels';
+import { Answers, Timed, saySummary } from './Comments';
 import { SessionTable, StageLog } from './History';
-import { HostLives, Lanes, minutes, namesOf, onCamera, usePhotos } from './Hosts';
+import { HostLives, Lanes, PeopleSetup, Today, minutes, namesOf, onCamera, usePhotos } from './Hosts';
 
 export function ChannelPage({ id, tab, section }: { id: string; tab: string; section: string }) {
   const d = useData();
@@ -24,6 +25,7 @@ export function ChannelPage({ id, tab, section }: { id: string; tab: string; sec
         <div className="who"><div className="named"><h1 className="truncate">{c.name}</h1><ChannelStar c={c} /></div><div className="muted">{c.handle ? '@' + c.handle : <a href={`#/channel/${id}/setup`}>ใส่ชื่อ @ ของช่อง</a>}</div></div>
         <LivePill c={c} />
         <div className="right">
+          {!c.live ? <WatchButton c={c} /> : null}
           {c.account?.live ? <StopButton c={c} /> : c.account && !todo.length ? <StartButton c={c} /> : null}
           <Pills label="ส่วนของช่อง" value={on} href={(k) => `#/channel/${id}${k ? '/' + k : ''}`}
             items={[{ key: '', label: 'ตอนนี้' }, { key: 'past', label: 'ไลฟ์ที่ผ่านมา' }, { key: 'setup', label: 'ตั้งค่าช่อง' }]} />
@@ -46,13 +48,14 @@ function Live({ c, sessionId }: { c: Channel; sessionId: string }) {
       <div className="now-grid">
         <div className="col">
           <Shot sessionId={sessionId} />
-          {hub.monitor.some((m) => m.id === c.id) ? <button className="btn fill" onClick={() => watch(c.handle)}>{Icon.play} ดูจอสดพร้อมเสียง</button> : null}
+          <WatchButton c={c} />
         </div>
         <div className="col">
           {c.account?.live ? <Clip c={c} /> : null}
           {c.host ? <People c={c} /> : hosts && c.handle && hosts.isOn(c.handle) && c.joined ? <section className="card muted">กำลังรอภาพแรกจากวิดีโอสด เพื่อดูว่าใครอยู่หน้ากล้อง</section> : null}
           {c.hub ? <Next c={c} /> : null}
-          <Switches c={c} sessionId={sessionId} />
+          <SetupList c={c} />
+          <Files c={c} sessionId={sessionId} />
           {c.account && room ? <LiveTools a={c.account} room={room} /> : null}
         </div>
         <div className="chat-col"><Chat room={room} canReply={!!c.account} name={c.name} /></div>
@@ -96,16 +99,15 @@ function People({ c }: { c: Channel }) {
 }
 
 function Next({ c }: { c: Channel }) {
-  const { hub } = useData();
   const [busy, setBusy] = useState(false);
-  const n = nextMessage(hub, c.hub);
-  const others = useData().channels.filter((x) => x.hub && x.id !== c.id).length;
-  if (!n) return <section className="card row between gap wrap"><span className="muted">ยังไม่มีข้อความที่ร้านจะส่งในไลฟ์</span><a className="btn" href="#/comments">{Icon.plus} เพิ่มข้อความ</a></section>;
+  const n = nextMessage(c);
+  const edit = `#/channel/${c.id}/setup/messages`;
+  if (!n) return <section className="card row between gap wrap"><span className="muted">ยังไม่มีข้อความที่ร้านจะส่งในไลฟ์</span><a className="btn" href={edit}>{Icon.plus} เพิ่มข้อความ</a></section>;
   const send = async () => {
     setBusy(true);
     try {
-      const r = await api.promoNow();
-      toast(r.sent ? `ส่งข้อความใน ${r.sent} ช่องแล้ว` : 'ยังมีข้อความรอส่งอยู่ รอสักครู่แล้วกดใหม่', r.sent ? 'ok' : 'info');
+      const r = await api.promoNow(c.id);
+      toast(r.sent ? 'ส่งข้อความแล้ว' : 'ยังมีข้อความรอส่งอยู่ รอสักครู่แล้วกดใหม่', r.sent ? 'ok' : 'info');
     } catch (e) { toast(errMsg(e), 'error'); }
     setBusy(false);
   };
@@ -114,30 +116,49 @@ function Next({ c }: { c: Channel }) {
       <div className="row between gap"><b style={{ fontSize: 16 }}>ข้อความถัดไป{n.in >= 0 ? ` ส่งใน ${formatCountdown(n.in)}` : ''}</b><span className="muted">ส่งแล้ว {c.hub!.repliesSent}{c.hub!.pending ? ` · รอส่ง ${c.hub!.pending}` : ''}</span></div>
       <p className="next-text">{n.text}</p>
       <div className="row gap wrap">
-        <button className="btn primary" disabled={busy} onClick={send} title={others ? `ส่งให้ทุกช่องที่ไลฟ์อยู่ (${others + 1} ช่อง)` : ''}>{Icon.send} {others ? `ส่งตอนนี้ทุกช่อง (${others + 1})` : 'ส่งตอนนี้'}</button>
-        <a className="btn" href="#/comments">{Icon.pencil} แก้ข้อความ</a>
+        <button className="btn primary" disabled={busy} onClick={send}>{Icon.send} ส่งตอนนี้</button>
+        <a className="btn" href={edit}>{Icon.pencil} แก้ข้อความ</a>
       </div>
     </section>
   );
 }
 
-/** What the assistant does for this channel. The only place these two are set. */
-function Switches({ c, sessionId }: { c: Channel; sessionId?: string }) {
-  const { hub, hosts, busy, save } = useData();
+/** Files and windows of the live that is on. */
+function Files({ c, sessionId }: { c: Channel; sessionId: string }) {
   const b = desktop();
-  const join = (on: boolean) => save({ channels: on ? [...hub.channels, c.id] : hub.channels.filter((x) => x !== c.id) }, on ? `ผู้ช่วยจะเข้าไลฟ์ ${c.name} เมื่อช่องขึ้น` : `ผู้ช่วยจะไม่เข้าไลฟ์ ${c.name}`);
-  const faces = !!c.handle && !!hosts?.isOn(c.handle);
+  if (!b) return null;
   return (
     <section className="card two-lines">
-      <label className="switch-line">เข้าไลฟ์เองเมื่อช่องขึ้น<Switch on={c.joined} label="เข้าไลฟ์เองเมื่อช่องขึ้น" disabled={busy} onChange={join} /></label>
-      {hosts ? <label className="switch-line" title={!c.handle ? 'ใส่ชื่อ @ ของช่องก่อน' : !c.joined ? 'เปิด “เข้าไลฟ์เองเมื่อช่องขึ้น” ก่อน' : ''}>จับเวลาคนไลฟ์<Switch on={faces} label="จับเวลาคนไลฟ์" disabled={!c.handle || (!c.joined && !faces)} onChange={(v) => hosts.setOn(c.handle, v)} /></label> : null}
-      {sessionId && b?.saveComments ? <button className="btn" title="เป็นไฟล์ CSV เปิดใน Excel หรือ Google Sheets ได้" onClick={async () => {
+      {b.saveComments ? <button className="btn" title="เป็นไฟล์ CSV เปิดใน Excel หรือ Google Sheets ได้" onClick={async () => {
         const r = await b.saveComments!(sessionId, c.handle);
         if (r.ok) toast(`บันทึกแชท ${r.count} ข้อความแล้ว`);
         else if (!r.cancelled) toast(r.error ?? 'บันทึกไม่ได้', 'error');
       }}>บันทึกแชทเป็นไฟล์</button> : null}
-      {b?.openCaptures && c.handle ? <button className="btn" onClick={() => openShots(c.handle)}>เปิดภาพที่ถ่ายไว้</button> : null}
-      {sessionId && c.hub && b?.showReplyHub ? <button className="btn" title="หน้าต่าง TikTok ที่ผู้ช่วยใช้อยู่ ปกติซ่อนไว้" onClick={async () => { const r = await b.showReplyHub!(sessionId); if (!r.ok) toast(r.error ?? 'เปิดไม่ได้', 'error'); }}>ดูหน้าต่างของผู้ช่วย</button> : null}
+      {b.openCaptures && c.handle ? <button className="btn" onClick={() => openShots(c.handle)}>เปิดภาพที่ถ่ายไว้</button> : null}
+      {c.hub && b.showReplyHub ? <button className="btn" title="หน้าต่าง TikTok ที่ผู้ช่วยใช้อยู่ ปกติซ่อนไว้" onClick={async () => { const r = await b.showReplyHub!(sessionId); if (!r.ok) toast(r.error ?? 'เปิดไม่ได้', 'error'); }}>ดูหน้าต่างของผู้ช่วย</button> : null}
+    </section>
+  );
+}
+
+/** Everything the assistant does in this channel, each with how it is set now. */
+function parts(c: Channel, d: Data): { key: string; label: string; note: string }[] {
+  const people = d.hosts?.s?.hosts.filter((h) => h.channels.includes(c.handle.toLowerCase())).length ?? 0;
+  const timing = !!c.handle && !!d.hosts?.isOn(c.handle);
+  return [
+    ...(d.hosts ? [{ key: 'hosts', label: 'คนไลฟ์', note: `${people ? `${people} คน` : 'ยังไม่มีคน'} · ${timing ? 'จับเวลาอยู่' : 'ไม่จับเวลา'}` }] : []),
+    { key: 'messages', label: 'ข้อความส่งตามเวลา', note: saySummary(c.say, 'timed') },
+    { key: 'answers', label: 'ตอบตามคำ', note: saySummary(c.say, 'answers') },
+  ];
+}
+
+/** How the channel is set up, a line each; a click opens that part. */
+function SetupList({ c }: { c: Channel }) {
+  const d = useData();
+  const at = `#/channel/${c.id}/setup`;
+  return (
+    <section className="card setup-list">
+      <a href={at}><b>เข้าไลฟ์เองเมื่อช่องขึ้น</b><span>{c.joined ? 'เปิดอยู่' : 'ปิดอยู่'}</span>{Icon.back}</a>
+      {parts(c, d).map((p) => <a key={p.key} href={`${at}/${p.key}`}><b>{p.label}</b><span>{p.note}</span>{Icon.back}</a>)}
     </section>
   );
 }
@@ -225,9 +246,9 @@ function NotLive({ c }: { c: Channel }) {
             <p>เล่นคลิป “{a.playlistName}” {a.clipCount} คลิป วนไปจนกว่าจะปิด{a.targetMode === 'test' ? ' ภาพลงไฟล์ทดสอบในเครื่อง ไม่ขึ้น TikTok' : ''}</p>
             <p className="muted"><a href={`#/channel/${c.id}/setup/clips`}>เปลี่ยนเพลย์ลิสต์</a></p>
           </>
-        )) : <p className="muted">{!c.joined ? 'ผู้ช่วยไม่เข้าไลฟ์ช่องนี้ เปิดสวิตช์ข้าง ๆ ถ้าอยากให้เข้า' : hub.enabled ? 'ขึ้นไลฟ์จากมือถือหรือโปรแกรมอื่นได้เลย ผู้ช่วยจะเข้าไปเก็บแชทและถ่ายภาพเอง แชทกับภาพล่าสุดจะขึ้นที่หน้านี้' : 'ผู้ช่วยปิดอยู่ เปิดสวิตช์ “ผู้ช่วย” มุมขวาบนก่อน ผู้ช่วยจึงจะเข้าไลฟ์ได้'}</p>}
+        )) : <p className="muted">{!c.joined ? 'ผู้ช่วยไม่เข้าไลฟ์ช่องนี้ ถ้าอยากให้เข้า เปิดได้ในตั้งค่าช่อง' : hub.enabled ? 'ขึ้นไลฟ์จากมือถือหรือโปรแกรมอื่นได้เลย ผู้ช่วยจะเข้าไปเก็บแชทและถ่ายภาพเอง แชทกับภาพล่าสุดจะขึ้นที่หน้านี้' : 'ผู้ช่วยปิดอยู่ เปิดสวิตช์ “ผู้ช่วย” มุมขวาบนก่อน ผู้ช่วยจึงจะเข้าไลฟ์ได้'}</p>}
       </section>
-      <Switches c={c} />
+      <SetupList c={c} />
     </div>
   );
 }
@@ -241,7 +262,7 @@ function Past({ c }: { c: Channel }) {
   return (
     <div className="col gap">
       {c.handle && desktop()?.openCaptures ? <div><button className="btn" onClick={() => openShots(c.handle)}>เปิดภาพที่ถ่ายไว้</button></div> : null}
-      {hosts && c.handle ? <><h2 style={{ margin: 0 }}>เวลาของแต่ละคน</h2><HostLives handle={c.handle} /></> : null}
+      {hosts && c.handle ? <><h2 style={{ margin: 0 }}>วันนี้</h2>{hosts.s ? <Today handle={c.handle} /> : null}<h2 style={{ margin: '8px 0 0' }}>เวลาแยกแต่ละไลฟ์</h2><HostLives handle={c.handle} /></> : null}
       {c.account ? (
         <>
           <h2 style={{ margin: '8px 0 0' }}>ไลฟ์จากแอปนี้</h2>
@@ -255,24 +276,46 @@ function Past({ c }: { c: Channel }) {
 
 // ---- setup ----
 
+interface Section { key: string; label: string; note?: string; group?: string }
+
 /** A menu of sections beside the one that is open. */
-export function Sections({ items, value, href, children }: { items: { key: string; label: string }[]; value: string; href: (k: string) => string; children: ReactNode }) {
+export function Sections({ items, value, href, children }: { items: Section[]; value: string; href: (k: string) => string; children: ReactNode }) {
   return (
     <div className="side-grid">
-      <nav className="side-menu" aria-label="หัวข้อ">{items.map((i) => <a key={i.key} href={href(i.key)} className={i.key === value ? 'on' : ''} aria-current={i.key === value ? 'page' : undefined}>{i.label}</a>)}</nav>
+      <nav className="side-menu" aria-label="หัวข้อ">{items.map((i) => (
+        <Fragment key={i.key}>
+          {i.group ? <span className="side-group">{i.group}</span> : null}
+          <a href={href(i.key)} className={i.key === value ? 'on' : ''} aria-current={i.key === value ? 'page' : undefined}>{i.label}{i.note ? <small>{i.note}</small> : null}</a>
+        </Fragment>
+      ))}</nav>
       <div style={{ minWidth: 0 }}>{children}</div>
     </div>
   );
 }
 
+/** Everything about one channel in one place: who goes live, what is said, and its name. */
 function Setup({ c, section }: { c: Channel; section: string }) {
-  const { reload } = useData();
+  const d = useData();
   const a = c.account;
-  if (!a) return <div style={{ maxWidth: 720 }}><ChannelBasics key={c.id + c.handle} c={c} /></div>;
-  const found = SECTIONS.find((s) => s.key === section);
+  const own = a ? SECTIONS.find((s) => s.key === section) : undefined;
+  const items: Section[] = [
+    { key: '', label: 'ชื่อและรูป', note: c.handle ? '@' + c.handle : 'ยังไม่ได้ใส่ชื่อ @' },
+    ...parts(c, d),
+    ...(a ? SECTIONS.map((s, i) => ({ key: s.key, label: s.label, group: i ? undefined : 'ไลฟ์จากแอปนี้' })) : []),
+  ];
+  const at = items.some((i) => i.key === section) ? section : '';
+  const join = (on: boolean) => d.save({ channels: on ? [...d.hub.channels, c.id] : d.hub.channels.filter((x) => x !== c.id) }, on ? `ผู้ช่วยจะเข้าไลฟ์ ${c.name} เมื่อช่องขึ้น` : `ผู้ช่วยจะไม่เข้าไลฟ์ ${c.name}`);
+  const link = (k: string) => `#/channel/${c.id}/setup${k ? '/' + k : ''}`;
+  const next = own ? undefined : items.filter((i) => !SECTIONS.some((s) => s.key === i.key))[items.findIndex((i) => i.key === at) + 1];
   return (
-    <Sections items={[{ key: '', label: 'ชื่อและรูป' }, ...SECTIONS]} value={found?.key ?? ''} href={(k) => `#/channel/${c.id}/setup${k ? '/' + k : ''}`}>
-      {found ? found.body(a, reload) : <ChannelBasics key={c.id + c.handle} c={c} />}
-    </Sections>
+    <>
+      <section className="card" style={{ marginBottom: 24 }}>
+        <label className="switch-line"><span><b>เข้าไลฟ์เองเมื่อช่องขึ้น</b><span className="muted small block">ต้องเปิดไว้ ผู้ช่วยจึงจะเก็บแชท จับเวลาคนไลฟ์ และส่งข้อความในช่องนี้ได้</span></span><Switch on={c.joined} label="เข้าไลฟ์เองเมื่อช่องขึ้น" disabled={d.busy} onChange={join} /></label>
+      </section>
+      <Sections items={items} value={at} href={link}>
+        {own ? own.body(a!, d.reload) : at === 'hosts' ? <PeopleSetup c={c} /> : at === 'messages' ? <Timed c={c} /> : at === 'answers' ? <Answers c={c} /> : <ChannelBasics key={c.id + c.handle} c={c} />}
+        {next ? <div className="row end" style={{ marginTop: 28 }}><a className="btn" href={link(next.key)}>ต่อไป: {next.label}</a></div> : null}
+      </Sections>
+    </>
   );
 }

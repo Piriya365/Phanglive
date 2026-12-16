@@ -3,6 +3,7 @@ import { api, type SessionRow } from '../api';
 import { formatDate, formatUptime, thaiDuration } from '../format';
 import { Badge, Empty, Icon, Pills, usePoll } from '../ui';
 import { SessionExtras } from './AccountExtras';
+import { TodayHours } from './Hosts';
 
 const reasonLabel: Record<string, string> = {
   manual: 'ปิดเอง',
@@ -80,10 +81,13 @@ function HistoryList() {
   return (
     <div className="page">
       <header className="page-head">
-        <h1>สรุปไลฟ์จากแอปนี้</h1>
-        <Pills label="ช่วงเวลา" value={String(days)} onPick={(k) => setDays(Number(k))} items={[{ key: '7', label: '7 วัน' }, { key: '30', label: '30 วัน' }]} />
+        <h1>สรุป</h1>
       </header>
-      <p className="muted" style={{ margin: '-12px 0 20px' }}>เวลาของคนไลฟ์แต่ละคน รวมถึงไลฟ์จากมือถือ ดูได้ที่ <a href="#/hosts">คนไลฟ์</a></p>
+      <TodayHours />
+      <div className="row between wrap gap" style={{ marginBottom: 14 }}>
+        <h2 style={{ margin: 0 }}>ไลฟ์จากแอปนี้</h2>
+        <Pills label="ช่วงเวลา" value={String(days)} onPick={(k) => setDays(Number(k))} items={[{ key: '7', label: '7 วัน' }, { key: '30', label: '30 วัน' }]} />
+      </div>
       <div className="stats">
         <div className="card stat"><span className="muted small">จำนวนไลฟ์</span><b>{sum.data?.sessions ?? '—'}</b></div>
         <div className="card stat"><span className="muted small">เวลาไลฟ์รวม</span><b>{sum.data ? thaiDuration(sum.data.seconds) : '—'}</b></div>
