@@ -1,5 +1,5 @@
 //! Channel pictures from TikTok: the channel's own public profile page is opened once in a hidden
-//! window that is signed in to nothing, the address of its picture is read from the data TikTok
+//! window on a browser profile of its own that is signed in to nothing, the address of its picture is read from the data TikTok
 //! renders into the page, and the picture is kept in `<data>/avatars/@<handle>.img`. Nothing is
 //! clicked, no other address is asked, and a page that asks for a check is left alone.
 
@@ -23,9 +23,19 @@ const PAGE_TIMEOUT: Duration = Duration::from_secs(25);
 const MAX_BYTES: usize = 3 * 1024 * 1024;
 /// A picture is looked up again after this long.
 const KEEP: Duration = Duration::from_secs(7 * 24 * 3600);
-/// After a failure the app waits this long before it tries a channel again by itself.
-const RETRY: Duration = Duration::from_secs(6 * 3600);
+/// How long the app waits before it tries a channel again by itself, after one failure, two, …
+/// TikTok now and then answers with an empty page, mostly when several profiles are opened in a
+/// row; the same channel works a little later.
+const RETRY: &[Duration] = &[
+    Duration::from_secs(5 * 60),
+    Duration::from_secs(15 * 60),
+    Duration::from_secs(3600),
+    Duration::from_secs(6 * 3600),
+];
 const EVERY: Duration = Duration::from_secs(10);
+/// Between two pages, and after a page that came back empty.
+const GAP: Duration = Duration::from_secs(20);
+const PAUSE: Duration = Duration::from_secs(2 * 60);
 
 /// What [`scripts::PAGE_AVATAR_JS`] answers.
 #[derive(Debug, Deserialize)]
@@ -158,7 +168,7 @@ async fn from_page(app: &AppHandle, shell: &Arc<Shell>, handle: &str) -> Result<
         .visible(false)
         .focused(false)
         .skip_taskbar(true)
-        .incognito(true)
+        .profile_identifier(ids::profile_id("avatars"))
         .initialization_script(scripts::MUTE_JS)
         .on_navigation(|u| ids::is_tiktok_url(u) || u.scheme() == "about")
         .on_new_window(|_, _| NewWindowResponse::Deny)
@@ -178,6 +188,11 @@ async fn from_page(app: &AppHandle, shell: &Arc<Shell>, handle: &str) -> Result<
             found = Ok(u);
             break;
         }
+    }
+    if found.is_err() {
+        // What the page was instead, for the log: no names, no addresses.
+        let seen = phang_native::eval_json(w.as_ref(), scripts::PAGE_AVATAR_DIAG_JS).await;
+        eprintln!("avatar: page was {seen:?}");
     }
     let _ = w.destroy();
     found
@@ -211,7 +226,8 @@ async fn download(url: Url) -> Result<Vec<u8>, String> {
 
 /// Gives channels without a picture theirs, one at a time, and drops those of removed channels.
 pub async fn run_loop(app: AppHandle, shell: Arc<Shell>) {
-    let mut failed: HashMap<String, Instant> = HashMap::new();
+    let mut failed: HashMap<String, (usize, Instant)> = HashMap::new();
+    let mut not_before = Instant::now();
     loop {
         tokio::time::sleep(EVERY).await;
         if shell.quitting.load(Ordering::SeqCst) {
@@ -221,17 +237,37 @@ pub async fn run_loop(app: AppHandle, shell: Arc<Shell>) {
             continue;
         };
         sweep(&shell, &known);
-        failed.retain(|h, at| known.contains(h) && at.elapsed() < RETRY);
+        failed.retain(|h, _| known.contains(h));
+        if Instant::now() < not_before {
+            continue;
+        }
+        let due = |h: &String| failed.get(h).is_none_or(|(n, at)| at.elapsed() >= wait(*n));
+        // Channels that never failed go first.
         let next = known
             .iter()
-            .find(|h| !failed.contains_key(*h) && file(&shell, h).is_some_and(|f| is_old(&f)));
-        if let Some(h) = next
-            && let Err(e) = fetch(&app, &shell, h).await
-        {
-            eprintln!("avatar: {e}");
-            failed.insert(h.clone(), Instant::now());
-        }
+            .filter(|h| due(h) && file(&shell, h).is_some_and(|f| is_old(&f)))
+            .min_by_key(|h| failed.get(*h).map_or(0, |(n, _)| *n))
+            .cloned();
+        let Some(h) = next else { continue };
+        not_before = Instant::now()
+            + match fetch(&app, &shell, &h).await {
+                Ok(()) => {
+                    failed.remove(&h);
+                    GAP
+                }
+                Err(e) => {
+                    eprintln!("avatar: {e}");
+                    let n = failed.get(&h).map_or(0, |(n, _)| *n) + 1;
+                    failed.insert(h, (n, Instant::now()));
+                    PAUSE
+                }
+            };
     }
+}
+
+/// The wait after `n` failures in a row (1 = the first).
+fn wait(n: usize) -> Duration {
+    RETRY[n.clamp(1, RETRY.len()) - 1]
 }
 
 fn is_old(f: &std::path::Path) -> bool {
@@ -284,6 +320,13 @@ mod tests {
         ] {
             assert!(picture_url(bad).is_none(), "{bad}");
         }
+    }
+
+    #[test]
+    fn retries_get_slower() {
+        assert_eq!(wait(1), Duration::from_secs(300));
+        assert_eq!(wait(2), Duration::from_secs(900));
+        assert_eq!(wait(99), Duration::from_secs(6 * 3600));
     }
 
     #[test]

@@ -143,6 +143,9 @@ pub const HUB_WEBCAST_JS: &str = r#"(() => {
 /// `webapp.user-detail` → `userInfo.user`; `SIGI_STATE` on older pages).
 pub const PAGE_AVATAR_JS: &str = r#"(()=>{try{const read=(id)=>{const el=document.getElementById(id);return el?JSON.parse(el.textContent||'null'):null;};let u=null;const d=read('__UNIVERSAL_DATA_FOR_REHYDRATION__');const s=d&&d.__DEFAULT_SCOPE__&&d.__DEFAULT_SCOPE__['webapp.user-detail'];u=s&&s.userInfo&&s.userInfo.user;if(!u){const o=read('SIGI_STATE');const m=o&&o.UserModule&&o.UserModule.users;u=m&&Object.values(m)[0];}if(!u)return null;const url=u.avatarMedium||u.avatarLarger||u.avatarThumb;return url?{handle:String(u.uniqueId||''),url:String(url)}:null;}catch(e){return null;}})()"#;
 
+/// What a profile page without a picture looked like, for the log.
+pub const PAGE_AVATAR_DIAG_JS: &str = r#"(()=>{const el=document.getElementById('__UNIVERSAL_DATA_FOR_REHYDRATION__');let scope=[],code=null;try{const s=JSON.parse(el.textContent).__DEFAULT_SCOPE__;scope=Object.keys(s).slice(0,12);code=(s['webapp.user-detail']||{}).statusCode;}catch(e){}return{title:document.title.slice(0,60),ready:document.readyState,path:location.pathname.split('/').length,size:document.documentElement.outerHTML.length,data:!!el,scope,code,check:!!document.querySelector('[class*=captcha],[id*=captcha]'),imgs:document.images.length};})()"#;
+
 /// What the hub page's own data says about the room it loaded (`onair::PageRoom`), or `null`.
 /// `SIGI_STATE` is the JSON TikTok renders into the live page (`LiveRoom.liveRoomUserInfo`:
 /// `user.uniqueId`, `user.roomId`, `liveRoom.status` or `user.status`, 2 live / 4 ended; as
