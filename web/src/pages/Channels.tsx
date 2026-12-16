@@ -244,11 +244,10 @@ function LiveCard({ c, move }: { c: Channel; move: Move }) {
         </div>
       ) : null}
 
-      <div className="muted">
+      {bad || c.hub ? <div className="muted">
         {bad ? <span className="row gap" style={{ color: 'var(--primary-strong)', marginBottom: 4 }}>{Icon.warn}{bad}</span> : null}
-        {c.hub ? [`ลูกค้าคอมเมนต์ ${c.hub.chatCount.toLocaleString('th-TH')}`, `เราส่งแล้ว ${c.hub.repliesSent}`, c.hub.repliesFailed ? `ส่งไม่สำเร็จ ${c.hub.repliesFailed}` : '', next && next.in >= 0 ? `ข้อความถัดไปใน ${formatCountdown(next.in)}` : ''].filter(Boolean).join(' · ')
-          : !c.joined ? 'ผู้ช่วยไม่เข้าไลฟ์ช่องนี้' : null}
-      </div>
+        {c.hub ? [`ลูกค้าคอมเมนต์ ${c.hub.chatCount.toLocaleString('th-TH')}`, `เราส่งแล้ว ${c.hub.repliesSent}`, c.hub.repliesFailed ? `ส่งไม่สำเร็จ ${c.hub.repliesFailed}` : '', next && next.in >= 0 ? `ข้อความถัดไปใน ${formatCountdown(next.in)}` : ''].filter(Boolean).join(' · ') : null}
+      </div> : null}
 
       <div className="acts">
         <WatchButton c={c} />
@@ -286,24 +285,25 @@ function OnCamera({ l }: { l: HostLive }) {
 }
 
 function IdleRow({ c, move }: { c: Channel; move: Move }) {
-  const { hub, hosts } = useData();
+  const { hosts } = useData();
   const now = useNow();
   const [gone, setGone] = useState(false);
   const a = c.account;
   const todo = a ? missing(a) : [];
   const ready = !!a && !todo.length;
-  const joinNote = !c.joined ? 'ผู้ช่วยไม่เข้าไลฟ์ช่องนี้' : !hub.enabled ? 'ผู้ช่วยปิดอยู่ จึงยังไม่เข้าไลฟ์' : 'ขึ้นไลฟ์เมื่อไร ผู้ช่วยเข้าไปเอง';
-  const text = a?.nextRestartAt ? `พักอยู่ เปิดรอบใหม่ใน ${formatCountdown(secondsUntil(a.nextRestartAt, now))}`
+  const at = c.handle ? '@' + c.handle : 'ยังไม่ได้ใส่ชื่อ @ ของช่อง';
+  // Only a channel this app sends video to has something to say before its live.
+  const note = a?.nextRestartAt ? `พักอยู่ เปิดรอบใหม่ใน ${formatCountdown(secondsUntil(a.nextRestartAt, now))}`
     : ready ? `พร้อมไลฟ์ · เล่นคลิป "${a!.playlistName}" ${a!.clipCount} คลิป${a!.targetMode === 'test' ? ' · ลงไฟล์ทดสอบในเครื่อง' : ''}`
-    : a ? `ก่อนไลฟ์: ${todo.map((t) => t.text).join(' · ')}`
-    : !c.handle ? 'ยังไม่ได้ใส่ชื่อ @ ของช่อง' : joinNote;
+    : a ? `ก่อนไลฟ์: ${todo.map((t) => t.text).join(' · ')}` : '';
   return (
     <section ref={move.box.ref} className={`card idle ${move.box.className}`}>
       {move.grip}
       <Tile name={c.name} icon={c.icon} photo={c.photo} size={48} />
       <div className="who">
         <div className="named"><a className="ch-name" href={`#/channel/${c.id}`}>{c.name}</a><ChannelStar c={c} /></div>
-        <div className="muted truncate">{text}</div>
+        <div className="muted truncate">{at}</div>
+        {note ? <div className="muted small truncate">{note}</div> : null}
       </div>
       <div className="acts">
         {ready ? <StartButton c={c} /> : null}
