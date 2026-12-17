@@ -197,6 +197,11 @@ pub enum Op {
         handle: String,
         on: bool,
     },
+    /// When one person was on camera on a channel, in every live kept here.
+    Times {
+        host: String,
+        handle: String,
+    },
     AddHost {
         name: String,
         consent: bool,
@@ -788,6 +793,23 @@ impl Hosts {
         Ok(())
     }
 
+    /// When one person was on camera on a channel, from the first live kept here to now.
+    fn times(&self, host: &str, handle: &str) -> Vec<[i64; 2]> {
+        let lives = self
+            .live_files()
+            .into_iter()
+            .filter_map(|p| self.worked(&p));
+        joined(
+            lives
+                .filter(|w| w.head.handle.eq_ignore_ascii_case(handle))
+                .flat_map(|w| {
+                    let one = w.summary.people.iter().find(|p| p.id == host);
+                    one.map_or_else(Vec::new, |p| p.spans.clone())
+                })
+                .collect(),
+        )
+    }
+
     /// The people of a live as the cloud gets them: names and times, nothing else.
     fn people_out(book: &Book, s: &Summary) -> Vec<PersonOut> {
         let person = |key: &str, name: &str, ms: i64, spans: &[[i64; 2]]| PersonOut {
@@ -942,14 +964,23 @@ impl Periods {
 
 /// Time on camera from `from` on, where pieces that overlap count once.
 fn time_since(spans: &[[i64; 2]], from: i64) -> i64 {
-    let mut spans: Vec<[i64; 2]> = spans.iter().map(|[a, b]| [*a.max(&from), *b]).collect();
+    joined(spans.to_vec())
+        .iter()
+        .map(|[a, b]| (b - a.max(&from)).max(0))
+        .sum()
+}
+
+/// In order, with pieces that touch or overlap made one.
+fn joined(mut spans: Vec<[i64; 2]>) -> Vec<[i64; 2]> {
     spans.sort_unstable();
-    let (mut ms, mut end) = (0, from);
+    let mut out: Vec<[i64; 2]> = Vec::new();
     for [a, b] in spans {
-        ms += (b - a.max(end)).max(0);
-        end = end.max(b);
+        match out.last_mut() {
+            Some(last) if a <= last[1] => last[1] = last[1].max(b),
+            _ => out.push([a, b]),
+        }
     }
-    ms
+    out
 }
 
 /// Each person's time per channel in each period, most this month first.
@@ -1097,6 +1128,7 @@ fn answer(shell: &Arc<Shell>, op: Op) -> Result<Value, String> {
     let ok = json!({"ok": true});
     match op {
         Op::State { all } => Ok(h.state(if all { 200 } else { 5 })),
+        Op::Times { host, handle } => Ok(json!(h.times(&host, &channel(&handle)?))),
         Op::Channel { handle, on } => {
             let handle = channel(&handle)?;
             h.change(|b| {
@@ -1495,6 +1527,24 @@ mod tests {
         assert_eq!(json!(got), want);
         let n = Periods::now();
         assert!(n.week < n.today && n.month <= n.today && n.today <= now_ms());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn times_cover_every_live_of_the_channel() {
+        assert_eq!(
+            joined(vec![[30, 40], [0, 10], [5, 20], [20, 22]]),
+            [[0, 22], [30, 40]]
+        );
+        let (dir, h) = scratch("times");
+        let m = 60_000;
+        live(&h, "Shop", "l1", &[line(0, &["a"]), line(m, &["a", "b"])]);
+        live(&h, "shop", "l2", &[line(90 * m, &["a"])]);
+        live(&h, "other", "l3", &[line(200 * m, &["a"])]);
+        let got = h.times("a", "shop");
+        assert_eq!(got.len(), 2);
+        assert_eq!((got[0][0], got[1][0]), (0, 90 * m));
+        assert!(h.times("nobody", "shop").is_empty());
         let _ = fs::remove_dir_all(dir);
     }
 

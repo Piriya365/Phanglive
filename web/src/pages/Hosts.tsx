@@ -196,6 +196,7 @@ export function PeopleSetup({ c }: { c: Channel }) {
   const photo = usePhotos(s);
   const run = useRun();
   const [open, setOpen] = useState<string | null>(null);
+  const [stats, setStats] = useState<string | null>(null);
   const [adding, setAdding] = useState<File[] | null>(null);
   if (!c.handle) return <Notice action={<a className="btn" href={`#/channel/${c.id}/setup`}>ใส่ชื่อ @</a>}>ใส่ชื่อ @ ของช่องก่อน จึงจะจับเวลาคนไลฟ์ได้</Notice>;
   if (!s) return <p className="muted">กำลังโหลด…</p>;
@@ -207,6 +208,7 @@ export function PeopleSetup({ c }: { c: Channel }) {
   const hours = new Map(s.hours.filter((x) => x.handle === h).map((x) => [x.host, x]));
   const live = s.lives.find((l) => l.now && l.handle.toLowerCase() === h);
   const person = open ? s.hosts.find((x) => x.id === open) : undefined;
+  const counted = stats ? s.hosts.find((x) => x.id === stats) : undefined;
   const all = [...new Set([...d.channels.filter((x) => x.handle && !onlyHelper(x, d)).map((x) => x.handle.toLowerCase()), ...s.hosts.flatMap((x) => x.channels)])];
   const turn = async (v: boolean) => {
     if (v && !c.joined && !(await d.save({ channels: [...d.hub.channels, c.id] }))) return;
@@ -223,7 +225,7 @@ export function PeopleSetup({ c }: { c: Channel }) {
         <span className="muted">{s.sync.code ? 'ใช้รายชื่อเดียวกับเครื่องที่ซิงก์' : 'รูปอยู่ในเครื่องนี้เท่านั้น'}</span>
       </div>
       <div className="people">
-        {here.map((x) => <PersonCard key={x.id} h={x} src={photo(x.id)} on={!!live?.now?.hosts.includes(x.id)} hours={hours.get(x.id)} onOpen={() => setOpen(x.id)} />)}
+        {here.map((x) => <PersonCard key={x.id} h={x} src={photo(x.id)} on={!!live?.now?.hosts.includes(x.id)} hours={hours.get(x.id)} onOpen={() => setOpen(x.id)} onStats={() => setStats(x.id)} />)}
         <DropZone className="person add card" onFiles={setAdding} onClick={() => setAdding([])}>
           {Icon.plus}<b>เพิ่มคนไลฟ์</b><span className="muted">ลากรูปมาวางที่นี่ก็ได้</span>
         </DropZone>
@@ -245,6 +247,7 @@ export function PeopleSetup({ c }: { c: Channel }) {
       ) : null}
       {s.sync.available ? <SyncCard s={s} run={run} /> : null}
       {adding ? <AddPerson handle={h} title={c.name} files={adding} onClose={() => setAdding(null)} /> : null}
+      {counted ? <PersonStats key={counted.id} h={counted} src={photo(counted.id)} handle={h} channel={c.name} onEdit={() => { setStats(null); setOpen(counted.id); }} onClose={() => setStats(null)} /> : null}
       {person ? <PersonDialog h={person} channels={all.map((k) => ({ key: k, label: title(k) }))} run={run} onClose={() => setOpen(null)} /> : null}
     </div>
   );
@@ -362,20 +365,103 @@ const FileInput = ({ disabled, onFiles }: { disabled?: boolean; onFiles: (f: Fil
   <input type="file" accept="image/*,.heic,.heif" multiple disabled={disabled} onChange={(e) => { const f = [...(e.target.files ?? [])]; e.target.value = ''; onFiles(f); }} />
 );
 
-function PersonCard({ h, src, on, hours, onOpen }: { h: Host; src?: string; on: boolean; hours?: Hours; onOpen: () => void }) {
+function PersonCard({ h, src, on, hours, onOpen, onStats }: { h: Host; src?: string; on: boolean; hours?: Hours; onOpen: () => void; onStats: () => void }) {
   const ph = useAddPhotos(h.id);
   return (
     <DropZone className="person card" onFiles={(f) => { ph.add(f); }}>
+      <button className="cover" aria-label={`ดูสถิติของ ${h.name}`} title="ดูสถิติ" onClick={onStats} />
       <div className="top">
         <Face src={src} size={64} on={on} />
         <div><b className="truncate">{h.name}</b><span className={h.photos.length ? 'muted' : ''} style={h.photos.length ? undefined : { color: 'var(--primary-strong)' }}>{ph.busy ? 'กำลังเพิ่มรูป…' : h.photos.length ? `รูป ${h.photos.length} จาก 10` : 'ยังไม่มีรูป'}</span></div>
         <button className="btn icon" aria-label={`รูปและช่องของ ${h.name}`} title="รูป ช่อง และลบ" onClick={onOpen}>{Icon.dots}</button>
       </div>
       {h.photos.length
-        ? <div className="hrs"><span className="muted">7 วัน<b style={{ color: 'var(--text)' }}>{hours?.week ? minutes(hours.week) : '–'}</b></span><span className="muted">เดือนนี้<b style={{ color: 'var(--text)' }}>{hours?.month ? minutes(hours.month) : '–'}</b></span></div>
+        ? <div className="hrs"><span className="muted">7 วัน<b style={{ color: 'var(--text)' }}>{hours?.week ? minutes(hours.week) : '–'}</b></span><span className="muted">เดือนนี้<b style={{ color: 'var(--text)' }}>{hours?.month ? minutes(hours.month) : '–'}</b></span><span className="more">ดูสถิติ</span></div>
         : <button className="btn fill" onClick={onOpen}>{Icon.plus} เพิ่มรูปให้จำหน้าได้</button>}
       {ph.notes.map((n) => <div key={n} className="error-text small" style={{ marginTop: 8 }}>{n}</div>)}
     </DropZone>
+  );
+}
+
+interface Bar { key: string; label: string; title: string; ms: number; spans: [number, number][] }
+const sumOf = (x: [number, number][]) => x.reduce((n, [a, b]) => n + b - a, 0);
+const dayName = (t: number) => new Date(t).toLocaleDateString('th-TH', { weekday: 'short', day: 'numeric', month: 'short' });
+const cutTo = (spans: [number, number][], from: number, to: number) => spans.filter(([a, b]) => b > from && a < to).map(([a, b]): [number, number] => [Math.max(a, from), Math.min(b, to)]);
+
+/** The days of a month (with the stretches on camera), or the months of a year. */
+function barsOf(spans: [number, number][], by: 'day' | 'month', at: Date): Bar[] {
+  const y = at.getFullYear();
+  const m = at.getMonth();
+  const n = by === 'day' ? new Date(y, m + 1, 0).getDate() : 12;
+  return Array.from({ length: n }, (_, i) => {
+    const [a, b] = by === 'day' ? [new Date(y, m, i + 1), new Date(y, m, i + 2)] : [new Date(y, i, 1), new Date(y, i + 1, 1)];
+    const mine = cutTo(spans, +a, +b);
+    return {
+      key: String(+a),
+      label: by === 'day' ? String(i + 1) : a.toLocaleDateString('th-TH', { month: 'short' }),
+      title: by === 'day' ? dayName(+a) : a.toLocaleDateString('th-TH', { month: 'long', year: 'numeric' }),
+      ms: sumOf(mine), spans: mine,
+    };
+  });
+}
+const daysIn = (spans: [number, number][]) => new Set(spans.flatMap(([a, b]) => [new Date(a).toDateString(), new Date(b - 1).toDateString()])).size;
+const stretches = (x: [number, number][]) => x.length > 3 ? `${clock(x[0][0])}–${clock(x.at(-1)![1])} (${x.length} ช่วง)` : x.map(([a, b]) => `${clock(a)}–${clock(b)}`).join(', ');
+
+/** One person's time on a channel: which days, from when to when, and how long; by day or by month. */
+function PersonStats({ h, src, handle, channel, onEdit, onClose }: { h: Host; src?: string; handle: string; channel: string; onEdit: () => void; onClose: () => void }) {
+  const { data: spans, error } = usePoll(() => ask<[number, number][]>({ op: 'times', host: h.id, handle }), 15000, [h.id, handle]);
+  const [by, setBy] = useState<'day' | 'month'>('day');
+  const [at, setAt] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
+  const move = (n: number) => setAt(new Date(at.getFullYear(), at.getMonth() + (by === 'day' ? n : 12 * n), 1));
+  const now = new Date();
+  const span = (d: Date) => by === 'day' ? d.getFullYear() * 12 + d.getMonth() : d.getFullYear();
+  const first = spans?.length ? new Date(spans[0][0]) : now;
+  const bars = barsOf(spans ?? [], by, at);
+  const total = sumOf(bars.flatMap((b) => b.spans));
+  const days = daysIn(bars.flatMap((b) => b.spans));
+  const top = Math.max(HOUR / 2, ...bars.map((b) => b.ms));
+  const rows = bars.filter((b) => b.ms > 0).reverse();
+  const period = at.toLocaleDateString('th-TH', by === 'day' ? { month: 'long', year: 'numeric' } : { year: 'numeric' });
+  const into = (b: Bar) => { setAt(new Date(+b.key)); setBy('day'); };
+  return (
+    <Modal title="สถิติไลฟ์" wide onClose={onClose}>
+      <div className="times">
+        <div className="row between wrap gap">
+          <div className="who"><Face src={src} size={48} /><span><b className="truncate">{h.name}</b><span className="muted">ช่อง {channel}</span></span></div>
+          <Pills label="ดูแบบ" items={[{ key: 'day', label: 'รายวัน' }, { key: 'month', label: 'รายเดือน' }]} value={by} onPick={setBy} />
+        </div>
+        <div className="row between wrap gap">
+          <div className="row">
+            <button className="icon-btn" aria-label="ก่อนหน้า" disabled={span(at) <= span(first)} onClick={() => move(-1)}>‹</button>
+            <b className="period">{period}</b>
+            <button className="icon-btn" aria-label="ถัดไป" disabled={span(at) >= span(now)} onClick={() => move(1)}>›</button>
+          </div>
+          <div className="sums"><span className="muted">รวม <b>{total ? minutes(total) : '–'}</b></span><span className="muted">ไลฟ์ <b>{days} วัน</b></span><span className="muted">เฉลี่ยวันละ <b>{days ? minutes(total / days) : '–'}</b></span></div>
+        </div>
+        {error && !spans ? <div className="alert error" style={{ margin: 0 }}>{error}</div> : null}
+        <div className={`time-bars by-${by}`} aria-hidden="true">
+          {bars.map((b) => <span key={b.key} className={b.ms ? 'has' : ''} data-tip={b.ms ? `${b.title} · ${minutes(b.ms)}` : undefined} onClick={by === 'month' && b.ms ? () => into(b) : undefined}><i style={{ height: b.ms ? `max(3px, calc((100% - 21px) * ${b.ms / top}))` : 0 }} /><small>{b.label}</small></span>)}
+        </div>
+        {!spans && !error ? <p className="muted">กำลังโหลด…</p> : rows.length ? (
+          <table>
+            <thead><tr><th>{by === 'day' ? 'วันที่' : 'เดือน'}</th><th>{by === 'day' ? 'ช่วงเวลา' : 'จำนวนวัน'}</th><th className="right">รวม</th></tr></thead>
+            <tbody>
+              {rows.map((b) => (
+                <tr key={b.key}>
+                  <td>{by === 'day' ? b.title : <button className="link" onClick={() => into(b)}>{b.title}</button>}</td>
+                  <td className="muted" title={by === 'day' && b.spans.length > 3 ? b.spans.map(([a, z]) => `${clock(a)}–${clock(z)}`).join('\n') : undefined}>{by === 'day' ? stretches(b.spans) : `${daysIn(b.spans)} วัน`}</td>
+                  <td className="right"><b>{minutes(b.ms)}</b></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : <p className="muted">{h.name} ยังไม่มีเวลาไลฟ์ใน{by === 'day' ? 'เดือน' : 'ปี'}นี้</p>}
+        <div className="row between wrap gap">
+          <span className="muted small">นับเฉพาะไลฟ์ที่เครื่องนี้ดูอยู่</span>
+          <button className="btn" onClick={onEdit}>รูปและช่อง</button>
+        </div>
+      </div>
+    </Modal>
   );
 }
 

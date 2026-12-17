@@ -424,6 +424,7 @@ export interface DesktopBridge {
 export type HostsRequest =
   | { op: 'state'; /** every live, not only the latest */ all: boolean }
   | { op: 'channel'; handle: string; on: boolean }
+  | { op: 'times'; /** answers [from, to][] over every live of the channel kept here */ host: string; handle: string }
   | { op: 'addHost'; name: string; consent: boolean; /** the channel they are looked for on */ handle: string }
   | { op: 'hostChannel'; host: string; handle: string; on: boolean }
   | { op: 'removeHost'; host: string }

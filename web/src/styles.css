@@ -295,10 +295,37 @@ b { font-weight: 600; }
 .person .top { display: flex; align-items: center; gap: 14px; }
 .person .top > div:nth-child(2) { flex: 1; min-width: 0; }
 .person .top b { font-size: 17px; }
-.person .hrs { display: grid; grid-template-columns: 1fr 1fr; margin-top: 14px; }
+.person { position: relative; }
+.person .cover { position: absolute; inset: 0; width: 100%; border: 0; border-radius: inherit; background: none; cursor: pointer; }
+.person:has(.cover:hover) { border-color: var(--line); }
+.person .btn { position: relative; }
+.person .hrs { display: grid; grid-template-columns: 1fr 1fr auto; margin-top: 14px; }
+.person .hrs .more { align-self: end; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line); }
+.person .cover:hover ~ .hrs .more { color: var(--text); text-decoration-color: currentColor; }
 .person .hrs b { display: block; font-size: 16px; margin-top: 2px; }
 .person .btn { width: 100%; margin-top: 14px; }
 .person .top .btn { width: 36px; margin: 0; }
+/* one person's time, by day or month */
+.times { display: flex; flex-direction: column; gap: 18px; }
+.times .who { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.times .who b { font-size: 17px; }
+.times .period { min-width: 130px; text-align: center; font-size: 16px; }
+.times .icon-btn { font-size: 20px; line-height: 20px; width: 36px; height: 36px; }
+.times .sums { display: flex; flex-wrap: wrap; gap: 4px 20px; }
+.times .sums b { color: var(--text); font-size: 16px; }
+.time-bars { display: flex; gap: 2px; height: 148px; padding-top: 28px; }
+.time-bars > span { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; }
+.time-bars i { width: 100%; max-width: 24px; background: var(--past); border-radius: 4px 4px 0 0; }
+.time-bars .has:hover i { background: var(--primary); }
+.time-bars small { flex: none; width: 100%; text-align: center; border-top: 1px solid var(--border); padding-top: 4px; font-size: 11px; line-height: 16px; color: var(--muted); white-space: nowrap; }
+.time-bars .has small { color: var(--text); font-weight: 600; }
+.time-bars.by-month .has { cursor: pointer; }
+.time-bars [data-tip]:hover::after { content: attr(data-tip); position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); margin-bottom: 2px; padding: 3px 8px; border-radius: 6px; background: var(--dark); color: #fff; font-size: 12px; white-space: nowrap; z-index: 1; pointer-events: none; }
+.time-bars > :nth-child(-n+4):hover::after { left: 0; transform: none; }
+.time-bars > :nth-last-child(-n+4):hover::after { left: auto; right: 0; transform: none; }
+.times .link { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line); }
+.times td { vertical-align: top; }
+.times td:first-child, .times td:last-child { white-space: nowrap; }
 .person.add { border: 1px dashed var(--line); background: none; display: grid; place-content: center; text-align: center; gap: 4px; cursor: pointer; font: inherit; color: inherit; }
 .person.add:hover { background: var(--surface); }
 .person.add svg { margin: 0 auto 4px; }
@@ -448,7 +475,7 @@ tr.clickable:hover td { background: var(--bg); }
 .stage-log li.lvl-pin { background: var(--primary-soft); color: var(--primary-strong); }
 
 /* modal, toast, empty */
-.modal-back { position: fixed; inset: 0; background: rgba(46,44,40,0.4); display: grid; place-items: center; z-index: 50; padding: 24px; }
+.modal-back { position: fixed; inset: 0; grid-template-columns: minmax(0, 1fr); background: rgba(46,44,40,0.4); display: grid; place-items: center; z-index: 50; padding: 24px; }
 .modal { background: #fff; border-radius: 12px; width: 440px; max-width: 100%; max-height: 90vh; display: flex; flex-direction: column; box-shadow: 0 24px 64px rgba(46,44,40,0.22); }
 .modal-wide { width: 760px; }
 .modal-head { display: flex; justify-content: space-between; align-items: center; padding: 16px 20px; border-bottom: 1px solid var(--border); }
