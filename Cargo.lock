@@ -3370,7 +3370,7 @@ dependencies = [
 
 [[package]]
 name = "phang-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "chrono",
  "getrandom 0.4.4",
@@ -3380,7 +3380,7 @@ dependencies = [
 
 [[package]]
 name = "phang-desktop"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -3409,7 +3409,7 @@ dependencies = [
 
 [[package]]
 name = "phang-faces"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "image",
  "serde",
@@ -3418,7 +3418,7 @@ dependencies = [
 
 [[package]]
 name = "phang-media"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "chrono",
  "nix",
@@ -3434,7 +3434,7 @@ dependencies = [
 
 [[package]]
 name = "phang-native"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "block2",
  "fastrand",
@@ -3452,7 +3452,7 @@ dependencies = [
 
 [[package]]
 name = "phang-replyhub"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "fastrand",
  "serde",
@@ -3461,7 +3461,7 @@ dependencies = [
 
 [[package]]
 name = "phang-server"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "axum",
  "bytes",
@@ -3490,7 +3490,7 @@ dependencies = [
 
 [[package]]
 name = "phang-vault"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -3516,7 +3516,7 @@ dependencies = [
 
 [[package]]
 name = "phang-webcast"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "base64 0.22.1",
  "flate2",
