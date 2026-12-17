@@ -429,7 +429,10 @@ export type HostsRequest =
   | { op: 'removeHost'; host: string }
   | { op: 'addPhoto'; host: string; /** base64 */ jpeg: string }
   | { op: 'removePhoto' | 'photo'; photo: string }
-  | { op: 'recheck' | 'removeLive'; live: string };
+  | { op: 'recheck' | 'removeLive'; live: string }
+  | { op: 'syncStart'; consent: boolean }
+  | { op: 'syncJoin'; code: string; consent: boolean }
+  | { op: 'syncStop'; /** delete the shared list, for every computer */ wipe: boolean };
 
 /** Times are ms since 1970. */
 export interface HostLive {
@@ -460,6 +463,18 @@ export interface HostsState {
   hours: { handle: string; host: string; today: number; week: number; month: number }[];
   recheck: { live: string; done: number; total: number; running: boolean; error?: string | null };
   error?: string | null;
+  /** The same list on several computers. */
+  sync: {
+    available: boolean;
+    /** Null: off. */
+    code: string | null;
+    lastAt: number | null;
+    error: string | null;
+    /** Another computer deleted the shared list. */
+    ended: boolean;
+    /** Photos still to come. */
+    waiting: number;
+  };
 }
 
 export interface UpdateState {

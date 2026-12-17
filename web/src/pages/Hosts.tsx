@@ -71,7 +71,8 @@ const loadPhoto = async (id: string) => {
 export function usePhotos(s: HostsState | null): (host: string) => string | undefined {
   const [, again] = useState(0);
   const first = new Map((s?.hosts ?? []).filter((h) => h.photos.length).map((h) => [h.id, h.photos[0]]));
-  const key = [...first.values()].join();
+  // Again when photos from another computer have come in.
+  const key = [...first.values(), s?.sync.waiting].join();
   useEffect(() => {
     let alive = true;
     for (const id of first.values()) if (!cache.has(id)) loadPhoto(id).then(() => alive && again((n) => n + 1)).catch(() => {});
@@ -219,7 +220,7 @@ export function PeopleSetup({ c }: { c: Channel }) {
       {s.error ? <div className="alert error" style={{ margin: 0 }}>จับเวลาไม่ได้: {s.error}</div> : null}
       <div className="row between wrap gap" style={{ marginTop: 8 }}>
         <h2 style={{ margin: 0 }}>คนที่ไลฟ์ช่องนี้</h2>
-        <span className="muted">รูปอยู่ในเครื่องนี้เท่านั้น</span>
+        <span className="muted">{s.sync.code ? 'ใช้รายชื่อเดียวกับเครื่องที่ซิงก์' : 'รูปอยู่ในเครื่องนี้เท่านั้น'}</span>
       </div>
       <div className="people">
         {here.map((x) => <PersonCard key={x.id} h={x} src={photo(x.id)} on={!!live?.now?.hosts.includes(x.id)} hours={hours.get(x.id)} onOpen={() => setOpen(x.id)} />)}
@@ -242,6 +243,7 @@ export function PeopleSetup({ c }: { c: Channel }) {
           </div>
         </section>
       ) : null}
+      {s.sync.available ? <SyncCard s={s} run={run} /> : null}
       {adding ? <AddPerson handle={h} title={c.name} files={adding} onClose={() => setAdding(null)} /> : null}
       {person ? <PersonDialog h={person} channels={all.map((k) => ({ key: k, label: title(k) }))} run={run} onClose={() => setOpen(null)} /> : null}
     </div>
@@ -381,7 +383,7 @@ function PersonDialog({ h, channels, run, onClose }: { h: Host; channels: { key:
   const ph = useAddPhotos(h.id);
   const [gone, setGone] = useState(false);
   if (gone) {
-    return <Confirm title={`ลบ ${h.name}`} text="ลบรูป ข้อมูลใบหน้า และเวลาของคนนี้ออกจากทุกไลฟ์ ทั้งในเครื่องนี้และบน Supabase กู้คืนไม่ได้" confirmLabel="ลบคนนี้" danger onClose={onClose}
+    return <Confirm title={`ลบ ${h.name}`} text="ลบรูป ข้อมูลใบหน้า และเวลาของคนนี้ออกจากทุกไลฟ์ ทั้งในเครื่องนี้ เครื่องที่ซิงก์ และบน Supabase กู้คืนไม่ได้" confirmLabel="ลบคนนี้" danger onClose={onClose}
       onConfirm={async () => { await run({ op: 'removeHost', host: h.id }, `ลบ ${h.name} แล้ว`); }} />;
   }
   return (
@@ -434,12 +436,100 @@ function AddPerson({ handle, title, files, onClose }: { handle: string; title: s
         </DropZone>
         <label className="switch-row" style={{ alignItems: 'flex-start', margin: '16px 0' }}>
           <input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} />
-          <span className="small">เจ้าของใบหน้ายินยอมให้ใช้รูปเพื่อจับเวลาไลฟ์ และให้เก็บชื่อกับเวลาบน Supabase แล้ว</span>
+          <span className="small">{hosts!.s?.sync.code ? SYNC_CONSENT : 'เจ้าของใบหน้ายินยอมให้ใช้รูปเพื่อจับเวลาไลฟ์ และให้เก็บชื่อกับเวลาบน Supabase แล้ว'}</span>
         </label>
         <p className="muted small">จะจับเวลาในช่อง {title} เพิ่มช่องอื่นได้ทีหลัง</p>
         <div className="row end gap">
           <button type="button" className="btn ghost" onClick={onClose}>ยกเลิก</button>
           <button className="btn primary" disabled={!name.trim() || !ok || ph.busy}>{ph.busy ? 'กำลังเพิ่มรูป…' : 'เพิ่มคน'}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+const SYNC_CONSENT = 'เจ้าของใบหน้ายินยอมให้ใช้รูปเพื่อจับเวลาไลฟ์ และให้เก็บชื่อ เวลา และรูปกับข้อมูลใบหน้า (เข้ารหัสไว้) บน Supabase แล้ว';
+
+/** One list on several computers: starts it, joins it with a code, shows how it goes. */
+function SyncCard({ s, run }: { s: HostsState; run: Run }) {
+  const { code, lastAt, error, ended, waiting } = s.sync;
+  const [open, setOpen] = useState<'' | 'start' | 'join' | 'stop'>('');
+  const [show, setShow] = useState(false);
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(code!); toast('คัดลอกรหัสแล้ว ส่งให้เครื่องอื่นของคุณเท่านั้น'); } catch { setShow(true); toast('คัดลอกไม่ได้ เลือกรหัสแล้วคัดลอกเอง', 'error'); }
+  };
+  return (
+    <section className="card sync">
+      <div className="row between wrap gap">
+        <div className="what">
+          <h3>ใช้รายชื่อเดียวกันหลายเครื่อง</h3>
+          <span className="muted">{!code ? 'เพิ่มคนและรูปที่เครื่องเดียว เครื่องอื่นได้เหมือนกันเอง'
+            : waiting ? `กำลังโหลดรูปจากเครื่องอื่น เหลือ ${waiting} รูป`
+              : lastAt ? `รายชื่อตรงกันล่าสุด ${clock(lastAt)} น.` : 'กำลังเช็กรายชื่อ…'}</span>
+        </div>
+        {code ? <button className="btn" onClick={() => setOpen('stop')}>เลิกซิงก์</button> : (
+          <div className="row wrap gap">
+            <button className="btn" onClick={() => setOpen('join')}>ใส่รหัสจากเครื่องอื่น</button>
+            <button className="btn fill" onClick={() => setOpen('start')}>เริ่มที่เครื่องนี้</button>
+          </div>
+        )}
+      </div>
+      {error ? <div className="alert error" style={{ margin: '14px 0 0' }}>ซิงก์ไม่ได้: {error} แอปจะลองใหม่เอง</div> : null}
+      {ended ? <p className="muted" style={{ margin: '14px 0 0' }}>เครื่องอื่นลบรายชื่อที่ใช้ร่วมกันแล้ว คนและรูปในเครื่องนี้ยังอยู่ครบ</p> : null}
+      {code ? (
+        <div className="code">
+          <code>{show ? code : code.replace(/[^-]/g, '•')}</code>
+          <button className="btn ghost" onClick={() => setShow(!show)}>{show ? 'ซ่อน' : 'ดูรหัส'}</button>
+          <button className="btn" onClick={copy}>คัดลอกรหัส</button>
+          <small className="muted">ใส่รหัสนี้ที่เครื่องอื่น ครั้งเดียวพอ ใครมีรหัสก็เห็นรูปและแก้รายชื่อได้ อย่าส่งให้คนนอก</small>
+        </div>
+      ) : null}
+      {open === 'start' || open === 'join' ? <SyncDialog join={open === 'join'} people={s.hosts.map((h) => h.name)} onClose={() => setOpen('')} /> : null}
+      {open === 'stop' ? (
+        <Modal title="เลิกซิงก์" onClose={() => setOpen('')}>
+          <p style={{ marginTop: 0 }}>คนและรูปที่มีอยู่แล้วในแต่ละเครื่องยังอยู่ครบ แต่ต่อไปแก้ที่เครื่องไหนก็เปลี่ยนแค่เครื่องนั้น</p>
+          <div className="col" style={{ gap: 10 }}>
+            <button className="btn fill" onClick={async () => { await run({ op: 'syncStop', wipe: false }, 'เครื่องนี้เลิกซิงก์แล้ว'); setOpen(''); }}>เลิกเฉพาะเครื่องนี้</button>
+            <button className="btn danger-line" onClick={async () => { await run({ op: 'syncStop', wipe: true }, 'ลบรายชื่อที่ใช้ร่วมกันแล้ว'); setOpen(''); }}>{Icon.trash} เลิกทุกเครื่อง และลบรูปออกจาก Supabase</button>
+          </div>
+        </Modal>
+      ) : null}
+    </section>
+  );
+}
+
+function SyncDialog({ join, people, onClose }: { join: boolean; people: string[]; onClose: () => void }) {
+  const { hosts } = useData();
+  const [code, setCode] = useState('');
+  const [ok, setOk] = useState(false);
+  const [busy, setBusy] = useState(false);
+  // Joining with nobody here sends nobody's face anywhere.
+  const asks = !join || people.length > 0;
+  const ready = (ok || !asks) && (!join || !!code.trim()) && !busy;
+  const submit = async () => {
+    setBusy(true);
+    try {
+      await ask(join ? { op: 'syncJoin', code, consent: ok } : { op: 'syncStart', consent: ok });
+      toast(join ? 'ซิงก์กับเครื่องอื่นแล้ว' : 'เริ่มซิงก์แล้ว คัดลอกรหัสไปใส่ที่เครื่องอื่น');
+      await hosts!.reload();
+      onClose();
+    } catch (e) { toast(errMsg(e), 'error'); setBusy(false); }
+  };
+  return (
+    <Modal title={join ? 'ใส่รหัสจากเครื่องอื่น' : 'เริ่มซิงก์จากเครื่องนี้'} onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); if (ready) submit(); }}>
+        {join
+          ? <label className="field" style={{ marginTop: 0 }}><span>รหัสซิงก์</span><input autoFocus value={code} onChange={(e) => setCode(e.target.value)} placeholder="XXXX-XXXX-XXXX-…" spellCheck={false} autoComplete="off" /></label>
+          : <p style={{ marginTop: 0 }}>รายชื่อ รูป และข้อมูลใบหน้าจะถูกเข้ารหัสในเครื่องนี้ แล้วเก็บไว้บน Supabase เปิดอ่านได้เฉพาะเครื่องที่มีรหัสซิงก์</p>}
+        {asks ? (
+          <label className="switch-row" style={{ alignItems: 'flex-start', margin: '16px 0' }}>
+            <input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} />
+            <span className="small">{people.length ? <><b>{people.join(', ')}</b><br /></> : null}{SYNC_CONSENT}</span>
+          </label>
+        ) : null}
+        <div className="row end gap">
+          <button type="button" className="btn ghost" onClick={onClose}>ยกเลิก</button>
+          <button className="btn primary" disabled={!ready}>{busy ? 'กำลังซิงก์…' : join ? 'ซิงก์เครื่องนี้' : 'เริ่มซิงก์'}</button>
         </div>
       </form>
     </Modal>

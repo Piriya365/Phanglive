@@ -10,6 +10,7 @@
 | `comments` | คอมเมนต์: เวลา (`commented_at`), ชื่อ, @ไอดี, ข้อความ, ประเภท, สถานะ |
 | `host_times` | เวลาหน้ากล้องของแต่ละคนในแต่ละไลฟ์: ชื่อ, วินาที, ช่วงเวลา (`unknown` = คนที่ไม่อยู่ในรายชื่อรวมกัน) ไม่มีรูปหรือข้อมูลใบหน้า · อ่านง่ายๆ ที่ view `host_hours` |
 | `snapshots` | ภาพ: เวลาถ่าย, ที่อยู่ไฟล์ใน bucket (`<device>/@<ช่อง>/<วันที่>/<เวลา>.jpg`), มีวิดีโอไหม |
+| `rosters`, `roster_photos` | รายชื่อคนไลฟ์ รูป และข้อมูลใบหน้าที่หลายเครื่องใช้ร่วมกัน (เฉพาะเมื่อเปิดซิงก์ในแอป) เครื่องเข้ารหัสก่อนส่งด้วยรหัสซิงก์ที่ไม่เคยส่งขึ้นมา เปิดอ่านจากตารางไม่ได้ · ผ่าน Edge Function `phanglive-roster` |
 
 - แอปเขียนผ่าน Edge Function `phanglive-ingest` เท่านั้น (ตาราง/bucket ไม่มี policy: anon/authenticated อ่านเขียนไม่ได้) ดูข้อมูลได้ใน Supabase Dashboard
 - ภาพที่เก่ากว่า 90 วันถูกลบเอง (ฟังก์ชันลบทีละ 200 ภาพเป็นระยะระหว่างรับภาพใหม่) · คอมเมนต์เก็บตลอด
@@ -17,6 +18,7 @@
 
 ```
 deno test supabase/functions/phanglive-ingest/api_test.ts      # เทสต์ฟังก์ชัน
+deno test supabase/functions/phanglive-roster/api_test.ts
 PHANGLIVE_CLOUD_TEST_URL=<url> cargo test -p phang-desktop cloud::tests::real_server -- --ignored   # แอป ↔ ฟังก์ชันจริง (ช่อง phanglive.test)
 ```
 

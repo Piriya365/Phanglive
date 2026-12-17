@@ -6,13 +6,16 @@
 //! right after; the snapshots (`capture.rs`) have nothing to do with it and may be off. Lives from
 //! before that were looked at through their snapshots: those still kept can be looked at again.
 //!
-//! Off until the seller switches it on for a channel. Only names and times go to the cloud
-//! ([`share_loop`]); photos and face vectors stay in `<data>/hosts` on this computer:
+//! Off until the seller switches it on for a channel. Names and times go to the cloud
+//! ([`share_loop`]); photos and face vectors stay in `<data>/hosts` on this computer, unless the
+//! seller shares the list with their other computers (`roster.rs`, encrypted):
 //! - `book.json`: channels it is on for; hosts with their channels, consent and photos' face vectors
 //! - `sent.json`: which lives' times the cloud has, to send them again when they change
 //! - `photos/<id>.jpg`: the photos
 //! - `lives/<name>.jsonl`: one line about the live, then one for each time what is seen changes:
 //!   which hosts, and how many faces of nobody enrolled (only the number, nothing about the face)
+
+pub mod roster;
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -71,6 +74,8 @@ struct Book {
     /// The version of each channel's (lower case) last change: its lives looked at with an earlier
     /// one are out of date.
     versions: BTreeMap<String, u64>,
+    /// Ids of people removed, so that another computer's list doesn't bring them back.
+    gone: Vec<String>,
 }
 
 impl Book {
@@ -94,7 +99,7 @@ impl Book {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Host {
     id: String,
@@ -106,6 +111,12 @@ struct Host {
     /// channel (see `Hosts::give_channels`).
     #[serde(default)]
     channels: Option<Vec<String>>,
+    /// When the name or channels last changed (ms since 1970).
+    #[serde(default)]
+    edited: i64,
+    /// Like `Book::gone`.
+    #[serde(default)]
+    gone_photos: Vec<String>,
 }
 
 impl Host {
@@ -117,7 +128,7 @@ impl Host {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Photo {
     id: String,
     vector: Vector,
@@ -216,6 +227,17 @@ pub enum Op {
     RemoveLive {
         live: String,
     },
+    /// One list on several computers (see `roster.rs`).
+    SyncStart {
+        consent: bool,
+    },
+    SyncJoin {
+        code: String,
+        consent: bool,
+    },
+    SyncStop {
+        wipe: bool,
+    },
 }
 
 pub struct Hosts {
@@ -233,6 +255,7 @@ pub struct Hosts {
     recheck: Mutex<Recheck>,
     /// The last error of a check (shown in the page).
     error: Mutex<Option<String>>,
+    sync: roster::Sync,
 }
 
 struct Tail {
@@ -306,8 +329,10 @@ impl Hosts {
             looking: Mutex::new(()),
             recheck: Mutex::new(Recheck::default()),
             error: Mutex::new(None),
+            sync: roster::Sync::default(),
         };
         hosts.give_channels();
+        hosts.open_sync();
         hosts
     }
 
@@ -367,6 +392,7 @@ impl Hosts {
             .and_then(|()| replace(&self.dir.join("book.json"), &bytes))
             .map_err(|e| format!("บันทึกไม่ได้: {e}"))?;
         *book = next;
+        self.touched();
         Ok(out)
     }
 
@@ -645,6 +671,7 @@ impl Hosts {
             "hours": hours(all.iter().map(|(_, w)| w.as_ref()), &Periods::now()),
             "recheck": lock(&self.recheck).clone(),
             "error": lock(&self.error).clone(),
+            "sync": self.sync_state(),
         })
     }
 
@@ -727,10 +754,23 @@ impl Hosts {
                 .position(|h| h.id == id)
                 .ok_or("ไม่มีคนนี้ในรายชื่อแล้ว")?;
             let gone = b.hosts.remove(i);
+            b.gone.push(gone.id.clone());
             b.changed(gone.channels.as_deref().unwrap_or_default());
             Ok(gone)
         })?;
         self.delete_photos(&gone.photos);
+        self.rewrite_lives(|f| {
+            let at = f.hosts.iter().position(|h| h == id);
+            if let Some(i) = at {
+                f.hosts.remove(i);
+                f.unknown += 1;
+            }
+            at.is_some()
+        })
+    }
+
+    /// `f` changes a frame and says whether it did.
+    fn rewrite_lives(&self, f: impl Fn(&mut Frame) -> bool) -> Result<(), String> {
         let _held = lock(&self.files);
         for path in self.live_files() {
             let Some((head, mut lines)) = Self::read_live(&path) else {
@@ -738,11 +778,7 @@ impl Hosts {
             };
             let mut hit = false;
             for l in &mut lines {
-                if let Some(i) = l.frame.hosts.iter().position(|h| h == id) {
-                    l.frame.hosts.remove(i);
-                    l.frame.unknown += 1;
-                    hit = true;
-                }
+                hit |= f(&mut l.frame);
             }
             if hit {
                 Self::write_live(&path, &head, &lines)?;
@@ -1032,6 +1068,15 @@ pub async fn watch(
 
 /// Answers the page. Blocking work runs off the async threads.
 pub async fn run(shell: Arc<Shell>, op: Op) -> Result<Value, String> {
+    let ok = |()| json!({"ok": true});
+    match &op {
+        Op::SyncStart { consent } => return roster::start(&shell, *consent).await.map(ok),
+        Op::SyncJoin { code, consent } => {
+            return roster::join(&shell, code, *consent).await.map(ok);
+        }
+        Op::SyncStop { wipe } => return roster::stop(&shell, *wipe).await.map(ok),
+        _ => {}
+    }
     tauri::async_runtime::spawn_blocking(move || answer(&shell, op))
         .await
         .map_err(|e| e.to_string())?
@@ -1088,6 +1133,8 @@ fn answer(shell: &Arc<Shell>, op: Op) -> Result<Value, String> {
                     consent_at: chrono::Local::now().to_rfc3339(),
                     photos: Vec::new(),
                     channels: Some(vec![handle]),
+                    edited: now_ms(),
+                    gone_photos: Vec::new(),
                 });
                 Ok(ok)
             })
@@ -1105,6 +1152,7 @@ fn answer(shell: &Arc<Shell>, op: Op) -> Result<Value, String> {
                 if on {
                     list.push(handle.clone());
                 }
+                x.edited = now_ms();
                 b.changed(&[handle]);
                 Ok(ok)
             })
@@ -1124,6 +1172,7 @@ fn answer(shell: &Arc<Shell>, op: Op) -> Result<Value, String> {
                 for x in &mut b.hosts {
                     if let Some(i) = x.photos.iter().position(|p| p.id == photo) {
                         let gone = x.photos.remove(i);
+                        x.gone_photos.push(gone.id.clone());
                         let channels = x.channels.clone().unwrap_or_default();
                         b.changed(&channels);
                         return Ok(gone);
@@ -1173,6 +1222,7 @@ fn answer(shell: &Arc<Shell>, op: Op) -> Result<Value, String> {
             fs::remove_file(path).map_err(|e| e.to_string())?;
             Ok(ok)
         }
+        Op::SyncStart { .. } | Op::SyncJoin { .. } | Op::SyncStop { .. } => Ok(ok),
     }
 }
 
@@ -1226,6 +1276,7 @@ mod tests {
                     consent_at: String::new(),
                     photos: vec![],
                     channels: Some(vec!["shop".into()]),
+                    ..Host::default()
                 });
             }
             Ok(())
@@ -1288,6 +1339,7 @@ mod tests {
                         vector: vec![1.0],
                     }],
                     channels: Some(vec!["shop".into()]),
+                    ..Host::default()
                 });
             }
             Ok(())
@@ -1344,6 +1396,7 @@ mod tests {
             consent_at: String::new(),
             photos: vec![],
             channels: channels.map(|c| c.iter().map(|s| s.to_string()).collect()),
+            ..Host::default()
         }
     }
 

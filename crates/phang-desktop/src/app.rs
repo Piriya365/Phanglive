@@ -289,6 +289,9 @@ fn setup(app: &mut tauri::App, selftest: Option<String>) -> Result<(), Box<dyn s
                 tauri::async_runtime::spawn(cloud::collect_loop(Arc::clone(&shell)));
                 tauri::async_runtime::spawn(hosts::share_loop(Arc::clone(&shell)));
             }
+            if let Some(url) = hosts::roster::endpoint() {
+                tauri::async_runtime::spawn(hosts::roster::run_loop(Arc::clone(&shell), url));
+            }
             if avatars::automatic() {
                 tauri::async_runtime::spawn(avatars::run_loop(handle.clone(), Arc::clone(&shell)));
             }

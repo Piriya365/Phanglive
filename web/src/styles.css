@@ -306,6 +306,11 @@ b { font-weight: 600; }
 
 /* cards */
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; }
+.sync h3 { margin: 0 0 4px; }
+.sync .what { flex: 1 1 260px; min-width: 0; }
+.sync .code { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); }
+.sync .code code { flex: 1 1 340px; min-width: 0; overflow-wrap: anywhere; font-size: 14px; letter-spacing: .03em; user-select: text; -webkit-user-select: text; }
+.sync .code small { flex-basis: 100%; }
 .card.flush { padding: 0; overflow: hidden; }
 .kv { display: grid; gap: 8px; }
 .kv > div { display: flex; justify-content: space-between; gap: 12px; align-items: center; min-width: 0; }

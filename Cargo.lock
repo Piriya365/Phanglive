@@ -3382,9 +3382,11 @@ dependencies = [
 name = "phang-desktop"
 version = "0.6.0"
 dependencies = [
+ "aes-gcm",
  "base64 0.22.1",
  "chrono",
  "fastrand",
+ "getrandom 0.4.4",
  "phang-faces",
  "phang-native",
  "phang-server",
@@ -3394,6 +3396,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",

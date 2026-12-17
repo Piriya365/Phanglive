@@ -37,6 +37,10 @@ chrono = { version = "0.4.45", default-features = false, features = ["now", "all
 tauri-plugin-updater = "2.14.1"
 # The cloud outbox (cloud.rs): the reqwest the updater brings, rustls with aws-lc as phang-vault has.
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+# The shared list of hosts (hosts/roster.rs): as phang-vault has, and the sha2 already in the tree.
+aes-gcm = "0.11.1"
+getrandom = "0.4.4"
+sha2 = "0.11"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 
 [dev-dependencies]

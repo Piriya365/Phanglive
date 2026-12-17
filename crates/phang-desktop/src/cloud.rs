@@ -498,18 +498,25 @@ pub struct Client {
     device: Device,
 }
 
+pub fn http() -> reqwest::Client {
+    // reqwest is built without a TLS provider of its own: install aws-lc (as phang-vault uses).
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    }
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(60))
+        .connect_timeout(Duration::from_secs(15))
+        .build()
+        .unwrap_or_default()
+}
+
 impl Client {
     pub fn new(url: String, device: Device) -> Self {
-        // reqwest is built without a TLS provider of its own: install aws-lc (as phang-vault uses).
-        if rustls::crypto::CryptoProvider::get_default().is_none() {
-            let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        Self {
+            http: http(),
+            url,
+            device,
         }
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(60))
-            .connect_timeout(Duration::from_secs(15))
-            .build()
-            .unwrap_or_default();
-        Self { http, url, device }
     }
 
     fn req(&self, method: reqwest::Method, url: &str) -> reqwest::RequestBuilder {
