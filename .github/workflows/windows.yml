@@ -3,6 +3,9 @@
 # aws-lc-sys needs the MSVC toolchain), signs it for the updater, attaches it, then writes
 # latest.json (the update feed) from both platforms' signatures.
 #
+# Started by hand with a branch instead of a tag it only tries the build out: nothing is attached.
+# No caches: a tag's cache can't be read by the next tag, so they only filled the repo's quota.
+#
 # Secrets: TAURI_SIGNING_PRIVATE_KEY (the key file's content), TAURI_SIGNING_PRIVATE_KEY_PASSWORD.
 name: Windows build
 
@@ -34,9 +37,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
       - run: npm ci
       - name: Build installer
         working-directory: crates/phang-desktop
@@ -53,6 +54,7 @@ jobs:
           cp "$exe.sig" Phanglive-windows-setup.exe.sig
           sha256sum Phanglive-windows-setup.exe
       - name: Attach and write the update feed
+        if: startsWith(env.TAG, 'v')
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
