@@ -369,3 +369,26 @@ pub fn wake_screen() -> bool {
     }
     true
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Turns the real screen off for a few seconds: run by hand only,
+    /// `cargo test -p phang-native wakes_the_screen -- --ignored`.
+    #[test]
+    #[ignore]
+    fn wakes_the_screen() {
+        let asleep = || unsafe { CGDisplayIsAsleep(CGMainDisplayID()) } != 0;
+        assert!(!wake_screen(), "the screen was on: nothing to do");
+        std::process::Command::new("pmset")
+            .arg("displaysleepnow")
+            .status()
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        assert!(asleep(), "pmset did not turn the screen off");
+        assert!(wake_screen());
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        assert!(!asleep(), "the screen is still off");
+    }
+}
