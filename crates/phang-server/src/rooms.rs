@@ -494,7 +494,10 @@ impl App {
 
     // ---------------------------------------------------------------- helper window
 
-    pub fn h_keeper_state(&self) -> Resp {
+    /// `?via=hub`: asked by a build that only runs the shared account's windows (the desktop app),
+    /// so it says nothing about a window of the live's own account.
+    pub fn h_keeper_state(&self, r: &Req) -> Resp {
+        let from_hub = r.query("via") == "hub";
         self.sync_ext_rooms();
         let list = self.room_list();
         let mut out = Vec::new();
@@ -542,7 +545,9 @@ impl App {
                 st.hub_note.clear();
             }
             if a.has_cookie() {
-                st.mark_keeper_seen();
+                if !from_hub {
+                    st.mark_keeper_seen();
+                }
                 out.push(J::map([
                     ("accountId", J::str(&acct_id)),
                     ("sessionId", J::str(&st.hub.session_id)),

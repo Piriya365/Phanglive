@@ -80,8 +80,8 @@ cargo build -p phang-desktop && crates/phang-desktop/selftest/run.sh
 
 - **TODO:** การตอบในไลฟ์ของบัญชีผู้ขายเอง (`drainOutbox` / `ensureHelper` ใน keeper.js ที่ยิง API ภายในของ TikTok `message/chat`, `live_product/pin`) ยังไม่ port และ **จะไม่ port แบบเดิม**: ภายหลังให้ใช้ทางพิมพ์เดียวกันนี้ (`phang_native::type_comment` ในหน้าไลฟ์ของบัญชีนั้น) แทนการเรียก API ภายใน
 - ยอดขาย (GMV), นำเข้าสินค้า, ดึง Stream key (`fetchStreamKey` / `importProducts` ตอบ `ยังไม่รองรับในรุ่นนี้`)
-- กันเครื่อง sleep ตอนมีไลฟ์ (power guard), โหมด `--screenshot`
-- `GET /api/keeper/state` ที่ลูปเรียกยัง mark ว่า "หน้าต่างผู้ช่วยของบัญชีผู้ขายติดต่ออยู่" เหมือนตอน Electron เรียก ทั้งที่รุ่นนี้ยังไม่มีหน้าต่างนั้น
+- โหมด `--screenshot`
+- หน้าต่างผู้ช่วยของบัญชีผู้ขายเอง: ลูปเรียก `GET /api/keeper/state?via=hub` เอนจินจึงไม่นับว่ามีหน้าต่างนั้น (Electron เรียกแบบไม่มี `via` และยังนับเหมือนเดิม)
 
 ## ทดสอบอัปเดตแบบครบวงจร (ในเครื่อง)
 
