@@ -50,11 +50,12 @@ export function formatBytes(n: number): string {
   const units = ['KB', 'MB', 'GB', 'TB'];
   let v = n / 1024;
   let i = 0;
-  while (v >= 1024 && i < units.length - 1) {
+  // Compared as shown, so rounding never gives "1024 KB" or "10.0 MB".
+  while (Math.round(v) >= 1024 && i < units.length - 1) {
     v /= 1024;
     i++;
   }
-  return `${v.toFixed(v >= 10 ? 0 : 1)} ${units[i]}`;
+  return `${v.toFixed(Number(v.toFixed(1)) >= 10 ? 0 : 1)} ${units[i]}`;
 }
 
 const thaiDate = new Intl.DateTimeFormat('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
