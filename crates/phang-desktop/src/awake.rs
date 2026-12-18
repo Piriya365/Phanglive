@@ -2,7 +2,8 @@
 //! or a channel added by @handle that is on air now. Waiting for a channel to go live does not
 //! count, or a computer left with the app open would never sleep. While such a live is on and
 //! its channel has the face check on, the screen stays on too: with the screen off macOS stops
-//! drawing the hidden live window's video, and nobody can be seen.
+//! drawing the hidden live window's video, and nobody can be seen. A screen that is already off
+//! then is turned on.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -41,6 +42,10 @@ pub async fn run_loop(shell: Arc<Shell>) {
             .map(|(s, h)| (s, shell.hosts.on_for(&h)))
             .collect();
         let keep = keep(&lives, &watched, &lock(&shell.onair), Instant::now());
+        // Keeping the screen on does not turn it on when it went off before the live began.
+        if keep == Keep::Screen && phang_native::wake_screen() {
+            eprintln!("awake: the screen was off during a live with the face check, turned it on");
+        }
         if awake.set(keep) {
             eprintln!(
                 "awake: {}",

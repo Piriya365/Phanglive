@@ -43,3 +43,7 @@ pub fn begin_awake(_screen: bool) -> Option<()> {
 }
 
 pub fn end_awake(_held: ()) {}
+
+pub fn wake_screen() -> bool {
+    false
+}

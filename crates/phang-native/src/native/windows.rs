@@ -245,3 +245,8 @@ pub fn end_awake(_held: ()) {
     // SAFETY: plain flags, no pointers.
     unsafe { SetThreadExecutionState(ES_CONTINUOUS) };
 }
+
+/// Not done on Windows: `ES_DISPLAY_REQUIRED` (see [`begin_awake`]) keeps the screen on.
+pub fn wake_screen() -> bool {
+    false
+}
