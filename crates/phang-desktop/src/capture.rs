@@ -523,8 +523,9 @@ async fn run_inner(
 /// `error:…` (a cross-origin video can't be read) leaves the page as it was.
 pub const VIDEO_STILL_JS: &str = r#"(()=>{try{
   const old=document.getElementById('__phang_shot');if(old)old.remove();
-  const lum=(v)=>{const c=document.createElement('canvas');c.width=32;c.height=18;const g=c.getContext('2d');g.drawImage(v,0,0,32,18);const p=g.getImageData(0,0,32,18).data;let s=0;for(let i=0;i<p.length;i+=4)s+=p[i]+p[i+1]+p[i+2];return s/(p.length/4*3);};
-  // A still that comes out black (WebKit could not read the frame) would only hide the page.
+  const lum=(v)=>{try{const c=document.createElement('canvas');c.width=32;c.height=18;const g=c.getContext('2d');g.drawImage(v,0,0,32,18);const p=g.getImageData(0,0,32,18).data;let s=0;for(let i=0;i<p.length;i+=4)s+=p[i]+p[i+1]+p[i+2];return s/(p.length/4*3);}catch(e){return -1;}};
+  // A still that comes out black (WebKit could not read the frame) would only hide the page;
+  // one that can't be read at all (from another site) is left out, the others still go in.
   const vs=[...document.querySelectorAll('video')].filter(v=>{const r=v.getBoundingClientRect();return r.width>40&&r.height>40&&v.videoWidth>0&&v.readyState>=2&&lum(v)>=4;});
   if(!vs.length){window.__phangShot='novideo';return 'novideo';}
   const wrap=document.createElement('div');wrap.id='__phang_shot';

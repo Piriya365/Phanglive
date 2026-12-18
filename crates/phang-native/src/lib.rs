@@ -26,7 +26,12 @@ use tauri::{Runtime, Webview};
 mod awake;
 mod native;
 
-pub use awake::Awake;
+pub use awake::{Awake, Keep};
+
+/// Turns the screen on when it is asleep (macOS; elsewhere nothing). True when it was asleep.
+pub fn wake_screen() -> bool {
+    native::wake_screen()
+}
 
 /// Finds the live page's comment box (TikTok's own page), clears it and focuses it.
 /// Verbatim from `electron/keeper.js` (`FOCUS_COMMENT_JS`).

@@ -153,12 +153,57 @@ pub const PAGE_AVATAR_DIAG_JS: &str = r#"(()=>{const el=document.getElementById(
 /// itself. A room id that is not a string of digits (a JSON number would lose digits) = `null`.
 pub const PAGE_ROOM_JS: &str = r#"(()=>{try{const el=document.getElementById('SIGI_STATE');if(!el)return null;const s=JSON.parse(el.textContent||'null');const info=s&&s.LiveRoom&&s.LiveRoom.liveRoomUserInfo;if(!info||!info.user)return null;const u=info.user,r=info.liveRoom||{};const room=u.roomId!=null?u.roomId:r.roomId;if(typeof room!=='string'||!/^\d{1,20}$/.test(room))return null;const st=typeof r.status==='number'?r.status:(typeof u.status==='number'?u.status:null);return{host:String(u.uniqueId||''),room:room,status:st};}catch(e){return null;}})()"#;
 
-/// The same video's picture now, at most 720 pixels on the shorter side, for `hosts.rs`
-/// (`hosts::Grab`), or `null`. Nothing is added to the page.
-pub const FACE_FRAME_JS: &str = r#"(()=>{try{let best=null,size=0;for(const v of document.querySelectorAll('video')){const r=v.getBoundingClientRect(),a=r.width*r.height;if(a>size){size=a;best=v;}}if(!best||best.paused||best.ended||best.readyState<2||!best.videoWidth)return null;const w=best.videoWidth,h=best.videoHeight,k=Math.min(1,720/Math.min(w,h));const c=document.createElement('canvas');c.width=Math.round(w*k);c.height=Math.round(h*k);c.getContext('2d').drawImage(best,0,0,c.width,c.height);const jpeg=c.toDataURL('image/jpeg',0.9).split(',')[1];c.width=c.height=0;return{src:String(best.currentSrc||''),t:best.currentTime,jpeg};}catch(e){return null;}})()"#;
+/// `pick()`: the page's live video. A video that plays wins over a bigger one that doesn't (the
+/// page may hold more than one); among equals, the biggest on screen. `null` when there is none.
+macro_rules! pick_js {
+    () => {
+        "const pick=()=>{let best=null,score=-1;for(const v of document.querySelectorAll('video')){const r=v.getBoundingClientRect(),a=r.width*r.height;if(a<1600)continue;const s=a+(!v.paused&&!v.ended&&v.readyState>=2&&v.videoWidth?1e9:0);if(s>score){score=s;best=v;}}return best;};"
+    };
+}
 
-/// The hub page's biggest video on screen while it plays (`onair::PageVideo`), or `null`.
-pub const PAGE_VIDEO_JS: &str = r#"(()=>{try{let best=null,size=0;for(const v of document.querySelectorAll('video')){const r=v.getBoundingClientRect(),a=r.width*r.height;if(a>size){size=a;best=v;}}if(!best||best.paused||best.ended||best.readyState<2)return null;return{src:String(best.currentSrc||''),t:best.currentTime};}catch(e){return null;}})()"#;
+/// The live video's picture now, at most 720 pixels on the shorter side, for `hosts.rs`
+/// (`hosts::Grab`), or `null`. Nothing is added to the page.
+pub const FACE_FRAME_JS: &str = concat!(
+    "(()=>{try{",
+    pick_js!(),
+    "const best=pick();if(!best||best.paused||best.ended||best.readyState<2||!best.videoWidth)return null;const w=best.videoWidth,h=best.videoHeight,k=Math.min(1,720/Math.min(w,h));const c=document.createElement('canvas');c.width=Math.round(w*k);c.height=Math.round(h*k);c.getContext('2d').drawImage(best,0,0,c.width,c.height);const jpeg=c.toDataURL('image/jpeg',0.9).split(',')[1];c.width=c.height=0;return{src:String(best.currentSrc||''),t:best.currentTime,jpeg};}catch(e){return null;}})()"
+);
+
+/// Starts the live video again when it stopped (it stops while the screen is off, and TikTok
+/// does not start it again). The page mutes it (`MUTE_JS`), so the browser allows it.
+/// `"none"`, `"ended"`, `"playing"` or `"started"`.
+pub const RESUME_VIDEO_JS: &str = concat!(
+    "(()=>{try{",
+    pick_js!(),
+    "const best=pick();if(!best)return 'none';if(best.ended)return 'ended';if(!best.paused)return 'playing';const p=best.play();if(p&&p.catch)p.catch(()=>{});return 'started';}catch(e){return 'none';}})()"
+);
+
+/// Why the live video gives no picture, shown after "วิดีโอยังไม่เล่น": a word (`novideo`,
+/// `ended`, `paused`, `loading`, `locked`: the browser won't let its pixels be read, `dark`, or
+/// `ok`), then what the video is: how many videos, where it comes from (`stream`, `blob`, `url`),
+/// its size, ready state, and how many big canvases the page has.
+pub const VIDEO_WHY_JS: &str = concat!(
+    "(()=>{try{",
+    pick_js!(),
+    "const n=document.querySelectorAll('video').length,cv=[...document.querySelectorAll('canvas')].filter(c=>{const r=c.getBoundingClientRect();return r.width*r.height>40000;}).length;const v=pick();if(!v)return 'novideo '+n+'v '+cv+'cv';const k=v.srcObject?'stream':/^blob:/.test(v.currentSrc)?'blob':v.currentSrc?'url':'none';const d=n+'v '+k+' '+v.videoWidth+'x'+v.videoHeight+' rs'+v.readyState+' '+cv+'cv';if(v.ended)return 'ended '+d;if(v.paused)return 'paused '+d;if(v.readyState<2||!v.videoWidth)return 'loading '+d;let l;try{const c=document.createElement('canvas');c.width=32;c.height=18;const g=c.getContext('2d');g.drawImage(v,0,0,32,18);const p=g.getImageData(0,0,32,18).data;let s=0;for(let i=0;i<p.length;i+=4)s+=p[i]+p[i+1]+p[i+2];l=Math.round(s/(p.length/4*3));}catch(e){return 'locked '+d+' '+String(e&&e.name||'');}return (l<4?'dark ':'ok ')+d+' lum'+l;}catch(e){return 'error';}})()"
+);
+
+/// When the live video comes straight from another site, the browser won't let its pixels be
+/// read unless it was loaded asking that site's permission (CORS). Loads it once more that way;
+/// if the video then fails, it goes back to loading as before and is not tried again on this page.
+/// `"tried"`, `"skip"` or `"done"` (tried before).
+pub const VIDEO_CORS_JS: &str = concat!(
+    "(()=>{try{if(window.__phangCors)return 'done';",
+    pick_js!(),
+    "const v=pick();if(!v||v.srcObject||!/^https?:/.test(v.currentSrc||'')||v.crossOrigin)return 'skip';window.__phangCors=1;const src=v.currentSrc;const bad=()=>{clearTimeout(t);window.__phangCors=2;v.removeAttribute('crossorigin');v.src=src;const p=v.play();if(p&&p.catch)p.catch(()=>{});};const t=setTimeout(()=>v.removeEventListener('error',bad),20000);v.addEventListener('error',bad,{once:true});v.crossOrigin='anonymous';v.src=src;const p=v.play();if(p&&p.catch)p.catch(()=>{});return 'tried';}catch(e){return 'skip';}})()"
+);
+
+/// The hub page's live video while it plays (`onair::PageVideo`), or `null`.
+pub const PAGE_VIDEO_JS: &str = concat!(
+    "(()=>{try{",
+    pick_js!(),
+    "const best=pick();if(!best||best.paused||best.ended||best.readyState<2)return null;return{src:String(best.currentSrc||''),t:best.currentTime};}catch(e){return null;}})()"
+);
 
 /// Stand-in for Electron's `webContents.setAudioMuted`, which WKWebView lacks: every `<video>`/
 /// `<audio>` stays muted while `window.__phangSetMuted(true)` (the default). WebAudio is not

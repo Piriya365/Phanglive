@@ -18,7 +18,9 @@ use webview2_com::{
     ExecuteScriptCompletedHandler,
 };
 use windows::Win32::System::Com::{IStream, STREAM_SEEK_SET};
-use windows::Win32::System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
+use windows::Win32::System::Power::{
+    ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
+};
 use windows::Win32::UI::Shell::SHCreateMemStream;
 use windows_core::{HSTRING, Interface};
 
@@ -227,14 +229,24 @@ fn read_all(stream: &IStream) -> Result<Vec<u8>, String> {
     }
 }
 
-/// Shown by `powercfg /requests` under SYSTEM. Belongs to the calling thread.
-pub fn begin_awake() -> Option<()> {
+/// Shown by `powercfg /requests` under SYSTEM (and DISPLAY with `screen`). Belongs to the
+/// calling thread.
+pub fn begin_awake(screen: bool) -> Option<()> {
+    let mut flags = ES_CONTINUOUS | ES_SYSTEM_REQUIRED;
+    if screen {
+        flags |= ES_DISPLAY_REQUIRED;
+    }
     // SAFETY: plain flags, no pointers.
-    let before = unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) };
+    let before = unsafe { SetThreadExecutionState(flags) };
     (before.0 != 0).then_some(())
 }
 
 pub fn end_awake(_held: ()) {
     // SAFETY: plain flags, no pointers.
     unsafe { SetThreadExecutionState(ES_CONTINUOUS) };
+}
+
+/// Not done on Windows: `ES_DISPLAY_REQUIRED` (see [`begin_awake`]) keeps the screen on.
+pub fn wake_screen() -> bool {
+    false
 }

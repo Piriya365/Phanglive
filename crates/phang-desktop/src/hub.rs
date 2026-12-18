@@ -166,6 +166,17 @@ fn reload(shell: &Shell, e: &HubEntry, gap: Duration, why: &str) {
     }
 }
 
+/// [`reload`] for the hub window `label`, if it is still open.
+pub fn reload_label(shell: &Shell, label: &str, gap: Duration, why: &str) {
+    let e = lock(&shell.hubs)
+        .values()
+        .find(|e| e.label == label)
+        .cloned();
+    if let Some(e) = e {
+        reload(shell, &e, gap, why);
+    }
+}
+
 /// Every [`PAGE_EVERY`] while the window is open, for a channel added by @handle: reads the
 /// page's data, and loads the page again when the channel is not live.
 async fn watch_page(shell: Arc<Shell>, e: HubEntry) {

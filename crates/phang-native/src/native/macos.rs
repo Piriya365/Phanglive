@@ -311,17 +311,84 @@ fn jpeg(image: &NSImage) -> Result<Vec<u8>, String> {
 /// What `beginActivity` gives back; ending it lets the computer sleep again.
 pub type AwakeToken = Retained<ProtocolObject<dyn NSObjectProtocol>>;
 
-/// "PreventUserIdleSystemSleep" in `pmset -g assertions`; also keeps App Nap away.
-pub fn begin_awake() -> Option<AwakeToken> {
+/// "PreventUserIdleSystemSleep" in `pmset -g assertions`; also keeps App Nap away. With
+/// `screen`, also "PreventUserIdleDisplaySleep": the screen stays on.
+pub fn begin_awake(screen: bool) -> Option<AwakeToken> {
+    let (options, why) = if screen {
+        (
+            NSActivityOptions::UserInitiated | NSActivityOptions::IdleDisplaySleepDisabled,
+            "TikTok live in progress, watching who is on camera",
+        )
+    } else {
+        (NSActivityOptions::UserInitiated, "TikTok live in progress")
+    };
     Some(
-        NSProcessInfo::processInfo().beginActivityWithOptions_reason(
-            NSActivityOptions::UserInitiated,
-            &NSString::from_str("TikTok live in progress"),
-        ),
+        NSProcessInfo::processInfo()
+            .beginActivityWithOptions_reason(options, &NSString::from_str(why)),
     )
 }
 
 pub fn end_awake(held: AwakeToken) {
     // SAFETY: the token came from beginActivity of the same (only) NSProcessInfo.
     unsafe { NSProcessInfo::processInfo().endActivity(&held) };
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGMainDisplayID() -> u32;
+    fn CGDisplayIsAsleep(display: u32) -> u32;
+}
+
+#[link(name = "IOKit", kind = "framework")]
+unsafe extern "C" {
+    fn IOPMAssertionDeclareUserActivity(
+        name: *const std::ffi::c_void,
+        kind: u32,
+        id: *mut u32,
+    ) -> i32;
+    fn IOPMAssertionRelease(id: u32) -> i32;
+}
+
+/// Turns the screen on when it is asleep, as a touch of the mouse would (`kIOPMUserActiveLocal`).
+/// True when it was asleep.
+pub fn wake_screen() -> bool {
+    // SAFETY: plain calls without pointers.
+    if unsafe { CGDisplayIsAsleep(CGMainDisplayID()) } == 0 {
+        return false;
+    }
+    let name = NSString::from_str("TikTok live in progress, watching who is on camera");
+    let mut id = 0u32;
+    // SAFETY: an NSString is a CFStringRef (toll-free bridged) and lives through the call; `id`
+    // is a valid out pointer. kIOPMUserActiveLocal = 0. The screen is on once this returns; the
+    // assertion itself is not needed after that.
+    unsafe {
+        let name: *const NSString = &*name;
+        if IOPMAssertionDeclareUserActivity(name.cast(), 0, &mut id) == 0 {
+            IOPMAssertionRelease(id);
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Turns the real screen off for a few seconds: run by hand only,
+    /// `cargo test -p phang-native wakes_the_screen -- --ignored`.
+    #[test]
+    #[ignore]
+    fn wakes_the_screen() {
+        let asleep = || unsafe { CGDisplayIsAsleep(CGMainDisplayID()) } != 0;
+        assert!(!wake_screen(), "the screen was on: nothing to do");
+        std::process::Command::new("pmset")
+            .arg("displaysleepnow")
+            .status()
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        assert!(asleep(), "pmset did not turn the screen off");
+        assert!(wake_screen());
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        assert!(!asleep(), "the screen is still off");
+    }
 }
