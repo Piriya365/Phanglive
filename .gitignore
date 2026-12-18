@@ -1,6 +1,6 @@
 node_modules/
 web/dist/
-bin/
+/bin/
 shots/
 backend/backend
 .DS_Store
