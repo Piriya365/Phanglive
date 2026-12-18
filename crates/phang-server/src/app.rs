@@ -347,7 +347,7 @@ impl App {
             H::RoomComments => self.h_room_comments(r.p(0)),
             H::RoomReply => self.h_room_reply(r),
             H::RoomPin => self.h_room_pin(r),
-            H::KeeperState => self.h_keeper_state(),
+            H::KeeperState => self.h_keeper_state(r),
             H::KeeperChat => self.h_keeper_chat(r),
             H::KeeperOutbox => self.h_keeper_outbox(r),
             H::KeeperResult => self.h_keeper_result(r),

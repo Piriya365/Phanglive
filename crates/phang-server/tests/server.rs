@@ -1,12 +1,15 @@
 //! End-to-end checks against a real server on 127.0.0.1 with a temporary data folder (no
 //! network beyond loopback, never the user's real data).
 
+use std::sync::Arc;
+
 use phang_server::app::App;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 struct Server {
     port: u16,
+    app: Arc<App>,
     dir: tempfile::TempDir,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
     task: tokio::task::JoinHandle<()>,
@@ -30,11 +33,12 @@ async fn start() -> Server {
     let ln = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = ln.local_addr().unwrap().port();
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-    let task = tokio::spawn(phang_server::server::serve(ln, app, async {
+    let task = tokio::spawn(phang_server::server::serve(ln, Arc::clone(&app), async {
         let _ = rx.await;
     }));
     Server {
         port,
+        app,
         dir,
         stop: Some(tx),
         task,
@@ -205,5 +209,34 @@ async fn live_start_with_unusable_ffmpeg_records_the_error() {
     let (st, _, body) = call(s.port, "DELETE", "/api/accounts/a1/live", &h, "").await;
     assert_eq!(st, 409);
     assert!(body.contains("NOT_LIVE"));
+    s.shutdown().await;
+}
+
+/// Only a call from the Electron helper says that the live's own account has a window open; the
+/// desktop app asks with `via=hub`, for the shared account's windows.
+#[tokio::test(flavor = "multi_thread")]
+async fn asking_for_the_hub_is_no_sign_of_an_own_window() {
+    let s = start().await;
+    let h = local(s.port);
+    // Signed in, and without an @name, so the room is not looked up on TikTok.
+    rusqlite::Connection::open(s.dir.path().join("phanglive.db"))
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO accounts(id,name,cookie_enc,created_at) VALUES('a1','ร้าน','x','2026-01-01T00:00:00Z');",
+        )
+        .unwrap();
+    s.app.open_room("s1", &s.app.load_account("a1").unwrap());
+
+    let (st, _, body) = call(s.port, "GET", "/api/keeper/state?via=hub", &h, "").await;
+    assert_eq!(st, 200);
+    assert!(body.contains("\"sessionId\":\"s1\""), "{body}");
+    let (_, _, body) = call(s.port, "GET", "/api/live/s1/room", &h, "").await;
+    assert!(body.contains("\"keeperSeen\":\"\""), "{body}");
+
+    let (st, _, _) = call(s.port, "GET", "/api/keeper/state", &h, "").await;
+    assert_eq!(st, 200);
+    let (_, _, body) = call(s.port, "GET", "/api/live/s1/room", &h, "").await;
+    assert!(body.contains("\"keeperSeen\":\"2"), "{body}");
+    s.app.close_room("s1");
     s.shutdown().await;
 }
