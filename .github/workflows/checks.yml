@@ -1,0 +1,75 @@
+# Checks for every pull request and every push to main. Builds no release files: that is
+# windows.yml and scripts/release.sh.
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request stops the older run.
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    name: Web, Go and Supabase functions
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build:web
+      - run: npm test --if-present
+      - name: Go engine
+        working-directory: backend
+        run: go vet ./... && go test ./...
+      - name: phanglive-ingest
+        working-directory: supabase/functions/phanglive-ingest
+        run: deno test --frozen
+      - name: phanglive-roster
+        working-directory: supabase/functions/phanglive-roster
+        run: deno test --frozen
+
+  # On a Mac: the app's native code is macOS and Windows only (windows.yml compiles the other half).
+  rust:
+    name: Rust
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --all --check
+      # Without these the tests that compare with the Go engine, play a live with ffmpeg and
+      # look for faces skip themselves.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Go modules (the tests build the Go engine offline)
+        working-directory: backend
+        run: go mod download
+      - run: brew install ffmpeg
+      - run: node scripts/fetch-models.mjs
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked --no-fail-fast
