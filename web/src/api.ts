@@ -440,7 +440,7 @@ export interface HostLive {
   live: string;
   handle: string;
   /** What the last look at the video showed, when the live is on now. */
-  now?: { t: number; hosts: string[]; unknown: number; black: boolean } | null;
+  now?: { t: number; hosts: string[]; unknown: number; black: boolean; why?: string | null } | null;
   /** The channel's people or their photos changed after this live was looked at. */
   stale: boolean;
   /** Older lives: snapshots still on this computer (they can be looked at again). */

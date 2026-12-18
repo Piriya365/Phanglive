@@ -311,13 +311,20 @@ fn jpeg(image: &NSImage) -> Result<Vec<u8>, String> {
 /// What `beginActivity` gives back; ending it lets the computer sleep again.
 pub type AwakeToken = Retained<ProtocolObject<dyn NSObjectProtocol>>;
 
-/// "PreventUserIdleSystemSleep" in `pmset -g assertions`; also keeps App Nap away.
-pub fn begin_awake() -> Option<AwakeToken> {
+/// "PreventUserIdleSystemSleep" in `pmset -g assertions`; also keeps App Nap away. With
+/// `screen`, also "PreventUserIdleDisplaySleep": the screen stays on.
+pub fn begin_awake(screen: bool) -> Option<AwakeToken> {
+    let (options, why) = if screen {
+        (
+            NSActivityOptions::UserInitiated | NSActivityOptions::IdleDisplaySleepDisabled,
+            "TikTok live in progress, watching who is on camera",
+        )
+    } else {
+        (NSActivityOptions::UserInitiated, "TikTok live in progress")
+    };
     Some(
-        NSProcessInfo::processInfo().beginActivityWithOptions_reason(
-            NSActivityOptions::UserInitiated,
-            &NSString::from_str("TikTok live in progress"),
-        ),
+        NSProcessInfo::processInfo()
+            .beginActivityWithOptions_reason(options, &NSString::from_str(why)),
     )
 }
 

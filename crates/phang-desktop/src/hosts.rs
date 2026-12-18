@@ -42,6 +42,11 @@ pub const DIR: &str = "hosts";
 const EVERY: Duration = Duration::from_secs(3);
 /// On a slow computer, or with many lives: rest this many times as long as a look took.
 const REST: u32 = 4;
+/// No picture of the live for this long while it is on air (the video stopped and would not
+/// start again, or came out black): the page is loaded again.
+const STUCK: Duration = Duration::from_secs(120);
+/// At most this often.
+const STUCK_RELOAD_EVERY: Duration = Duration::from_secs(300);
 /// Looks further apart (ms) than this are not one line.
 const TOGETHER: i64 = 30_000;
 /// Faces smaller than this share of the picture's shorter side are not looked at.
@@ -260,6 +265,8 @@ pub struct Hosts {
     recheck: Mutex<Recheck>,
     /// The last error of a check (shown in the page).
     error: Mutex<Option<String>>,
+    /// Why a channel's live gives no picture now (`scripts::VIDEO_WHY_JS`), by channel.
+    why: Mutex<HashMap<String, String>>,
     sync: roster::Sync,
 }
 
@@ -334,6 +341,7 @@ impl Hosts {
             looking: Mutex::new(()),
             recheck: Mutex::new(Recheck::default()),
             error: Mutex::new(None),
+            why: Mutex::new(HashMap::new()),
             sync: roster::Sync::default(),
         };
         hosts.give_channels();
@@ -539,6 +547,27 @@ impl Hosts {
         Ok(())
     }
 
+    /// Why `handle`'s live gives no picture now; `None` once it does.
+    fn set_why(&self, handle: &str, why: Option<String>) {
+        let mut all = lock(&self.why);
+        let key = handle.to_ascii_lowercase();
+        match why {
+            Some(w) => {
+                if all.get(&key) != Some(&w) {
+                    eprintln!("hosts: {handle}: no picture: {w}");
+                }
+                all.insert(key, w);
+            }
+            None => {
+                all.remove(&key);
+            }
+        }
+    }
+
+    fn why_of(&self, handle: &str) -> Option<String> {
+        lock(&self.why).get(&handle.to_ascii_lowercase()).cloned()
+    }
+
     fn note_error(&self, handle: &str, e: Option<String>) {
         let mut error = lock(&self.error);
         if let Some(e) = &e
@@ -656,6 +685,7 @@ impl Hosts {
                         "now": on.then(|| json!({
                             "t": last.last(), "hosts": last.hosts,
                             "unknown": last.unknown, "black": last.black,
+                            "why": last.black.then(|| self.why_of(&head.handle)).flatten(),
                         })),
                         "stale": head.version < book.version_of(&head.handle),
                         "pictures": w.pictures.iter().filter(|f| f.is_file()).count(),
@@ -1035,6 +1065,8 @@ pub async fn watch(
     let mut steady = Steady::default();
     let mut of: Option<String> = None;
     let mut rest = EVERY;
+    // Since when the live has given no picture (only while it is on air and watched).
+    let mut blind: Option<Instant> = None;
     loop {
         tokio::time::sleep(rest).await;
         rest = EVERY;
@@ -1049,6 +1081,7 @@ pub async fn watch(
         };
         if !shell.hosts.on_for(&handle) || !here() {
             steady.clear();
+            blind = None;
             continue;
         }
         let grab = match phang_native::eval_json(window.as_ref(), scripts::FACE_FRAME_JS).await {
@@ -1062,7 +1095,16 @@ pub async fn watch(
         }
         if !here() {
             steady.clear();
+            blind = None;
             continue;
+        }
+        if grab.is_none() {
+            // Stopped while the screen was off, say: start it again (muted, as the page keeps it).
+            if let Ok(v) = phang_native::eval_json(window.as_ref(), scripts::RESUME_VIDEO_JS).await
+                && v == "started"
+            {
+                eprintln!("hosts {label}: the live video had stopped, started it again");
+            }
         }
         let live = lock(&shell.onair).live(&sid);
         if of.as_ref() != Some(&live.key) {
@@ -1087,6 +1129,32 @@ pub async fn watch(
         .map_err(|e| e.to_string())
         .and_then(|r| r);
         rest = EVERY.max(started.elapsed() * REST);
+        let seen = matches!(&looked, Ok((f, _)) if !f.black);
+        if seen {
+            shell.hosts.set_why(&handle, None);
+        } else {
+            let why = phang_native::eval_json(window.as_ref(), scripts::VIDEO_WHY_JS)
+                .await
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_string));
+            // From another site without its permission: load it once more asking for it.
+            if why
+                .as_deref()
+                .is_some_and(|w| w.starts_with("locked") && w.contains(" url "))
+                && let Ok(v) =
+                    phang_native::eval_json(window.as_ref(), scripts::VIDEO_CORS_JS).await
+                && v == "tried"
+            {
+                eprintln!("hosts {label}: the live video could not be read, loading it with CORS");
+            }
+            shell.hosts.set_why(&handle, why);
+        }
+        if seen {
+            blind = None;
+        } else if blind.get_or_insert_with(Instant::now).elapsed() >= STUCK {
+            blind = None;
+            crate::hub::reload_label(&shell, &label, STUCK_RELOAD_EVERY, "no live picture");
+        }
         let done = looked.and_then(|(frame, version)| match steady.push(frame) {
             Some(f) if shell.hosts.on_for(&handle) => {
                 shell.hosts.record(&handle, &live, f, version)

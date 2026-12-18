@@ -81,11 +81,28 @@ export function usePhotos(s: HostsState | null): (host: string) => string | unde
   return (host) => cache.get(first.get(host) ?? '');
 }
 
+const WHY: Record<string, string> = {
+  novideo: 'ไม่เจอวิดีโอในหน้าไลฟ์',
+  ended: 'วิดีโอจบแล้ว',
+  paused: 'วิดีโอหยุดอยู่ กำลังสั่งเล่นต่อ',
+  loading: 'วิดีโอกำลังโหลด',
+  locked: 'แอปอ่านภาพจากวิดีโอนี้ไม่ได้',
+  dark: 'ภาพที่อ่านได้เป็นสีดำ',
+  ok: 'อ่านภาพได้แล้ว รอรอบถัดไป',
+};
+
+/** Why the video gives no picture, in words, with what the app saw in brackets. */
+function whyText(why?: string | null): string {
+  if (!why) return '';
+  const [word, ...rest] = why.split(' ');
+  return ` · ${WHY[word] ?? word}${rest.length ? ` (${rest.join(' ')})` : ''}`;
+}
+
 /** Who the last look at the video showed, each with how long they have been on this time. */
 export function onCamera(l: HostLive, s: HostsState): { people: { id: string; name: string; ms: number }[]; note: string } {
   const f = l.now;
   if (!f) return { people: [], note: '' };
-  if (f.black) return { people: [], note: 'วิดีโอยังไม่เล่น' };
+  if (f.black) return { people: [], note: `วิดีโอยังไม่เล่น${whyText(f.why)}` };
   const names = namesOf(s);
   const people = f.hosts.map((id) => {
     const last = l.summary.people.find((p) => p.id === id)?.spans.at(-1);

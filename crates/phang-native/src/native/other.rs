@@ -38,7 +38,7 @@ pub async fn snapshot_jpeg<R: Runtime>(_webview: &Webview<R>) -> Result<Vec<u8>,
     Err(MSG_UNSUPPORTED.to_string())
 }
 
-pub fn begin_awake() -> Option<()> {
+pub fn begin_awake(_screen: bool) -> Option<()> {
     None
 }
 

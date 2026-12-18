@@ -1,6 +1,8 @@
 //! No sleep while a live is on (electron/main.js `startPowerGuard`): a live sent from this app,
 //! or a channel added by @handle that is on air now. Waiting for a channel to go live does not
-//! count, or a computer left with the app open would never sleep.
+//! count, or a computer left with the app open would never sleep. While such a live is on and
+//! its channel has the face check on, the screen stays on too: with the screen off macOS stops
+//! drawing the hidden live window's video, and nobody can be seen.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -10,6 +12,7 @@ use serde_json::Value;
 
 use crate::app::{Shell, lock};
 use crate::onair::{OnAir, watches_channel};
+use phang_native::Keep;
 
 const EVERY: Duration = Duration::from_secs(15);
 
@@ -29,23 +32,50 @@ pub async fn run_loop(shell: Arc<Shell>) {
         let Ok(lives) = shell.api.get("/api/live").await else {
             continue;
         };
-        let watched: Vec<String> = lock(&shell.hubs).keys().cloned().collect();
-        let on = live_now(&lives, &watched, &lock(&shell.onair), Instant::now());
-        if awake.set(on) {
-            eprintln!("awake: {}", if on { "live on, no sleep" } else { "off" });
+        let hubs: Vec<(String, String)> = lock(&shell.hubs)
+            .iter()
+            .map(|(s, e)| (s.clone(), e.handle.clone()))
+            .collect();
+        let watched: Vec<(String, bool)> = hubs
+            .into_iter()
+            .map(|(s, h)| (s, shell.hosts.on_for(&h)))
+            .collect();
+        let keep = keep(&lives, &watched, &lock(&shell.onair), Instant::now());
+        if awake.set(keep) {
+            eprintln!(
+                "awake: {}",
+                match keep {
+                    Keep::Off => "off",
+                    Keep::Computer => "live on, no sleep",
+                    Keep::Screen => "live on with the face check, screen stays on",
+                }
+            );
         }
     }
 }
 
-/// `lives` is `GET /api/live`; `watched` the session ids with a hub window open.
-fn live_now(lives: &Value, watched: &[String], onair: &OnAir, now: Instant) -> bool {
-    lives
+/// `lives` is `GET /api/live`; `watched` the session ids with a hub window open, each with
+/// whether its channel has the face check on.
+fn keep(lives: &Value, watched: &[(String, bool)], onair: &OnAir, now: Instant) -> Keep {
+    let own = lives
         .get("items")
         .and_then(Value::as_array)
-        .is_some_and(|l| !l.is_empty())
-        || watched
-            .iter()
-            .any(|s| watches_channel(s) && onair.on_air(s, now))
+        .is_some_and(|l| !l.is_empty());
+    // A hub of an own live counts while an own live is on; a channel's, while it is on air.
+    let live = |s: &str| {
+        if watches_channel(s) {
+            onair.on_air(s, now)
+        } else {
+            own
+        }
+    };
+    if watched.iter().any(|(s, faces)| *faces && live(s)) {
+        Keep::Screen
+    } else if own || watched.iter().any(|(s, _)| watches_channel(s) && live(s)) {
+        Keep::Computer
+    } else {
+        Keep::Off
+    }
 }
 
 #[cfg(test)]
@@ -57,19 +87,40 @@ mod tests {
     fn awake_only_while_live() {
         let now = Instant::now();
         let none = json!({"items": []});
-        let watched = ["x-1".to_string()];
+        let own = json!({"items": [{}]});
+        let w = |faces| vec![("x-1".to_string(), faces)];
         let mut air = OnAir::default();
-        assert!(!live_now(&none, &watched, &air, now), "waiting for a live");
-        assert!(
-            live_now(&json!({"items": [{}]}), &[], &air, now),
-            "own live"
+        assert_eq!(
+            keep(&none, &w(true), &air, now),
+            Keep::Off,
+            "waiting for a live"
         );
+        assert_eq!(keep(&own, &[], &air, now), Keep::Computer, "own live");
         air.frame("x-1", &[], false, now, chrono::Utc::now());
-        assert!(live_now(&none, &watched, &air, now), "channel on air");
-        assert!(!live_now(&none, &[], &air, now), "no longer watched");
+        assert_eq!(
+            keep(&none, &w(false), &air, now),
+            Keep::Computer,
+            "channel on air"
+        );
+        assert_eq!(
+            keep(&none, &w(true), &air, now),
+            Keep::Screen,
+            "face check on"
+        );
+        assert_eq!(keep(&none, &[], &air, now), Keep::Off, "no longer watched");
         let later = now + crate::onair::QUIET + Duration::from_secs(1);
-        assert!(!live_now(&none, &watched, &air, later), "live is over");
+        assert_eq!(
+            keep(&none, &w(true), &air, later),
+            Keep::Off,
+            "live is over"
+        );
         // An own live that has ended may leave its hub window for a moment.
-        assert!(!live_now(&none, &["s1".to_string()], &air, now));
+        let ended = [("s1".to_string(), true)];
+        assert_eq!(keep(&none, &ended, &air, now), Keep::Off);
+        assert_eq!(
+            keep(&own, &ended, &air, now),
+            Keep::Screen,
+            "own live, face check on"
+        );
     }
 }
