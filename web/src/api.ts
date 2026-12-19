@@ -289,12 +289,21 @@ export class ApiError extends Error {
   }
 }
 
+/** Sent to the window when something was changed: every page on screen asks again. */
+export const CHANGED = 'phang-changed';
+let telling: ReturnType<typeof setTimeout> | undefined;
+export function changed() {
+  clearTimeout(telling);
+  telling = setTimeout(() => window.dispatchEvent(new Event(CHANGED)), 50);
+}
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(`/api${path}`, {
     method,
     headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
+  if (method !== 'GET') changed();
   if (res.status === 204) return undefined as T;
   const data = await res.json().catch(() => null);
   if (!res.ok) {
@@ -391,7 +400,8 @@ export interface DesktopBridge {
   monitorLive?: (handle: string) => Promise<{ ok: boolean; error?: string }>;
   monitorWall?: () => Promise<{ ok: boolean; count?: number; error?: string }>;
   fetchStreamKey: (accountId: string) => Promise<{ ok: boolean; server?: string; keyHint?: string; error?: string; partial?: boolean }>;
-  openDataFolder: () => Promise<void>;
+  /** Opens the app's data folder, or with `true` the folder of its log files. */
+  openDataFolder: (logs?: boolean) => Promise<string | void>;
   openExternal: (url: string) => Promise<void>;
   /** Opens the folder of live snapshots (one every 30 s); returns "" or an error text. New in the Tauri build. */
   openCaptures?: (handle: string) => Promise<string>;
@@ -405,6 +415,8 @@ export interface DesktopBridge {
     /** Per channel (lower-case @name); the others follow `shared`. */
     settings?: { shared: CaptureState; own: Record<string, CaptureState> };
   }>;
+  /** How many snapshots are in a channel's folder now, or with `server` how many it has there (and comments). Null: can't be told. */
+  stored?: (handle: string, server?: boolean) => Promise<{ snapshots: number; comments?: number } | null>;
   /** The last snapshot of a live: base64 JPEG, where the video is in it (shares: left, top, width, height), ms since 1970. */
   lastSnapshot?: (sessionId: string) => Promise<{ jpeg: string; area: [number, number, number, number] | null; at: number } | null>;
   /** The channels' TikTok pictures: lower-case @name → data address. With a @name, that one is looked up again first. */
@@ -430,10 +442,33 @@ export type HostsRequest =
   | { op: 'removeHost'; host: string }
   | { op: 'addPhoto'; host: string; /** base64 */ jpeg: string }
   | { op: 'removePhoto' | 'photo'; photo: string }
-  | { op: 'recheck' | 'removeLive'; live: string }
+  | { op: 'recheck' | 'removeLive' | 'removeRecap'; live: string }
+  | { op: 'recaps'; /** answers RecapsState */ handle: string; all: boolean }
   | { op: 'syncStart'; consent: boolean }
   | { op: 'syncJoin'; code: string; consent: boolean }
   | { op: 'syncStop'; /** delete the shared list, for every computer */ wipe: boolean };
+
+/** What a live was like; written down while it is on. Times are ms since 1970. */
+export interface LiveRecap {
+  live: string;
+  from: number;
+  to: number;
+  on: boolean;
+  comments: number;
+  /** How many people wrote them. */
+  writers: number;
+  /** Minutes a bar. */
+  step: number;
+  bars: { t: number; n: number }[];
+  /** The stretch with the most comments. */
+  peak: [number, number] | null;
+  /** Most asked first. */
+  topics: { key: string; n: number; examples: string[] }[];
+  /** Who was on camera, longest first, whichever computer saw them; and during `peak`. */
+  people: { id: string; ms: number }[];
+  peakPeople: string[];
+}
+export interface RecapsState { lives: LiveRecap[]; more: boolean }
 
 /** Times are ms since 1970. */
 export interface HostLive {
@@ -460,8 +495,10 @@ export interface HostsState {
   lives: HostLive[];
   /** Channels (lower case) with older lives than these. */
   more: string[];
-  /** Time on camera (ms) today, in the last 7 days and this month; `handle` in lower case. */
+  /** Time on camera (ms) today, in the last 7 days and this month, on every computer with the same list; `handle` in lower case. */
   hours: { handle: string; host: string; today: number; week: number; month: number }[];
+  /** The pieces behind `hours` from midnight on. */
+  today: { handle: string; host: string; spans: [number, number][] }[];
   recheck: { live: string; done: number; total: number; running: boolean; error?: string | null };
   error?: string | null;
   /** The same list on several computers. */
@@ -475,6 +512,8 @@ export interface HostsState {
     ended: boolean;
     /** Photos still to come. */
     waiting: number;
+    /** Other computers whose times are counted too. */
+    computers: number;
   };
 }
 

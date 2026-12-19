@@ -11,10 +11,12 @@
 //! seller shares the list with their other computers (`roster.rs`, encrypted):
 //! - `book.json`: channels it is on for; hosts with their channels, consent and photos' face vectors
 //! - `sent.json`: which lives' times the cloud has, to send them again when they change
+//! - `others.json`: when the same people were on camera on the seller's other computers (`others.rs`)
 //! - `photos/<id>.jpg`: the photos
 //! - `lives/<name>.jsonl`: one line about the live, then one for each time what is seen changes:
 //!   which hosts, and how many faces of nobody enrolled (only the number, nothing about the face)
 
+mod others;
 pub mod roster;
 
 use std::collections::{BTreeMap, HashMap};
@@ -35,7 +37,7 @@ use crate::app::{Shell, lock};
 use crate::cloud::{self, Entry, Outbox, PersonOut, SpanOut};
 use crate::ids;
 use crate::onair::{LiveRef, PageVideo};
-use crate::scripts;
+use crate::{recap, scripts};
 
 pub const DIR: &str = "hosts";
 /// How often the live video is looked at (a look takes about a quarter of a second).
@@ -59,7 +61,7 @@ const MAX_HOSTS: usize = 50;
 /// How old (ms) the last look may be for "on camera now".
 const NOW: i64 = 30_000;
 /// How often changed times are put in the cloud's outbox.
-const SHARE_EVERY: Duration = Duration::from_secs(60);
+const SHARE_EVERY: Duration = Duration::from_secs(30);
 /// The cloud's key for everybody not on the list, together.
 const UNKNOWN: &str = "unknown";
 /// The cloud takes this many pieces of time a person.
@@ -237,6 +239,14 @@ pub enum Op {
     RemoveLive {
         live: String,
     },
+    /// What a channel's lives were like (see `recap.rs`), with who was on camera.
+    Recaps {
+        handle: String,
+        all: bool,
+    },
+    RemoveRecap {
+        live: String,
+    },
     /// One list on several computers (see `roster.rs`).
     SyncStart {
         consent: bool,
@@ -268,6 +278,7 @@ pub struct Hosts {
     /// Why a channel's live gives no picture now (`scripts::VIDEO_WHY_JS`), by channel.
     why: Mutex<HashMap<String, String>>,
     sync: roster::Sync,
+    others: Mutex<others::Others>,
 }
 
 struct Tail {
@@ -298,7 +309,7 @@ fn is_id(s: &str) -> bool {
 }
 
 /// A live's file name: its key with everything else than letters and digits as `_`.
-fn live_name(key: &str) -> String {
+pub fn live_name(key: &str) -> String {
     key.chars()
         .take(90)
         .map(|c| {
@@ -324,7 +335,7 @@ impl Hosts {
         let book = match fs::read(dir.join("book.json")) {
             Ok(b) => serde_json::from_slice(&b).unwrap_or_else(|e| {
                 // Keep what can't be read: the next save would overwrite it.
-                eprintln!("hosts: book.json: {e}");
+                phang_log::log!("hosts: book.json: {e}");
                 let _ = fs::rename(dir.join("book.json"), dir.join("book.broken.json"));
                 Book::default()
             }),
@@ -343,9 +354,11 @@ impl Hosts {
             error: Mutex::new(None),
             why: Mutex::new(HashMap::new()),
             sync: roster::Sync::default(),
+            others: Mutex::default(),
         };
         hosts.give_channels();
         hosts.open_sync();
+        hosts.open_others();
         hosts
     }
 
@@ -374,7 +387,7 @@ impl Hosts {
             Ok(())
         });
         if let Err(e) = done {
-            eprintln!("hosts: channels: {e}");
+            phang_log::log!("hosts: channels: {e}");
         }
     }
 
@@ -384,7 +397,7 @@ impl Hosts {
             .get_or_init(|| Engine::load(&self.models))
             .as_ref()
             .map_err(|e| {
-                eprintln!("hosts: models: {e}");
+                phang_log::log!("hosts: models: {e}");
                 "เปิดตัวจับใบหน้าไม่ได้ ลองติดตั้งแอปใหม่".to_string()
             })
     }
@@ -551,15 +564,19 @@ impl Hosts {
     fn set_why(&self, handle: &str, why: Option<String>) {
         let mut all = lock(&self.why);
         let key = handle.to_ascii_lowercase();
+        let word = |w: &str| w.split(' ').next().map(str::to_string);
         match why {
             Some(w) => {
-                if all.get(&key) != Some(&w) {
-                    eprintln!("hosts: {handle}: no picture: {w}");
+                // The rest of it (how dark, say) is another at every look.
+                if all.get(&key).map(|o| word(o)) != Some(word(&w)) {
+                    phang_log::log!("hosts: {handle}: no picture: {w}");
                 }
                 all.insert(key, w);
             }
             None => {
-                all.remove(&key);
+                if all.remove(&key).is_some() {
+                    phang_log::log!("hosts: {handle}: picture is back");
+                }
             }
         }
     }
@@ -573,7 +590,7 @@ impl Hosts {
         if let Some(e) = &e
             && error.as_ref() != Some(e)
         {
-            eprintln!("hosts: {handle}: {e}");
+            phang_log::log!("hosts: {handle}: {e}");
         }
         *error = e;
     }
@@ -695,6 +712,13 @@ impl Hosts {
             })
             .collect();
         lives.sort_by_key(|l| -l.0);
+        let p = Periods::now();
+        let spans = {
+            let others = lock(&self.others);
+            let here = all.iter().flat_map(|(_, w)| times_of(w));
+            by_person(here.chain(others.of(&book)), p.week.min(p.month))
+        };
+        let (hours, today) = (hours(&spans, &p), since(&spans, p.today));
         json!({
             "channels": book.channels,
             "hosts": book.hosts.iter().map(|h| json!({
@@ -703,7 +727,8 @@ impl Hosts {
             })).collect::<Vec<_>>(),
             "lives": lives.into_iter().map(|l| l.1).collect::<Vec<_>>(),
             "more": more,
-            "hours": hours(all.iter().map(|(_, w)| w.as_ref()), &Periods::now()),
+            "hours": hours,
+            "today": today,
             "recheck": lock(&self.recheck).clone(),
             "error": lock(&self.error).clone(),
             "sync": self.sync_state(),
@@ -825,19 +850,57 @@ impl Hosts {
 
     /// When one person was on camera on a channel, from the first live kept here to now.
     fn times(&self, host: &str, handle: &str) -> Vec<[i64; 2]> {
-        let lives = self
+        let one = self.people_on(handle).remove(host);
+        one.unwrap_or_default()
+    }
+
+    /// Everyone's time on a channel, by id, here and on the seller's other computers.
+    fn people_on(&self, handle: &str) -> BTreeMap<String, Vec<[i64; 2]>> {
+        let book = lock(&self.book).clone();
+        let here: Vec<Arc<Worked>> = self
             .live_files()
             .into_iter()
-            .filter_map(|p| self.worked(&p));
-        joined(
-            lives
-                .filter(|w| w.head.handle.eq_ignore_ascii_case(handle))
-                .flat_map(|w| {
-                    let one = w.summary.people.iter().find(|p| p.id == host);
-                    one.map_or_else(Vec::new, |p| p.spans.clone())
-                })
-                .collect(),
-        )
+            .filter_map(|p| self.worked(&p))
+            .collect();
+        let others = lock(&self.others);
+        let all = here.iter().flat_map(|w| times_of(w));
+        by_person(all.chain(others.of(&book)), 0)
+            .into_iter()
+            .filter(|((h, _), _)| h.eq_ignore_ascii_case(handle))
+            .map(|((_, host), spans)| (host, spans))
+            .collect()
+    }
+
+    /// The channel's lives as `recap.rs` wrote them down, each with its people, longest first.
+    fn recaps(&self, handle: &str, limit: usize) -> Value {
+        let data = self.dir.parent().unwrap_or(&self.dir);
+        let (lives, more) = recap::of_channel(data, handle, limit, now_ms());
+        let people = self.people_on(handle);
+        let lives: Vec<Value> = lives
+            .into_iter()
+            .map(|r| {
+                let of = |[from, to]: [i64; 2]| {
+                    let mut v: Vec<(i64, &String)> = people
+                        .iter()
+                        .map(|(id, s)| (time_in(s, from, to), id))
+                        .filter(|x| x.0 > 0)
+                        .collect();
+                    v.sort_unstable_by(|a, b| b.cmp(a));
+                    v
+                };
+                let on = of([r.from, r.to]);
+                let peak = r.peak.map(of).unwrap_or_default();
+                let mut v = json!(r);
+                v["people"] = json!(
+                    on.iter()
+                        .map(|(ms, id)| json!({"id": id, "ms": ms}))
+                        .collect::<Vec<_>>()
+                );
+                v["peakPeople"] = json!(peak.iter().map(|x| x.1).collect::<Vec<_>>());
+                v
+            })
+            .collect();
+        json!({"lives": lives, "more": more})
     }
 
     /// The people of a live as the cloud gets them: names and times, nothing else.
@@ -992,12 +1055,50 @@ impl Periods {
     }
 }
 
-/// Time on camera from `from` on, where pieces that overlap count once.
-fn time_since(spans: &[[i64; 2]], from: i64) -> i64 {
-    joined(spans.to_vec())
+/// How much of `spans` (that don't overlap) lies between two moments.
+fn time_in(spans: &[[i64; 2]], from: i64, to: i64) -> i64 {
+    spans
         .iter()
-        .map(|[a, b]| (b - a.max(&from)).max(0))
+        .map(|[a, b]| (b.min(&to) - a.max(&from)).max(0))
         .sum()
+}
+
+/// Channel, person (their id), when they were on camera.
+type Time<'a> = (&'a str, &'a str, &'a [[i64; 2]]);
+/// By channel (lower case) and person.
+type Spans = BTreeMap<(String, String), Vec<[i64; 2]>>;
+
+fn times_of(w: &Worked) -> impl Iterator<Item = Time<'_>> {
+    let people = w.summary.people.iter();
+    people.map(|p| (w.head.handle.as_str(), p.id.as_str(), p.spans.as_slice()))
+}
+
+/// What ended after `from`. Time that two computers saw, or two lives share, counts once.
+fn by_person<'a>(times: impl Iterator<Item = Time<'a>>, from: i64) -> Spans {
+    let mut all = Spans::new();
+    for (handle, host, spans) in times {
+        let late = spans.iter().filter(|s| s[1] > from).copied();
+        let mut late = late.peekable();
+        if late.peek().is_some() {
+            let key = (handle.to_ascii_lowercase(), host.to_string());
+            all.entry(key).or_default().extend(late);
+        }
+    }
+    for s in all.values_mut() {
+        *s = joined(std::mem::take(s));
+    }
+    all
+}
+
+/// Each person's pieces from `from` on, for the page.
+fn since(all: &Spans, from: i64) -> Vec<Value> {
+    all.iter()
+        .filter_map(|((handle, host), spans)| {
+            let late = spans.iter().filter(|s| s[1] > from);
+            let late: Vec<[i64; 2]> = late.map(|[a, b]| [*a.max(&from), *b]).collect();
+            (!late.is_empty()).then(|| json!({"handle": handle, "host": host, "spans": late}))
+        })
+        .collect()
 }
 
 /// In order, with pieces that touch or overlap made one.
@@ -1014,18 +1115,12 @@ fn joined(mut spans: Vec<[i64; 2]>) -> Vec<[i64; 2]> {
 }
 
 /// Each person's time per channel in each period, most this month first.
-fn hours<'a>(lives: impl Iterator<Item = &'a Worked>, p: &Periods) -> Vec<Value> {
-    let mut spans: BTreeMap<(String, &str), Vec<[i64; 2]>> = BTreeMap::new();
-    for w in lives.filter(|w| w.summary.end > p.week.min(p.month)) {
-        for x in &w.summary.people {
-            let key = (w.head.handle.to_ascii_lowercase(), x.id.as_str());
-            spans.entry(key).or_default().extend(&x.spans);
-        }
-    }
+fn hours(spans: &Spans, p: &Periods) -> Vec<Value> {
     let mut out: Vec<(i64, Value)> = spans
-        .into_iter()
+        .iter()
         .map(|((handle, host), s)| {
-            let [today, week, month] = [p.today, p.week, p.month].map(|from| time_since(&s, from));
+            let [today, week, month] =
+                [p.today, p.week, p.month].map(|from| time_in(s, from, i64::MAX));
             let row = json!({
                 "handle": handle, "host": host, "today": today, "week": week, "month": month,
             });
@@ -1048,7 +1143,7 @@ pub async fn share_loop(shell: Arc<Shell>) {
             tauri::async_runtime::spawn_blocking(move || s.hosts.share(&Outbox::new(&s.data_dir)))
                 .await;
         if let Ok(Err(e)) = done {
-            eprintln!("hosts: share: {e}");
+            phang_log::log!("hosts: share: {e}");
         }
     }
 }
@@ -1103,7 +1198,7 @@ pub async fn watch(
             if let Ok(v) = phang_native::eval_json(window.as_ref(), scripts::RESUME_VIDEO_JS).await
                 && v == "started"
             {
-                eprintln!("hosts {label}: the live video had stopped, started it again");
+                phang_log::log!("hosts {label}: the live video had stopped, started it again");
             }
         }
         let live = lock(&shell.onair).live(&sid);
@@ -1145,7 +1240,9 @@ pub async fn watch(
                     phang_native::eval_json(window.as_ref(), scripts::VIDEO_CORS_JS).await
                 && v == "tried"
             {
-                eprintln!("hosts {label}: the live video could not be read, loading it with CORS");
+                phang_log::log!(
+                    "hosts {label}: the live video could not be read, loading it with CORS"
+                );
             }
             shell.hosts.set_why(&handle, why);
         }
@@ -1321,6 +1418,13 @@ fn answer(shell: &Arc<Shell>, op: Op) -> Result<Value, String> {
             let _held = lock(&h.files);
             fs::remove_file(path).map_err(|e| e.to_string())?;
             Ok(ok)
+        }
+        Op::Recaps { handle, all } => Ok(h.recaps(&channel(&handle)?, if all { 500 } else { 5 })),
+        Op::RemoveRecap { live } => {
+            if !is_id(&live) {
+                return Err("ไม่มีสรุปนี้แล้ว".into());
+            }
+            recap::remove(&shell.data_dir, &live).map(|()| ok)
         }
         Op::SyncStart { .. } | Op::SyncJoin { .. } | Op::SyncStop { .. } => Ok(ok),
     }
@@ -1580,8 +1684,9 @@ mod tests {
 
     #[test]
     fn hours_count_from_midnight_and_once() {
-        assert_eq!(time_since(&[[0, 10], [5, 20], [30, 40]], 8), 22);
-        assert_eq!(time_since(&[[0, 10]], 50), 0);
+        assert_eq!(time_in(&[[0, 20], [30, 40]], 8, i64::MAX), 22);
+        assert_eq!(time_in(&[[0, 20], [30, 40]], 8, 35), 17);
+        assert_eq!(time_in(&[[0, 10]], 50, 60), 0);
         let (dir, h) = scratch("hours");
         let path = live(&h, "Shop", "l1", &[line(0, &["a"]), line(60_000, &["a"])]);
         let w = h.worked(&path).unwrap();
@@ -1590,7 +1695,8 @@ mod tests {
             week: 30_000,
             month: 0,
         };
-        let got = hours([w.as_ref()].into_iter(), &p);
+        let spans = by_person(times_of(&w), p.week.min(p.month));
+        let got = hours(&spans, &p);
         let want = json!([{"handle": "shop", "host": "a", "today": 60_000, "week": 90_000, "month": 120_000}]);
         assert_eq!(json!(got), want);
         let n = Periods::now();

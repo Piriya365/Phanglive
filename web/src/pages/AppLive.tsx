@@ -26,7 +26,7 @@ export function ConnectionBadge({ a }: { a: Account }) {
 }
 
 function ClipsTab({ a, onChange }: { a: Account; onChange: () => void }) {
-  const playlists = usePoll(() => api.playlists(), 0);
+  const playlists = usePoll(() => api.playlists(), 5000);
   const [title, setTitle] = useState(a.title);
   useEffect(() => setTitle(a.title), [a.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const live = a.live;
@@ -210,7 +210,7 @@ function AutoTab({ a, onChange }: { a: Account; onChange: () => void }) {
 }
 
 function ChatTab({ a }: { a: Account }) {
-  const rules = usePoll(() => api.rules(a.id), 0, [a.id]);
+  const rules = usePoll(() => api.rules(a.id), 5000, [a.id]);
   const [kw, setKw] = useState('');
   const [resp, setResp] = useState('');
   const [mt, setMt] = useState<Rule['matchType']>('contains');

@@ -21,12 +21,13 @@ pub fn phang_shim(origin: &str) -> String {
     showReplyHub: (sessionId) => call('phang_show_reply_hub', {{ sessionId }}),
     monitorLive: (handle) => call('phang_monitor_live', {{ handle }}),
     monitorWall: () => call('phang_monitor_wall'),
-    openDataFolder: () => call('phang_open_data_folder'),
+    openDataFolder: (logs) => call('phang_open_data_folder', {{ logs: logs === true }}),
     openExternal: (url) => call('phang_open_external', {{ url }}),
     openCaptures: (handle) => call('phang_open_captures', {{ handle }}),
     captureSettings: (patch) => call('phang_capture_settings', {{ patch }}),
     pickCaptureFolder: (handle) => call('phang_pick_capture_folder', {{ handle }}),
     captureStatus: () => call('phang_capture_status', {{}}),
+    stored: (handle, server) => call('phang_stored', {{ handle, server: server === true }}),
     lastSnapshot: (sessionId) => call('phang_last_snapshot', {{ sessionId }}),
     avatars: (handle) => call('phang_avatars', {{ handle }}),
     openPrivacySettings: () => call('phang_open_privacy_settings', {{}}),
@@ -58,6 +59,7 @@ pub const SHIM_FUNCTIONS: &[&str] = &[
     "captureSettings",
     "pickCaptureFolder",
     "captureStatus",
+    "stored",
     "lastSnapshot",
     "avatars",
     "openPrivacySettings",
@@ -423,9 +425,9 @@ mod tests {
         }
         assert!(s.contains(r#"location.origin !== "http://127.0.0.1:5000""#));
         // Electron's preload exposed these 11; `openCaptures`, `captureSettings`,
-        // `pickCaptureFolder`, `captureStatus`, `openPrivacySettings`, `saveComments`, `hosts`
+        // `pickCaptureFolder`, `captureStatus`, `stored`, `openPrivacySettings`, `saveComments`, `hosts`
         // and the three `update*` are new.
-        assert_eq!(SHIM_FUNCTIONS.len(), 23);
+        assert_eq!(SHIM_FUNCTIONS.len(), 24);
     }
 
     #[test]

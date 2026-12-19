@@ -32,6 +32,8 @@ use crate::cloud;
 const FILE: &str = "sync.json";
 /// How often the others' changes are looked for.
 const EVERY: Duration = Duration::from_secs(180);
+/// …while a live is on, when the other computers' times change all the time.
+const EVERY_LIVE: Duration = Duration::from_secs(30);
 const AFTER_ERROR: Duration = Duration::from_secs(60);
 /// Changes made here go together when they come right after each other (ten photos, say).
 const SETTLE: Duration = Duration::from_secs(2);
@@ -319,6 +321,8 @@ struct Remote {
     http: reqwest::Client,
     url: String,
     code: Code,
+    /// Which of the seller's computers this is, where that matters.
+    device: Option<cloud::Device>,
 }
 
 impl Remote {
@@ -327,14 +331,19 @@ impl Remote {
             http: cloud::http(),
             url: url.to_string(),
             code,
+            device: None,
         }
     }
 
     async fn call(&self, method: Method, path: &str, body: Vec<u8>) -> Result<Vec<u8>, Fail> {
         let offline = |_| Fail::Other(NO_NETWORK.into());
-        let resp = self
-            .http
-            .request(method, format!("{}{path}", self.url))
+        let mut req = self.http.request(method, format!("{}{path}", self.url));
+        if let Some(d) = &self.device {
+            req = req
+                .header("x-phang-device", &d.id)
+                .header("x-phang-device-secret", &d.secret);
+        }
+        let resp = req
             .header("x-phang-roster", self.code.hex("id"))
             .header(
                 "authorization",
@@ -420,6 +429,8 @@ impl Hosts {
         }
         *lock(&self.sync.code) = code;
         *lock(&self.sync.status) = Status::default();
+        // Another code, other computers.
+        self.forget_others();
         Ok(())
     }
 
@@ -435,6 +446,7 @@ impl Hosts {
         v["available"] = json!(endpoint().is_some());
         v["code"] = json!(code.map(|c| c.to_string()));
         v["waiting"] = json!(code.map_or(0, |_| self.missing().len()));
+        v["computers"] = self.computers();
         v
     }
 
@@ -562,7 +574,7 @@ impl Hosts {
             Err(Fail::None) => {
                 // Deleted from another computer. What is here stays.
                 if let Err(e) = self.save_code(None) {
-                    eprintln!("hosts: sync: {e}");
+                    phang_log::log!("hosts: sync: {e}");
                 }
                 lock(&self.sync.status).ended = true;
             }
@@ -573,10 +585,54 @@ impl Hosts {
                 };
                 let mut s = lock(&self.sync.status);
                 if s.error.as_ref() != Some(&e) {
-                    eprintln!("hosts: sync: {e}");
+                    phang_log::log!("hosts: sync: {e}");
                 }
                 s.error = Some(e);
             }
+        }
+    }
+
+    /// This computer, as the cloud knows it (see `cloud.rs`).
+    fn device(&self) -> Result<cloud::Device, String> {
+        let data = self.dir.parent().ok_or("no data folder")?;
+        cloud::Device::load_or_create(&data.join(cloud::DIR)).map_err(|e| e.to_string())
+    }
+
+    /// Fetches what the other computers saw (`others.rs`). Held: `known`, so that the code can't
+    /// change meanwhile.
+    async fn times_now(&self, url: &str, known: &mut Known) -> Result<(), String> {
+        self.times_once(url, known).await?;
+        if lock(&self.others).wants_all() {
+            self.times_once(url, known).await?;
+        }
+        Ok(())
+    }
+
+    async fn times_once(&self, url: &str, _known: &mut Known) -> Result<(), String> {
+        let Some(code) = *lock(&self.sync.code) else {
+            return Ok(());
+        };
+        let mut remote = Remote::new(url, code);
+        remote.device = Some(self.device()?);
+        let (from, path) = {
+            let others = lock(&self.others);
+            let (from, tag) = others.ask(now_ms());
+            let mut q = url::form_urlencoded::Serializer::new(String::new());
+            q.append_pair("from", &from.to_string());
+            q.append_pair("have", tag);
+            (from, format!("/v1/times?{}", q.finish()))
+        };
+        match remote.call(Method::GET, &path, Vec::new()).await {
+            Ok(b) => {
+                let a = serde_json::from_slice(&b).map_err(|e| e.to_string())?;
+                self.take_others(from, a)
+            }
+            // The list was deleted (the next pass sees to it), or this computer has sent nothing
+            // to the cloud yet.
+            Err(Fail::None) => Ok(()),
+            Err(Fail::Other(e)) if e.contains("unknown_device") => Ok(()),
+            Err(Fail::Other(e)) => Err(e),
+            Err(Fail::Changed) => Err("changed".into()),
         }
     }
 
@@ -635,6 +691,17 @@ impl Hosts {
         let Some(code) = *lock(&self.sync.code) else {
             return Ok(());
         };
+        if let (false, Some(url)) = (wipe, url) {
+            // The others stop counting this computer's times. Without a network it stops all the
+            // same; they go on having its times.
+            let mut remote = Remote::new(url, code);
+            remote.device = self.device().ok();
+            if remote.device.is_some()
+                && let Err(e) = remote.call(Method::DELETE, "/v1/device", Vec::new()).await
+            {
+                phang_log::log!("hosts: sync: leaving: {e:?}");
+            }
+        }
         if wipe {
             let remote = Remote::new(url.ok_or(NO_CLOUD)?, code);
             let gone = remote.call(Method::DELETE, "/v1/roster", Vec::new()).await;
@@ -665,6 +732,7 @@ pub async fn stop(shell: &Shell, wipe: bool) -> Result<(), String> {
 /// For as long as the app runs: right after a change here, and now and then for the others'.
 pub async fn run_loop(shell: std::sync::Arc<Shell>, url: String) {
     let h = &shell.hosts;
+    let mut said = None;
     loop {
         if shell.quitting.load(std::sync::atomic::Ordering::SeqCst) {
             return;
@@ -672,9 +740,30 @@ pub async fn run_loop(shell: std::sync::Arc<Shell>, url: String) {
         {
             let mut known = h.sync.known.lock().await;
             h.sync_now(&url, &mut known).await;
+            let e = h.times_now(&url, &mut known).await.err();
+            if e != said {
+                match &e {
+                    Some(e) => phang_log::log!("hosts: the other computers' times: {e}"),
+                    None => phang_log::log!("hosts: the other computers' times: fine again"),
+                }
+                said = e;
+            }
         }
         let failed = lock(&h.sync.status).error.is_some();
-        let rest = if failed { AFTER_ERROR } else { EVERY };
+        let live = {
+            let hubs: Vec<String> = lock(&shell.hubs)
+                .values()
+                .map(|e| e.session_id.clone())
+                .collect();
+            let onair = lock(&shell.onair);
+            hubs.iter()
+                .any(|sid| onair.on_air(sid, std::time::Instant::now()))
+        };
+        let rest = match (failed, live) {
+            (true, _) => AFTER_ERROR,
+            (_, true) => EVERY_LIVE,
+            _ => EVERY,
+        };
         if tokio::time::timeout(rest, h.sync.wake.notified())
             .await
             .is_ok()
@@ -902,6 +991,39 @@ mod tests {
         pass(&a, &url).await;
         same("removed");
         assert!(!a.photo_path(&id32('a')).exists(), "the picture too");
+
+        // Each has the other's times, as long as both have the code.
+        if std::env::var_os("PHANGLIVE_ROSTER_TEST_DEPLOYED").is_none() {
+            let who = id32('4');
+            for (h, at) in [(&a, 1000), (&b, 2000)] {
+                h.times_now(&url, &mut *h.sync.known.lock().await)
+                    .await
+                    .expect("not known yet: no error");
+                let d = h.device().unwrap();
+                let times =
+                    json!([{"handle": "shop", "host": who, "at": at, "spans": [[at, at + 500]]}]);
+                let body = json!({"id": d.id, "secret": d.secret, "times": times});
+                let req = cloud::http().post(format!("{url}/test/device"));
+                req.body(body.to_string()).send().await.unwrap();
+            }
+            for h in [&a, &b, &a] {
+                h.times_now(&url, &mut *h.sync.known.lock().await)
+                    .await
+                    .unwrap();
+            }
+            assert_eq!(a.times(&who, "shop"), [[2000, 2500]]);
+            assert_eq!(b.times(&who, "shop"), [[1000, 1500]]);
+            assert_eq!(a.sync_state()["computers"], 1);
+            let code = a.sync_state()["code"].as_str().unwrap().to_string();
+            b.sync_stop(Some(&url), false).await.unwrap();
+            assert!(b.times(&who, "shop").is_empty(), "gone with the code");
+            lock(&a.others).clone_from(&Default::default());
+            a.times_now(&url, &mut *a.sync.known.lock().await)
+                .await
+                .unwrap();
+            assert_eq!(a.sync_state()["computers"], 0);
+            b.sync_join(&url, &code, true).await.unwrap();
+        }
 
         // It is found again after a restart; deleted on one, the other stops and keeps its list.
         let again = Hosts::open(a.dir.parent().unwrap(), PathBuf::new());

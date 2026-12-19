@@ -323,6 +323,22 @@ b { font-weight: 600; }
 .time-bars [data-tip]:hover::after { content: attr(data-tip); position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); margin-bottom: 2px; padding: 3px 8px; border-radius: 6px; background: var(--dark); color: #fff; font-size: 12px; white-space: nowrap; z-index: 1; pointer-events: none; }
 .time-bars > :nth-child(-n+4):hover::after { left: 0; transform: none; }
 .time-bars > :nth-last-child(-n+4):hover::after { left: auto; right: 0; transform: none; }
+/* what a live was like */
+.recap { display: flex; flex-direction: column; gap: 22px; padding: 24px; }
+.recap h3 { margin: 0 0 8px; }
+.recap-grid { display: grid; grid-template-columns: minmax(220px, 2fr) minmax(0, 3fr); gap: 24px 40px; }
+@media (max-width: 1000px) { .recap-grid { grid-template-columns: minmax(0, 1fr); } }
+.recap-who { display: flex; align-items: center; gap: 12px; padding: 5px 0; }
+.recap-who b { margin-left: auto; white-space: nowrap; }
+.recap-topic { margin-bottom: 12px; }
+.recap-topic .track { height: 8px; margin: 3px 0 4px; }
+.recap-topic small { display: block; overflow-wrap: anywhere; }
+.recap-line { display: flex; align-items: center; gap: 8px 16px; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.recap-line:hover { border-color: var(--line); }
+.recap-line svg { margin-left: auto; transform: rotate(180deg); color: var(--muted); }
+.time-bars.by-live { height: 128px; }
+.time-bars.by-live i.top { background: var(--primary); }
+.time-bars.by-live .has small { color: var(--muted); font-weight: 400; }
 .times .link { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line); }
 .times td { vertical-align: top; }
 .times td:first-child, .times td:last-child { white-space: nowrap; }

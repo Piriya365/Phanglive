@@ -7,7 +7,7 @@ const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export function VideosPage() {
   const vids = usePoll(() => api.videos(), 3000);
-  const pls = usePoll(() => api.playlists(), 0);
+  const pls = usePoll(() => api.playlists(), 5000);
   const [tab, setTab] = useState<'playlists' | 'library'>('playlists');
   const reloadAll = () => {
     vids.reload();
@@ -320,7 +320,7 @@ function CueEditor({ item, onClose, onSaved }: { item: PlaylistItem; onClose: ()
   const dupes = new Set(names.filter((n, i) => n && names.indexOf(n) !== i));
   const pastEnd = (at: number | null) => at != null && item.duration > 0 && at >= item.duration;
   const bad = dupes.size > 0 || parsed.some((x) => !x.r.product.trim() || x.at == null || pastEnd(x.at) || x.dur == null || (x.at ?? 0) > 86400 || (x.dur ?? 0) > 86400);
-  const basket = usePoll(() => api.allProducts(), 0);
+  const basket = usePoll(() => api.allProducts(), 5000);
   const set = (i: number, patch: Partial<CueRow>) => setRows(rows.map((r, k) => (k === i ? { ...r, ...patch } : r)));
 
   async function save() {
@@ -364,7 +364,7 @@ function CueEditor({ item, onClose, onSaved }: { item: PlaylistItem; onClose: ()
 }
 
 function PlaylistRules({ p, onClose }: { p: Playlist; onClose: () => void }) {
-  const rules = usePoll(() => api.playlistRules(p.id), 0, [p.id]);
+  const rules = usePoll(() => api.playlistRules(p.id), 5000, [p.id]);
   const [kw, setKw] = useState('');
   const [resp, setResp] = useState('');
   const [mt, setMt] = useState<'contains' | 'exact'>('contains');

@@ -288,7 +288,7 @@ async fn page_picture(app: &AppHandle, shell: &Arc<Shell>, handle: &str) -> Resu
     if found.is_err() {
         // What the page was instead, for the log: no names, no addresses.
         let seen = phang_native::eval_json(w.as_ref(), scripts::PAGE_AVATAR_DIAG_JS).await;
-        eprintln!("avatar: page was {seen:?}");
+        phang_log::log!("avatar: page was {seen:?}");
     }
     let _ = w.destroy();
     found
@@ -364,7 +364,7 @@ pub async fn run_loop(app: AppHandle, shell: Arc<Shell>) {
         match got {
             Ok(()) => drop(failed.remove(&h)),
             Err(e) => {
-                eprintln!("avatar: {e}");
+                phang_log::log!("avatar: {e}");
                 failed.insert(h, (failures + 1, Instant::now()));
             }
         }

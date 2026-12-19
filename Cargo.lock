@@ -3388,6 +3388,7 @@ dependencies = [
  "fastrand",
  "getrandom 0.4.4",
  "phang-faces",
+ "phang-log",
  "phang-native",
  "phang-server",
  "phang-webcast",
@@ -3417,6 +3418,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "phang-log"
+version = "0.8.1"
+dependencies = [
+ "chrono",
+]
+
+[[package]]
 name = "phang-media"
 version = "0.8.1"
 dependencies = [
@@ -3442,6 +3450,7 @@ dependencies = [
  "objc2-app-kit",
  "objc2-foundation",
  "objc2-web-kit",
+ "phang-log",
  "serde_json",
  "tauri",
  "tokio",

@@ -159,7 +159,7 @@ fn reload(shell: &Shell, e: &HubEntry, gap: Duration, why: &str) {
         *last = Instant::now();
     }
     let at = e.window.url().map(|u| u.to_string()).unwrap_or_default();
-    eprintln!("hub {}: {why} ({at}), loading @{} again", e.label, e.handle);
+    phang_log::log!("hub {}: {why} ({at}), loading @{} again", e.label, e.handle);
     lock(&shell.onair).page(&e.session_id, &e.handle, None, chrono::Utc::now());
     if let Some(url) = ids::live_url(&e.handle) {
         let _ = e.window.navigate(url);
@@ -230,9 +230,11 @@ async fn watch_page(shell: Arc<Shell>, e: HubEntry) {
         );
         if said != Some(state) {
             said = Some(state);
-            eprintln!(
+            phang_log::log!(
                 "hub {}: on air {on_air}, no chat {no_chat}, page data {}, status {:?}",
-                e.label, state.2, state.3
+                e.label,
+                state.2,
+                state.3
             );
         }
         if !on_air {
@@ -289,7 +291,7 @@ async fn tick(app: &AppHandle, shell: &Arc<Shell>) {
     }
     for it in p.open {
         if let Err(e) = ensure_hub(app, shell, &it) {
-            eprintln!("hub {}: {e}", it.session_id);
+            phang_log::log!("hub {}: {e}", it.session_id);
         }
     }
     let entries: Vec<HubEntry> = lock(&shell.hubs).values().cloned().collect();

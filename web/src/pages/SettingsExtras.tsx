@@ -16,7 +16,7 @@ const eventLabels: Record<string, string> = {
 };
 
 export function TelegramCard() {
-  const { data, reload } = usePoll(() => api.telegram(), 0);
+  const { data, reload } = usePoll(() => api.telegram(), 5000);
   const [token, setToken] = useState('');
   const [chats, setChats] = useState<{ id: string; title: string; type: string }[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -72,7 +72,7 @@ export function TelegramCard() {
 }
 
 export function AICard() {
-  const { data, reload } = usePoll(() => api.ai(), 0);
+  const { data, reload } = usePoll(() => api.ai(), 5000);
   const [base, setBase] = useState('');
   const [model, setModel] = useState('');
   const [key, setKey] = useState('');
@@ -116,7 +116,7 @@ const actionLabel: Record<string, string> = {
 };
 
 export function AuditCard() {
-  const { data } = usePoll(() => api.audit(), 10000);
+  const { data } = usePoll(() => api.audit(), 5000);
   return (
     <section className="card">
       <div className="row between">

@@ -29,6 +29,7 @@ pub mod login;
 pub mod monitor;
 pub mod onair;
 pub mod paths;
+pub mod recap;
 pub mod scripts;
 pub mod selftest;
 pub mod update;

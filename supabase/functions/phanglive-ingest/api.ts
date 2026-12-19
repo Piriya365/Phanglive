@@ -12,6 +12,8 @@
 //        everyone's time so far in this live; replaces what was there       → {people}
 //   PUT  /v1/snapshot?handle=&live=&startedAt=&takenAt=&local=YYYY-MM-DD/HH-MM-SS&video=1|0
 //        body: the JPEG                                                    → {path, duplicate}
+//   GET  /v1/stored?handle=              what is there now of this channel from this device
+//                                        (what someone deleted is not counted)  → {snapshots, comments}
 
 export interface Comment {
   key: string;
@@ -50,6 +52,8 @@ export interface Store {
   /** Snapshots older than `days` (oldest first, at most `limit`). */
   expired(days: number, limit: number): Promise<{ id: number; path: string }[]>;
   forget(ids: number[]): Promise<void>;
+  /** How many of a channel's snapshot files and comments from this device are there now. */
+  stored(device: string, handle: string): Promise<{ snapshots: number; comments: number }>;
 }
 
 export interface Files {
@@ -232,6 +236,11 @@ async function route(req: Request, deps: Deps): Promise<Response> {
     await store.hosts(id, handleOf(b.handle), liveKeyOf(live.key), date(live.startedAt, "live.startedAt", false), people);
     await store.seen(id, null, null);
     return json({ people: people.length });
+  }
+
+  if (path === "/v1/stored" && m === "GET") {
+    const id = await device(req, store, null);
+    return json(await store.stored(id, handleOf(url.searchParams.get("handle"))));
   }
 
   if (path === "/v1/snapshot" && m === "PUT") {

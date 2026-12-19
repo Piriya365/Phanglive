@@ -7,7 +7,7 @@ const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** Load + save one account's options; returns [options, save]. */
 export function useOptions(accountId: string) {
-  const { data, reload } = usePoll(() => api.options(accountId), 0, [accountId]);
+  const { data, reload } = usePoll(() => api.options(accountId), 5000, [accountId]);
   const save = async (patch: Partial<AccountOptions>, msg = 'บันทึกแล้ว') => {
     try {
       await api.saveOptions(accountId, patch);
@@ -33,7 +33,7 @@ export function Toggle({ on, label, hint, onChange }: { on: boolean; label: stri
 
 export function LiveTools({ a, room }: { a: Account; room: RoomState }) {
   const [opts, save] = useOptions(a.id);
-  const products = usePoll(() => api.products(a.id), 0, [a.id]);
+  const products = usePoll(() => api.products(a.id), 5000, [a.id]);
   const keeperOk = room.keeperSeen && Date.now() - new Date(room.keeperSeen).getTime() < 15000;
   const pin = async (p: Product, op: 'pin' | 'unpin') => {
     try {
@@ -89,7 +89,7 @@ export function LiveTools({ a, room }: { a: Account; room: RoomState }) {
 // ---------- products ----------
 
 export function ProductsTab({ a }: { a: Account }) {
-  const { data, reload } = usePoll(() => api.products(a.id), 0, [a.id]);
+  const { data, reload } = usePoll(() => api.products(a.id), 5000, [a.id]);
   const [opts, save] = useOptions(a.id);
   const [busy, setBusy] = useState(false);
   const bridge = desktop();
@@ -151,7 +151,7 @@ export function ProductsTab({ a }: { a: Account }) {
 
 export function AITab({ a }: { a: Account }) {
   const [opts, save] = useOptions(a.id);
-  const ai = usePoll(() => api.ai(), 0);
+  const ai = usePoll(() => api.ai(), 5000);
   const [notes, setNotes] = useState('');
   const [banned, setBanned] = useState('');
   const [q, setQ] = useState('');

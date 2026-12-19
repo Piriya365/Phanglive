@@ -107,6 +107,19 @@ const store: Store = {
   async forget(ids) {
     await sql`delete from phanglive.snapshots where id = any(${ids})`;
   },
+  async stored(device, handle) {
+    // The files themselves: one deleted in the dashboard leaves its row in `snapshots`. By name
+    // from `<device>/@<handle>/` up to the character after the slash, which the index serves.
+    const [r] = await sql`
+      with ch as (select id, device_id::text || '/@' || handle as dir from phanglive.channels
+                  where device_id = ${device} and lower(handle) = lower(${handle}))
+      select
+        (select coalesce(sum((select count(*) from storage.objects o where o.bucket_id = ${BUCKET}
+           and o.name collate "C" >= ch.dir || '/' and o.name collate "C" < ch.dir || '0')), 0)::int from ch) as snapshots,
+        (select count(*)::int from phanglive.comments c join phanglive.lives l on l.id = c.live_id
+           join ch on ch.id = l.channel_id) as comments`;
+    return { snapshots: r.snapshots as number, comments: r.comments as number };
+  },
 };
 
 const files: Files = {

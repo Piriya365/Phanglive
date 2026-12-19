@@ -131,7 +131,7 @@ pub async fn type_comment<R: Runtime>(webview: &Webview<R>, text: &str) -> Resul
     native::prepare_focus(webview).await?;
     let focus = eval_json(webview, FOCUS_COMMENT_JS).await?;
     focus_outcome(&focus)?;
-    eprintln!(
+    phang_log::log!(
         "type_comment: box {}",
         focus.get("box").and_then(Value::as_str).unwrap_or("?")
     );
@@ -139,12 +139,12 @@ pub async fn type_comment<R: Runtime>(webview: &Webview<R>, text: &str) -> Resul
     native::insert_text(webview, text).await?;
     tokio::time::sleep(think_pause()).await;
     let typed = typed_outcome(&eval_json(webview, BOX_TEXT_JS).await?);
-    eprintln!("type_comment: typed {typed:?}");
+    phang_log::log!("type_comment: typed {typed:?}");
     typed?;
     native::press_enter(webview).await?;
     tokio::time::sleep(Duration::from_millis(1500)).await;
     let left = left_outcome(&eval_json(webview, BOX_TEXT_JS).await?);
-    eprintln!("type_comment: after Enter {left:?}");
+    phang_log::log!("type_comment: after Enter {left:?}");
     left
 }
 
