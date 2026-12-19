@@ -34,7 +34,9 @@ export function Toggle({ on, label, hint, onChange }: { on: boolean; label: stri
 export function LiveTools({ a, room }: { a: Account; room: RoomState }) {
   const [opts, save] = useOptions(a.id);
   const products = usePoll(() => api.products(a.id), 5000, [a.id]);
-  const keeperOk = room.keeperSeen && Date.now() - new Date(room.keeperSeen).getTime() < 15000;
+  const fresh = (at: string) => !!at && Date.now() - new Date(at).getTime() < 15000;
+  // In the desktop app only the assistant goes into the live; the old Electron app also had a window of the channel's own account.
+  const inRoom = fresh(room.keeperSeen) || (!!room.replyVia && fresh(room.hubSeen));
   const pin = async (p: Product, op: 'pin' | 'unpin') => {
     try {
       await api.roomPin(room.sessionId, p.productId, op);
@@ -52,7 +54,9 @@ export function LiveTools({ a, room }: { a: Account; room: RoomState }) {
       </div>
       <div className="row gap wrap small">
         {!a.hasCookie ? <Badge tone="warn">{room.replyVia ? 'ช่องนี้ยังไม่ได้เชื่อม TikTok จึงปักหมุดและดูยอดขายไม่ได้' : 'ยังไม่ได้เชื่อม TikTok จึงอ่านแชท ตอบ และปักหมุดไม่ได้'}</Badge>
-          : keeperOk ? <Badge tone="ok">เชื่อมกับห้องไลฟ์แล้ว</Badge> : <Badge tone="warn">กำลังเชื่อมกับห้องไลฟ์</Badge>}
+          : inRoom ? <Badge tone="ok">เชื่อมกับห้องไลฟ์แล้ว</Badge>
+          : room.replyVia ? <Badge tone="warn">ผู้ช่วยกำลังเข้าห้องไลฟ์</Badge>
+          : <Badge tone="warn">ผู้ช่วยไม่ได้ดูแลไลฟ์นี้ จึงไม่อ่านแชทและไม่ตอบ</Badge>}
         {room.repliesFailed ? <Badge tone="error">ส่งไม่สำเร็จ {room.repliesFailed}</Badge> : null}
         {room.aiStatus ? <span className="muted">AI: {room.aiStatus}</span> : null}
       </div>

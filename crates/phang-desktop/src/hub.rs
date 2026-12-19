@@ -270,9 +270,9 @@ pub async fn run_loop(app: AppHandle, shell: Arc<Shell>) {
 }
 
 async fn tick(app: &AppHandle, shell: &Arc<Shell>) {
-    // Same call keeper.js makes (it also lists the seller's own helper items, which this build
-    // does not run: see the crate README).
-    let Ok(st) = shell.api.get("/api/keeper/state").await else {
+    // `via=hub`: this build runs no window of the seller's own account (see the crate README), so
+    // the engine must not take this call as a sign of one, like it does for keeper.js.
+    let Ok(st) = shell.api.get("/api/keeper/state?via=hub").await else {
         return;
     };
     let items = hub_items(&st);
