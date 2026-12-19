@@ -87,9 +87,9 @@ export const useData = () => useContext(Ctx)!;
 const fresh = (iso: string) => !!iso && Date.now() - new Date(iso).getTime() < 30000;
 
 export function DataProvider({ children }: { children: ReactNode }) {
-  const hubP = usePoll(() => api.replyHub(), 3000);
+  const hubP = usePoll(() => api.replyHub(), 2000);
   const accP = usePoll(() => api.accounts(), 2000);
-  const shotP = usePoll(async () => (await desktop()?.captureStatus?.()) ?? null, 5000);
+  const shotP = usePoll(async () => (await desktop()?.captureStatus?.()) ?? null, 2000);
   const photoP = usePoll(async () => (await desktop()?.avatars?.('')) ?? {}, 20000);
   const hosts = useHosts();
   const [busy, setBusy] = useState(false);

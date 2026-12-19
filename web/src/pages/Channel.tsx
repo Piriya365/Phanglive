@@ -10,6 +10,7 @@ import { ChannelStar, LivePill, StartButton, StopButton, WatchButton, trouble } 
 import { ShotsSetup, shotSummary } from './Captures';
 import { Answers, Timed, saySummary } from './Comments';
 import { SessionTable, StageLog } from './History';
+import { Recaps } from './Recap';
 import { HostLives, Lanes, PeopleSetup, Today, minutes, namesOf, onCamera, usePhotos } from './Hosts';
 
 export function ChannelPage({ id, tab, section }: { id: string; tab: string; section: string }) {
@@ -48,7 +49,7 @@ function Live({ c, sessionId }: { c: Channel; sessionId: string }) {
       {bad ? <Notice>{bad}</Notice> : null}
       <div className="now-grid">
         <div className="col">
-          <Shot id={c.id} sessionId={sessionId} />
+          <Shot id={c.id} sessionId={sessionId} taken={c.shot?.count} />
           <WatchButton c={c} />
         </div>
         <div className="col">
@@ -66,9 +67,9 @@ function Live({ c, sessionId }: { c: Channel; sessionId: string }) {
 }
 
 /** The latest snapshot, cut to the video when the app knows where it is. */
-function Shot({ id, sessionId }: { id: string; sessionId: string }) {
+function Shot({ id, sessionId, taken }: { id: string; sessionId: string; taken?: number }) {
   const b = desktop();
-  const { data } = usePoll(async () => (await b?.lastSnapshot?.(sessionId)) ?? null, 5000, [sessionId]);
+  const { data } = usePoll(async () => (await b?.lastSnapshot?.(sessionId)) ?? null, 15000, [sessionId, taken]); // at once when one more was taken
   const [size, setSize] = useState<[number, number] | null>(null);
   const now = useNow(1000);
   if (!data) return <div className="shot"><p>{b?.lastSnapshot ? <>ยังไม่มีภาพ จะขึ้นหลังถ่ายภาพแรก<br /><a href={`#/channel/${id}/setup/shots`}>ตั้งค่าการถ่ายภาพ</a></> : 'ภาพหน้าไลฟ์ดูได้ในแอปผังไลฟ์'}</p></div>;
@@ -264,7 +265,8 @@ function Past({ c }: { c: Channel }) {
   return (
     <div className="col gap">
       {c.handle && desktop()?.openCaptures ? <div><button className="btn" onClick={() => openShots(c.handle)}>เปิดภาพที่ถ่ายไว้</button></div> : null}
-      {hosts && c.handle ? <><h2 style={{ margin: 0 }}>วันนี้</h2>{hosts.s ? <Today handle={c.handle} /> : null}<h2 style={{ margin: '8px 0 0' }}>เวลาแยกแต่ละไลฟ์</h2><HostLives handle={c.handle} /></> : null}
+      {hosts && c.handle ? <><h2 style={{ margin: 0 }}>สรุปหลังจบไลฟ์</h2><Recaps handle={c.handle} /></> : null}
+      {hosts && c.handle ? <><h2 style={{ margin: '8px 0 0' }}>วันนี้</h2>{hosts.s ? <Today handle={c.handle} /> : null}<h2 style={{ margin: '8px 0 0' }}>เวลาแยกแต่ละไลฟ์</h2><HostLives handle={c.handle} /></> : null}
       {c.account ? (
         <>
           <h2 style={{ margin: '8px 0 0' }}>ไลฟ์จากแอปนี้</h2>

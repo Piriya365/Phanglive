@@ -20,6 +20,7 @@ const COMMANDS: &[&str] = &[
     "phang_capture_settings",
     "phang_pick_capture_folder",
     "phang_capture_status",
+    "phang_stored",
     "phang_last_snapshot",
     "phang_avatars",
     "phang_open_privacy_settings",

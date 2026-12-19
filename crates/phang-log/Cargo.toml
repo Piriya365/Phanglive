@@ -1,0 +1,13 @@
+[package]
+name = "phang-log"
+description = "ผังไลฟ์ log file: what the app did and what went wrong, one file a day in the data folder, without keys or tokens"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono = { version = "0.4.45", default-features = false, features = ["now", "alloc", "clock"] }

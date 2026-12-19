@@ -12,8 +12,20 @@
 //   DELETE /v1/roster                        → {ok}    the list and all its photos
 //   GET    /v1/photo/<32 hex>                → the encrypted bytes
 //   PUT    /v1/photo/<32 hex>                → {ok}    before the list that has it
+//
+// Each computer also says which device it is for phanglive-ingest, and gets the times (host_times)
+// the others with the same code sent there: who by id, when, on which channel; no names.
+//
+//   x-phang-device: <uuid>          x-phang-device-secret: <64 hex>
+//
+//   GET    /v1/times?from=<ms>&have=<tag>    → {tag, same: true} | {tag, computers, times: [{handle, host, at, spans: [[ms, ms]]}]}
+//          lives that began at `from` or later; the computer is one of the list's from then on
+//   DELETE /v1/device                        → {ok}    no longer
 
 export interface Roster { hash: string; rev: number; photos: string[] }
+
+/** One person's time in one live that another computer watched. */
+export interface Time { handle: string; host: string; /** When the live began, ms. */ at: number; spans: [number, number][] }
 
 export interface Store {
   roster(id: string): Promise<Roster | null>;
@@ -27,12 +39,20 @@ export interface Store {
   stored(id: string): Promise<string[]>;
   photo(id: string, photo: string): Promise<Uint8Array | null>;
   putPhoto(id: string, photo: string, body: Uint8Array): Promise<void>;
+  /** The secret's hash of a device phanglive-ingest knows. */
+  device(device: string): Promise<string | null>;
+  link(id: string, device: string): Promise<void>;
+  unlink(id: string, device: string): Promise<void>;
+  /** The list's other computers, and something that changes whenever `times` does. */
+  others(id: string, device: string, from: number): Promise<{ computers: number; tag: string }>;
+  times(id: string, device: string, from: number): Promise<Time[]>;
 }
 
 export const LIMITS = { photos: 500, photoBytes: 1536 * 1024, bodyBytes: 4 * 1024 * 1024 };
 
 const HEX64 = /^[0-9a-f]{64}$/;
 const PHOTO = /^[0-9a-f]{32}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); }
@@ -138,6 +158,28 @@ async function route(req: Request, store: Store): Promise<Response> {
     if (!stored.includes(photo) && stored.length >= LIMITS.photos) throw new ApiError(413, "full", "The list has too many photos");
     await store.putPhoto(id, photo, b);
     return json({ ok: true });
+  }
+
+  if ((path === "/v1/times" && req.method === "GET") || (path === "/v1/device" && req.method === "DELETE")) {
+    if (!there) throw none();
+    const device = (req.headers.get("x-phang-device") ?? "").toLowerCase();
+    const secret = req.headers.get("x-phang-device-secret") ?? "";
+    if (!UUID.test(device) || !HEX64.test(secret)) throw new ApiError(401, "no_device", "Send x-phang-device and x-phang-device-secret");
+    const known = await store.device(device);
+    // It hasn't sent anything to phanglive-ingest yet.
+    if (known == null) throw new ApiError(404, "unknown_device", "This computer is not known yet");
+    if (known !== await sha256hex(secret)) throw new ApiError(401, "bad_secret", "This device's secret does not match");
+    if (req.method === "DELETE") {
+      await store.unlink(id, device);
+      return json({ ok: true });
+    }
+    const q = new URL(req.url).searchParams;
+    const from = Number(q.get("from") ?? 0);
+    if (!Number.isSafeInteger(from) || from < 0) throw new ApiError(400, "bad_field", "from is not valid");
+    await store.link(id, device);
+    const { computers, tag } = await store.others(id, device, from);
+    if (q.get("have") === tag) return json({ tag, same: true });
+    return json({ tag, computers, times: await store.times(id, device, from) });
   }
 
   throw new ApiError(404, "not_found", "No such endpoint");

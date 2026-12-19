@@ -178,7 +178,7 @@ pub async fn check(app: &AppHandle, shell: &Shell) -> State {
             u.pending = None;
         }
         Err(e) => {
-            eprintln!("update: check failed: {e}");
+            phang_log::log!("update: check failed: {e}");
             // Keep an update already found on offer.
             u.state.phase = if u.pending.is_some() {
                 "available"
@@ -240,7 +240,7 @@ pub async fn install(app: &AppHandle, shell: &Arc<Shell>) -> Result<(), String> 
     let shell = Arc::clone(shell);
     tauri::async_runtime::spawn(async move {
         if let Err(e) = download_and_install(&app, &shell, up).await {
-            eprintln!("update: {e}");
+            phang_log::log!("update: {e}");
             let mut u = lock(&shell.updates);
             u.state.phase = "available";
             u.state.percent = None;
@@ -294,7 +294,7 @@ async fn download_and_install(
         .and_then(|r| r.map_err(|e| e.to_string()));
     if let Err(e) = installed {
         // The engine is already down: restart into the old version rather than limp on.
-        eprintln!("update: install failed: {e}");
+        phang_log::log!("update: install failed: {e}");
     }
     app.request_restart();
     Ok(())

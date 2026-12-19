@@ -20,7 +20,7 @@ const EVERY: Duration = Duration::from_secs(15);
 pub async fn run_loop(shell: Arc<Shell>) {
     let mut awake = match phang_native::Awake::new() {
         Ok(a) => a,
-        Err(e) => return eprintln!("awake: {e}"),
+        Err(e) => return phang_log::log!("awake: {e}"),
     };
     let mut every = tokio::time::interval(EVERY);
     every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -44,10 +44,12 @@ pub async fn run_loop(shell: Arc<Shell>) {
         let keep = keep(&lives, &watched, &lock(&shell.onair), Instant::now());
         // Keeping the screen on does not turn it on when it went off before the live began.
         if keep == Keep::Screen && phang_native::wake_screen() {
-            eprintln!("awake: the screen was off during a live with the face check, turned it on");
+            phang_log::log!(
+                "awake: the screen was off during a live with the face check, turned it on"
+            );
         }
         if awake.set(keep) {
-            eprintln!(
+            phang_log::log!(
                 "awake: {}",
                 match keep {
                     Keep::Off => "off",

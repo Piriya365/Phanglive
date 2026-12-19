@@ -1,11 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { desktop, type HostLive, type HostsRequest, type HostsState } from '../api';
+import { changed, desktop, type HostLive, type HostsRequest, type HostsState } from '../api';
 import { errMsg, onlyHelper, useData, type Channel } from '../data';
 import { Confirm, Face, Icon, Modal, Notice, Pills, Switch, toast, usePoll } from '../ui';
 
 // Who is on camera: today's hours, the people and their photos, and the time in each live.
 
-const ask = <T,>(r: HostsRequest) => desktop()!.hosts!(r) as Promise<T>;
+const READS = ['state', 'photo', 'times', 'recaps'];
+const ask = async <T,>(r: HostsRequest) => {
+  const v = await desktop()!.hosts!(r);
+  if (!READS.includes(r.op)) changed();
+  return v as T;
+};
 export const clock = (t: number) => new Date(t).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
 const day = (t: number) => new Date(t).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' });
 export const minutes = (ms: number) => {
@@ -43,7 +48,7 @@ export interface HostsTool {
 /** Null outside the app. */
 export function useHosts(): HostsTool | null {
   const [all, setAll] = useState(false);
-  const { data: s, reload } = usePoll<HostsState | null>(async () => (desktop()?.hosts ? ask<HostsState>({ op: 'state', all }) : null), 3000, [all]);
+  const { data: s, reload } = usePoll<HostsState | null>(async () => (desktop()?.hosts ? ask<HostsState>({ op: 'state', all }) : null), 2000, [all]);
   if (!desktop()?.hosts) return null;
   return {
     s, reload, all,
@@ -305,12 +310,14 @@ export function Today({ handle: at }: { handle: string }) {
   const photo = usePhotos(s);
   const handle = at.toLowerCase();
   const here = s.hosts.filter((h) => h.channels.includes(handle));
-  const hours = new Map(s.hours.filter((x) => x.handle === handle).map((x) => [x.host, x]));
   const midnight = new Date().setHours(0, 0, 0, 0);
   const lives = s.lives.filter((l) => l.handle.toLowerCase() === handle && l.summary.end > midnight);
-  if (!lives.length) return <section className="card muted">วันนี้ยังไม่มีไลฟ์ที่จับเวลา</section>;
-  const start = Math.floor((Math.max(midnight, Math.min(...lives.map((l) => l.summary.start))) - midnight) / HOUR);
-  const end = Math.max(start + 2, Math.ceil((Math.max(...lives.map((l) => l.summary.end)) - midnight) / HOUR));
+  // Here and on the other computers with the same list.
+  const today = new Map(s.today.filter((x) => x.handle === handle).map((x) => [x.host, x.spans]));
+  const ends = [...lives.map((l): [number, number] => [l.summary.start, l.summary.end]), ...[...today.values()].flat()];
+  if (!ends.length) return <section className="card muted">วันนี้ยังไม่มีไลฟ์ที่จับเวลา</section>;
+  const start = Math.floor((Math.max(midnight, Math.min(...ends.map((x) => x[0]))) - midnight) / HOUR);
+  const end = Math.max(start + 2, Math.ceil((Math.max(...ends.map((x) => x[1])) - midnight) / HOUR));
   const from = midnight + start * HOUR;
   const len = (end - start) * HOUR;
   const step = Math.ceil((end - start) / 6);
@@ -319,20 +326,20 @@ export function Today({ handle: at }: { handle: string }) {
   const live = lives.find((l) => l.now);
   const names = namesOf(s);
   // People taken off the channel's list keep the time they were seen today.
-  const ids = [...new Set([...here.map((h) => h.id), ...lives.flatMap((l) => l.summary.people.map((p) => p.id))])];
+  const ids = [...new Set([...here.map((h) => h.id), ...today.keys()])];
   const unknown = cut(lives.flatMap((l) => l.summary.unknownSpans)).sort((x, y) => x[0] - y[0]);
   const sum = (x: [number, number][]) => x.reduce((n, [a, b]) => n + b - a, 0);
   return (
     <section className="card day" style={{ padding: 24 }}>
       <div className="axis">{ticks.map((t) => { const at = ((t - start) / (end - start)) * 100; return <span key={t} style={{ left: `${at}%`, transform: at > 96 ? 'translateX(-100%)' : at > 0 ? 'translateX(-50%)' : undefined }}>{String(t % 24).padStart(2, '0')}:00</span>; })}</div>
       {ids.map((id) => {
-        const spans = cut(lives.flatMap((l) => l.summary.people.find((p) => p.id === id)?.spans ?? [])).sort((x, y) => x[0] - y[0]);
+        const spans = cut(today.get(id) ?? []);
         const on = !!live?.now?.hosts.includes(id);
         const noPhoto = !s.hosts.find((h) => h.id === id)?.photos.length;
         return [
           <span key={id} className="name" style={{ gridColumn: 1 }}><Face src={photo(id)} size={44} on={on} /><span className="truncate">{names.get(id) ?? '?'}</span></span>,
           <Spans key={id + 't'} spans={spans} from={from} len={len} now={on} />,
-          <span key={id + 's'} className="sum">{spans.length ? minutes(hours.get(id)?.today || sum(spans)) : noPhoto ? <span className="muted">ยังไม่มีรูป</span> : <span className="muted">–</span>}</span>,
+          <span key={id + 's'} className="sum">{spans.length ? minutes(sum(spans)) : noPhoto ? <span className="muted">ยังไม่มีรูป</span> : <span className="muted">–</span>}</span>,
         ];
       })}
       {unknown.length ? <>
@@ -426,7 +433,8 @@ const stretches = (x: [number, number][]) => x.length > 3 ? `${clock(x[0][0])}�
 
 /** One person's time on a channel: which days, from when to when, and how long; by day or by month. */
 function PersonStats({ h, src, handle, channel, onEdit, onClose }: { h: Host; src?: string; handle: string; channel: string; onEdit: () => void; onClose: () => void }) {
-  const { data: spans, error } = usePoll(() => ask<[number, number][]>({ op: 'times', host: h.id, handle }), 15000, [h.id, handle]);
+  const others = useData().hosts?.s?.sync.computers ?? 0;
+  const { data: spans, error } = usePoll(() => ask<[number, number][]>({ op: 'times', host: h.id, handle }), 5000, [h.id, handle]);
   const [by, setBy] = useState<'day' | 'month'>('day');
   const [at, setAt] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const move = (n: number) => setAt(new Date(at.getFullYear(), at.getMonth() + (by === 'day' ? n : 12 * n), 1));
@@ -474,7 +482,7 @@ function PersonStats({ h, src, handle, channel, onEdit, onClose }: { h: Host; sr
           </table>
         ) : <p className="muted">{h.name} ยังไม่มีเวลาไลฟ์ใน{by === 'day' ? 'เดือน' : 'ปี'}นี้</p>}
         <div className="row between wrap gap">
-          <span className="muted small">นับเฉพาะไลฟ์ที่เครื่องนี้ดูอยู่</span>
+          <span className="muted small">{others ? `รวมกับอีก ${others} เครื่องที่ซิงก์ ช่วงที่ซ้อนกันนับครั้งเดียว` : 'นับเฉพาะไลฟ์ที่เครื่องนี้ดูอยู่'}</span>
           <button className="btn" onClick={onEdit}>รูปและช่อง</button>
         </div>
       </div>
@@ -555,7 +563,7 @@ const SYNC_CONSENT = 'เจ้าของใบหน้ายินยอม�
 
 /** One list on several computers: starts it, joins it with a code, shows how it goes. */
 function SyncCard({ s, run }: { s: HostsState; run: Run }) {
-  const { code, lastAt, error, ended, waiting } = s.sync;
+  const { code, lastAt, error, ended, waiting, computers } = s.sync;
   const [open, setOpen] = useState<'' | 'start' | 'join' | 'stop'>('');
   const [show, setShow] = useState(false);
   const copy = async () => {
@@ -566,9 +574,9 @@ function SyncCard({ s, run }: { s: HostsState; run: Run }) {
       <div className="row between wrap gap">
         <div className="what">
           <h3>ใช้รายชื่อเดียวกันหลายเครื่อง</h3>
-          <span className="muted">{!code ? 'เพิ่มคนและรูปที่เครื่องเดียว เครื่องอื่นได้เหมือนกันเอง'
+          <span className="muted">{!code ? 'เพิ่มคนและรูปที่เครื่องเดียว เครื่องอื่นได้เหมือนกันเอง และรวมเวลาของทุกเครื่องให้'
             : waiting ? `กำลังโหลดรูปจากเครื่องอื่น เหลือ ${waiting} รูป`
-              : lastAt ? `รายชื่อตรงกันล่าสุด ${clock(lastAt)} น.` : 'กำลังเช็กรายชื่อ…'}</span>
+              : lastAt ? `รายชื่อตรงกันล่าสุด ${clock(lastAt)} น.${computers ? ` · รวมเวลาจากอีก ${computers} เครื่องแล้ว` : ''}` : 'กำลังเช็กรายชื่อ…'}</span>
         </div>
         {code ? <button className="btn" onClick={() => setOpen('stop')}>เลิกซิงก์</button> : (
           <div className="row wrap gap">

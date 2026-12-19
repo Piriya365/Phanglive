@@ -152,6 +152,25 @@ async fn checks(app: &AppHandle, shell: &Arc<Shell>, url: &str) -> Result<(), St
             && cst["canOpenSettings"] == json!(cfg!(target_os = "macos")),
         "capture status is wrong",
     )?;
+    // What is in a channel's folder now: goes down when a snapshot is deleted there.
+    let day = shell.data_dir.join("captures/@shop.th/2026-12-19");
+    std::fs::create_dir_all(&day).map_err(|e| e.to_string())?;
+    for f in ["10-00-00.jpg", "10-00-30.jpg", "notes.jpg"] {
+        std::fs::write(day.join(f), b"x").map_err(|e| e.to_string())?;
+    }
+    for want in [2, 1] {
+        eval(
+            &main,
+            "(window.__st=null,window.phang.stored('shop.th').then(r=>window.__st=r,e=>window.__st={rejected:String(e)}),true)",
+        )
+        .await?;
+        let st = wait_for(&main, "window.__st", Duration::from_secs(10)).await?;
+        check(
+            st == json!({"snapshots": want}),
+            "the snapshots here were counted wrong",
+        )?;
+        let _ = std::fs::remove_file(day.join("10-00-00.jpg"));
+    }
     // Auto-update: a debug build says it doesn't update itself, and won't install anything.
     eval(
         &main,

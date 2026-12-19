@@ -31,7 +31,7 @@ pub const DIR: &str = "cloud";
 /// The function takes at most this many comments a request.
 pub const MAX_COMMENTS: usize = 1000;
 /// How often the comments of open lives are looked at.
-const COLLECT_EVERY: Duration = Duration::from_secs(15);
+const COLLECT_EVERY: Duration = Duration::from_secs(5);
 /// How often the outbox is looked at when it is empty or everything went.
 const SEND_EVERY: Duration = Duration::from_secs(3);
 /// The longest wait after failures.
@@ -63,6 +63,7 @@ pub struct Status {
     pub enabled: bool,
     /// Items in the outbox (snapshots + comment batches).
     pub pending: usize,
+    /// Since the app was opened; what is there now is [`Client::stored`].
     pub sent_snapshots: u64,
     pub sent_comments: u64,
     /// Local time (`HH:MM:SS`) of the last thing sent.
@@ -423,7 +424,7 @@ async fn collect_one(
     let fresh = new_comments(&resp, seen);
     for e in comment_entries(&handle, &live.key, started_at, fresh) {
         if let Err(err) = outbox.put(&e) {
-            eprintln!("cloud: outbox: {err}");
+            phang_log::log!("cloud: outbox: {err}");
         }
     }
 }
@@ -527,13 +528,18 @@ impl Client {
     }
 
     async fn finish(rb: reqwest::RequestBuilder) -> Result<(), SendError> {
+        Self::answer(rb).await.map(drop)
+    }
+
+    async fn answer(rb: reqwest::RequestBuilder) -> Result<String, SendError> {
         let resp = rb
             .send()
             .await
             .map_err(|_| SendError::Retry("ต่ออินเทอร์เน็ตไม่ได้".into()))?;
         let status = resp.status().as_u16();
         let body = resp.text().await.unwrap_or_default();
-        classify(status, &body)
+        classify(status, &body)?;
+        Ok(body)
     }
 
     pub async fn hello(&self) -> Result<(), SendError> {
@@ -546,6 +552,18 @@ impl Client {
             .header("content-type", "application/json")
             .body(body.to_string());
         Self::finish(rb).await
+    }
+
+    /// What the server has now of a channel from this computer: `{snapshots, comments}`.
+    pub async fn stored(&self, handle: &str) -> Result<Value, SendError> {
+        let mut url = url::Url::parse(&format!("{}/v1/stored", self.url))
+            .map_err(|e| SendError::Drop(e.to_string()))?;
+        url.query_pairs_mut().append_pair("handle", handle);
+        let rb = self
+            .req(reqwest::Method::GET, url.as_str())
+            .timeout(Duration::from_secs(10));
+        let body = Self::answer(rb).await?;
+        serde_json::from_str(&body).map_err(|e| SendError::Retry(e.to_string()))
     }
 
     pub async fn send(&self, entry: &Entry) -> Result<(), SendError> {
@@ -626,7 +644,7 @@ pub async fn send_loop(shell: Arc<Shell>, url: String) {
     let device = match Device::load_or_create(&shell.data_dir.join(DIR)) {
         Ok(d) => d,
         Err(e) => {
-            eprintln!("cloud: device: {e}");
+            phang_log::log!("cloud: device: {e}");
             lock(&shell.cloud).error = Some(format!("สร้างรหัสเครื่องไม่ได้: {e}"));
             return;
         }
@@ -674,7 +692,7 @@ pub async fn send_loop(shell: Arc<Shell>, url: String) {
                         st.error = None;
                     }
                     Err(SendError::Drop(e)) => {
-                        eprintln!("cloud: dropped {}: {e}", path.display());
+                        phang_log::log!("cloud: dropped {}: {e}", path.display());
                         outbox.done(path, Some(&entry));
                     }
                     Err(SendError::Unknown) => {
@@ -693,7 +711,7 @@ pub async fn send_loop(shell: Arc<Shell>, url: String) {
             Some(e) => {
                 failures += 1;
                 if failures <= 3 || failures.is_multiple_of(20) {
-                    eprintln!("cloud: {e}");
+                    phang_log::log!("cloud: {e}");
                 }
                 lock(&shell.cloud).error = Some(e.clone());
                 backoff(failures)
@@ -914,6 +932,8 @@ mod tests {
             client.hello().await.unwrap();
             client.send(&snap).await.unwrap();
             client.send(&snap).await.unwrap();
+            let there = client.stored("phanglive.test").await.unwrap();
+            assert_eq!(there, json!({"snapshots": 1, "comments": 0}));
             let c = json!({"user": "ทดสอบ", "uniqueId": "tester", "text": "สวัสดี", "at": "2026-12-14T11:00:05Z", "kind": "viewer"});
             let mut seen = HashSet::new();
             let batch = comment_entries(

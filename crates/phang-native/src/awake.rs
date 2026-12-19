@@ -41,7 +41,7 @@ impl Awake {
                     if keep != Keep::Off {
                         held = begin_awake(keep == Keep::Screen);
                         if held.is_none() {
-                            eprintln!("awake: the system refused to stay awake");
+                            phang_log::log!("awake: the system refused to stay awake");
                         }
                     }
                 }

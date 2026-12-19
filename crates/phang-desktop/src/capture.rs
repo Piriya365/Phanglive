@@ -417,7 +417,7 @@ async fn run_inner(
                 failures += 1;
                 // Log the first few, then now and then (a page that never loads would fill the log).
                 if failures <= 3 || failures.is_multiple_of(20) {
-                    eprintln!("capture {label}: {e}");
+                    phang_log::log!("capture {label}: {e}");
                 }
                 if let Some(st) = lock(&shell.capture_status).get_mut(label) {
                     st.problem = Some("snapshot");
@@ -468,7 +468,7 @@ async fn run_inner(
             if let Some(job) = &job
                 && let Err(e) = outbox.put(&job.entry(saved.path.clone(), !keep_local))
             {
-                eprintln!("cloud: outbox: {e}");
+                phang_log::log!("cloud: outbox: {e}");
             }
             Ok::<_, String>(saved)
         })
@@ -491,7 +491,7 @@ async fn run_inner(
                     .is_some_and(|(k, _)| *k == "permission" && st.problem != Some("permission"));
                 if let Some((kind, e)) = saved.fallback {
                     if st.problem != Some(kind) {
-                        eprintln!("capture {label}: picked folder failed ({kind}): {e}");
+                        phang_log::log!("capture {label}: picked folder failed ({kind}): {e}");
                     }
                     st.problem = Some(kind);
                     st.error = Some(e);
@@ -510,7 +510,7 @@ async fn run_inner(
                 }
             }
             Err(e) => {
-                eprintln!("capture {label}: {e}");
+                phang_log::log!("capture {label}: {e}");
                 st.problem = Some("write");
                 st.error = Some(e);
             }
@@ -624,7 +624,7 @@ async fn snapshot_once<R: tauri::Runtime>(
 fn log_once(e: &str) {
     static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        eprintln!("capture: no video still ({e})");
+        phang_log::log!("capture: no video still ({e})");
     }
 }
 
@@ -676,6 +676,19 @@ pub fn prune(root: &Path, today: NaiveDate, keep_days: impl Fn(&str) -> u64) -> 
     removed
 }
 
+/// How many snapshots are in one channel's folder now.
+pub fn count(channel: &Path) -> usize {
+    let days = std::fs::read_dir(channel).into_iter().flatten().flatten();
+    days.filter(|d| {
+        d.file_name()
+            .to_str()
+            .is_some_and(|n| NaiveDate::parse_from_str(n, "%Y-%m-%d").is_ok())
+    })
+    .flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten())
+    .filter(|f| f.file_name().to_str().is_some_and(is_snapshot_name))
+    .count()
+}
+
 /// Prunes old snapshots now and then every hour, with the current settings.
 pub async fn prune_loop(shell: Arc<Shell>) {
     loop {
@@ -700,7 +713,7 @@ pub async fn prune_now(shell: &Shell) {
     .await
     .unwrap_or(0);
     if n > 0 {
-        eprintln!("capture: removed {n} old snapshots");
+        phang_log::log!("capture: removed {n} old snapshots");
     }
 }
 

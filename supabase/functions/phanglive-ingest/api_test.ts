@@ -1,4 +1,5 @@
 // deno test supabase/functions/phanglive-ingest/api_test.ts
+// deno run -A supabase/functions/phanglive-ingest/api_test.ts --serve 8796   (for cloud::tests::real_server)
 import { assertEquals } from "jsr:@std/assert@1";
 import { type Comment, type Deps, expire, handle, LIMITS, sha256hex } from "./api.ts";
 
@@ -46,6 +47,10 @@ function fake() {
       forget: async (ids) => {
         for (const id of ids) snaps.splice(snaps.findIndex((s) => s.id === id), 1);
       },
+      stored: async (device, h) => ({
+        snapshots: [...objects.keys()].filter((p) => p.toLowerCase().startsWith(`${device}/@${h}/`.toLowerCase())).length,
+        comments: [...comments.keys()].filter((k) => [...lives].some(([l, id]) => l.startsWith(`${device}|${h}|`) && k.startsWith(`${id}|`))).length,
+      }),
     },
     files: {
       put: async (path, jpeg) => {
@@ -57,6 +62,11 @@ function fake() {
     },
   };
   return { deps, devices, comments, snaps, objects, people };
+}
+
+if (Deno.args[0] === "--serve") {
+  const { deps } = fake();
+  Deno.serve({ port: Number(Deno.args[1]), hostname: "127.0.0.1" }, (r) => handle(r, deps));
 }
 
 const DEV = "0b9c1d2e-3f40-4152-8637-48596a7b8c9d";
@@ -134,4 +144,20 @@ Deno.test("old snapshots expire from storage and the table", async () => {
   assertEquals(await expire(f.deps), 1);
   assertEquals(f.snaps.length, 1);
   assertEquals([...f.objects.keys()], [`${DEV}/@shop.th/2026-12-14/18-00-00.jpg`]);
+});
+
+Deno.test("what is stored is what is there now", async () => {
+  const f = fake();
+  const stored = (h = auth(), q = "?handle=shop.th") => handle(new Request(`${base}/v1/stored${q}`, { headers: h }), f.deps);
+  assertEquals((await stored()).status, 401);
+  await handle(post("/v1/hello", {}), f.deps);
+  assertEquals(await (await stored()).json(), { snapshots: 0, comments: 0 });
+  await handle(shot(Q), f.deps);
+  await handle(post("/v1/comments", { handle: "shop.th", live: { key: "x-abc" }, comments: [{ key: "m1", at: "2026-12-14T11:00:05Z" }] }), f.deps);
+  assertEquals(await (await stored()).json(), { snapshots: 1, comments: 1 });
+  // Deleted by hand: its row stays, the number goes down.
+  f.objects.clear();
+  assertEquals(await (await stored()).json(), { snapshots: 0, comments: 1 });
+  assertEquals((await stored(auth(), "?handle=a/b")).status, 400);
+  assertEquals((await stored(auth(DEV, "b".repeat(64)))).status, 401);
 });

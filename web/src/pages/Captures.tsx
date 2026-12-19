@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { desktop, type CaptureLiveStatus, type CaptureSettings, type CaptureState } from '../api';
 import { errMsg, onlyHelper, useData, type Channel } from '../data';
-import { Notice, Pills, toast } from '../ui';
+import { Notice, Pills, toast, usePoll } from '../ui';
 import { Toggle } from './AccountExtras';
 import { PickChannels } from './Comments';
 
 const EVERY = [{ key: '15', label: '15 วินาที' }, { key: '30', label: '30 วินาที' }, { key: '60', label: '1 นาที' }, { key: '300', label: '5 นาที' }];
 const KEEP = [{ key: '7', label: '7 วัน' }, { key: '30', label: '30 วัน' }, { key: '90', label: '90 วัน' }, { key: '0', label: 'ไม่ลบเอง' }];
+const num = (n: number) => n.toLocaleString('th-TH');
 const name = (list: typeof EVERY, v: number) => list.find((x) => x.key === String(v))?.label ?? '';
 
 /** One line about what is set, for the setup menu and for choosing channels to copy to. */
@@ -19,6 +20,8 @@ export function ShotsSetup({ c }: { c: Channel }) {
   const d = useData();
   const b = desktop()!;
   const [copying, setCopying] = useState(false);
+  const here = usePoll(async () => (c.handle ? await b.stored?.(c.handle) : null) ?? null, 2000, [c.handle]).data;
+  const there = usePoll(async () => (c.handle && d.cloud?.enabled ? await b.stored?.(c.handle, true) : null) ?? null, 5000, [c.handle, d.cloud?.enabled]).data;
   if (!c.handle) return <Notice action={<a className="btn" href={`#/channel/${c.id}/setup`}>ใส่ชื่อ @</a>}>ใส่ชื่อ @ ของช่องก่อน จึงจะตั้งค่าการถ่ายภาพได้</Notice>;
   const s = d.shotSet?.(c.handle);
   if (!s) return <p className="muted">กำลังโหลด…</p>;
@@ -66,7 +69,7 @@ export function ShotsSetup({ c }: { c: Channel }) {
             <p className="small capture-sent">
               {cloud.error
                 ? <><span className="dot warn" /> ยังส่งไม่ได้: {cloud.error} · รอส่ง {cloud.pending} รายการ (ส่งต่อเองเมื่อเชื่อมต่อได้)</>
-                : <><span className={`dot ${cloud.lastSentAt ? 'ok' : 'muted'}`} /> {cloud.lastSentAt ? `ส่งล่าสุด ${cloud.lastSentAt}` : 'ยังไม่มีอะไรต้องส่ง'} · ทุกช่องรวมกันส่งแล้ว {cloud.sentSnapshots} ภาพ {cloud.sentComments} คอมเมนต์{cloud.pending ? ` · รอส่ง ${cloud.pending}` : ''}</>}
+                : <><span className={`dot ${cloud.lastSentAt ? 'ok' : 'muted'}`} /> {there ? `ตอนนี้บนเซิร์ฟเวอร์มีของช่องนี้ ${num(there.snapshots)} ภาพ ${num(there.comments ?? 0)} คอมเมนต์ (ที่เครื่องนี้ส่ง)` : 'ยังไม่รู้จำนวนบนเซิร์ฟเวอร์'}{cloud.lastSentAt ? ` · ส่งล่าสุด ${cloud.lastSentAt}` : ''}{cloud.pending ? ` · รอส่ง ${cloud.pending}` : ''}</>}
             </p>
             <Toggle on={s.keepLocal} label="เก็บสำเนาภาพไว้ในเครื่องนี้ด้วย" hint="ปิดไว้: ภาพอยู่ในเครื่องแค่จนกว่าจะส่งขึ้นเซิร์ฟเวอร์สำเร็จ แล้วลบออก"
               onChange={(v) => save({ keepLocal: v }, v ? 'ภาพใหม่ของช่องนี้จะเก็บในเครื่องด้วย' : 'ภาพใหม่ของช่องนี้จะเก็บบนเซิร์ฟเวอร์อย่างเดียว')} />
@@ -75,7 +78,7 @@ export function ShotsSetup({ c }: { c: Channel }) {
         <div className="field" style={{ marginTop: 16, marginBottom: 0, opacity: cloud?.enabled && !s.keepLocal ? 0.5 : 1 }}>
           <span>โฟลเดอร์ในเครื่อง</span>
           <code className="small" style={{ wordBreak: 'break-all' }} title={s.folder}>{s.folder}</code>
-          <span className="muted small" style={{ fontWeight: 400 }}>{s.customFolder ? 'โฟลเดอร์ที่คุณเลือก' : 'โฟลเดอร์ของแอป'} · ภาพของช่องนี้อยู่ในโฟลเดอร์ย่อย @{c.handle} แยกตามวัน</span>
+          <span className="muted small" style={{ fontWeight: 400 }}>{s.customFolder ? 'โฟลเดอร์ที่คุณเลือก' : 'โฟลเดอร์ของแอป'} · ภาพของช่องนี้อยู่ในโฟลเดอร์ย่อย @{c.handle} แยกตามวัน{here ? ` · ตอนนี้มี ${num(here.snapshots)} ภาพ` : ''}</span>
         </div>
         <div className="row gap wrap" style={{ marginTop: 12, alignItems: 'center' }}>
           {b.openCaptures ? <button className="btn" onClick={async () => { const e = await b.openCaptures!(c.handle); if (e) toast(e, 'error'); }}>เปิดโฟลเดอร์ภาพ</button> : null}
@@ -124,7 +127,7 @@ function ShotStatus({ l, joined }: { l?: CaptureLiveStatus; joined: boolean }) {
           : l.problem === 'elsewhere' ? `TikTok พาหน้าไลฟ์ไปที่อื่น (${l.error ?? ''}) · หยุดถ่ายภาพ เก็บคอมเมนต์ และตอบ จนกว่าจะกลับมาที่ @${l.handle} · กำลังพากลับ`
           : l.waiting ? `รอช่องเริ่มไลฟ์ (ยังไม่ถ่าย)${l.count > 0 ? ` · ถ่ายไปแล้ว ${l.count} ภาพ ล่าสุด ${l.lastAt}` : ''}`
           : l.problem === 'snapshot' || l.problem === 'write' ? `ถ่ายไม่ได้: ${l.error ?? ''}`
-          : l.count > 0 ? `ถ่ายล่าสุด ${l.lastAt} · ${l.count} ภาพ${l.video === false ? ' · ไม่มีภาพวิดีโอ (ไลฟ์ยังไม่เริ่ม หรือจอคอมล็อก/ดับอยู่)' : ''}${l.fallback ? ' · เก็บในโฟลเดอร์ของแอป' : ''}`
+          : l.count > 0 ? `ถ่ายล่าสุด ${l.lastAt} · รอบนี้ถ่ายไป ${l.count} ภาพ${l.video === false ? ' · ไม่มีภาพวิดีโอ (ไลฟ์ยังไม่เริ่ม หรือจอคอมล็อก/ดับอยู่)' : ''}${l.fallback ? ' · เก็บในโฟลเดอร์ของแอป' : ''}`
           : 'รอถ่ายภาพแรก…'}
       </span>
     </div>

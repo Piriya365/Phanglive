@@ -69,7 +69,7 @@ function LookCard({ festive, reload }: { festive: boolean; reload: () => Promise
 }
 
 function SystemCards() {
-  const sys = usePoll(() => api.system(), 0);
+  const sys = usePoll(() => api.system(), 5000);
   const [path, setPath] = useState('');
   useEffect(() => setPath(sys.data?.ffmpegPath ?? ''), [sys.data?.ffmpegPath]);
   const bridge = desktop();
@@ -97,7 +97,13 @@ function SystemCards() {
           <div><span className="muted">ที่เก็บข้อมูล</span><b className="mono small truncate">{sys.data?.dataDir ?? '—'}</b></div>
         </div>
         <p className="muted small">ฐานข้อมูล คลิป ภาพตัวอย่าง และกุญแจเข้ารหัส cookie/Stream key อยู่ในโฟลเดอร์นี้ทั้งหมด</p>
-        {bridge ? <button className="btn" onClick={() => bridge.openDataFolder()}>เปิดโฟลเดอร์ข้อมูล</button> : null}
+        {bridge ? (
+          <div className="row gap wrap">
+            <button className="btn" onClick={() => bridge.openDataFolder()}>เปิดโฟลเดอร์ข้อมูล</button>
+            <button className="btn" onClick={async () => { const e = await bridge.openDataFolder(true); if (e) toast('เปิดโฟลเดอร์ log ไม่ได้', 'error'); }}>เปิดโฟลเดอร์ log</button>
+          </div>
+        ) : null}
+        <p className="muted small" style={{ marginBottom: 0 }}>log บอกว่าแอปทำอะไรและติดปัญหาตอนไหน เก็บวันละไฟล์ ย้อนหลัง 14 วัน ไม่มี Stream key หรือรหัสผ่าน</p>
       </section>
       <AuditCard />
     </div>
@@ -126,7 +132,7 @@ const CHANGES: { title: string; text: string }[] = [
   },
   {
     title: 'กันเครื่องหลับระหว่างไลฟ์',
-    text: 'มีช่องกำลังไลฟ์อยู่ เครื่องจะไม่หลับเอง แต่จอยังดับได้ ส่วนการพับฝาโน้ตบุ๊กหรือสั่ง Sleep เอง เครื่องยังหลับตามปกติ และตอนเปิดรอช่องที่ยังไม่ไลฟ์ แอปไม่ได้กันไว้',
+    text: 'มีช่องกำลังไลฟ์อยู่ เครื่องจะไม่หลับเอง ถ้าช่องนั้นเปิดจับเวลาคนไลฟ์ จอจะไม่ดับด้วย ส่วนการพับฝาโน้ตบุ๊กหรือสั่ง Sleep เอง เครื่องยังหลับตามปกติ และตอนเปิดรอช่องที่ยังไม่ไลฟ์ แอปไม่ได้กันไว้',
   },
   {
     title: 'Telegram, ภาพซ้อน, เตรียมคลิป, กฎต่อเพลย์ลิสต์, proxy',

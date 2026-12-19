@@ -14,7 +14,7 @@ use tauri_plugin_dialog::DialogExt;
 use tokio::sync::oneshot;
 
 use crate::app::{MAIN_LABEL, Shell, lock};
-use crate::{avatars, capture, comments, hosts, hub, ids, ingest, login, monitor, update};
+use crate::{avatars, capture, cloud, comments, hosts, hub, ids, ingest, login, monitor, update};
 
 type Shared<'a> = State<'a, Arc<Shell>>;
 
@@ -237,11 +237,19 @@ pub async fn phang_monitor_wall(
 }
 
 #[tauri::command]
-pub async fn phang_open_data_folder(webview: Webview, shell: Shared<'_>) -> Result<Value, String> {
+pub async fn phang_open_data_folder(
+    webview: Webview,
+    shell: Shared<'_>,
+    logs: Option<bool>,
+) -> Result<Value, String> {
     main_only(&webview)?;
+    let mut folder = shell.data_dir.clone();
+    if logs == Some(true) {
+        folder.push(phang_log::DIR);
+    }
     // Electron returned shell.openPath's answer: "" or an error text.
     Ok(
-        match tauri_plugin_opener::open_path(&shell.data_dir, None::<&str>) {
+        match tauri_plugin_opener::open_path(&folder, None::<&str>) {
             Ok(()) => json!(""),
             Err(e) => json!(e.to_string()),
         },
@@ -414,6 +422,40 @@ pub async fn phang_capture_status(webview: Webview, shell: Shared<'_>) -> Result
         "canOpenSettings": capture::privacy_settings_url().is_some(),
         "cloud": lock(&shell.cloud).clone(),
     }))
+}
+
+/// What there is of a channel now, so that what was deleted is not counted: `{snapshots}` in its
+/// folder here, or with `server` `{snapshots, comments}` there. Null when it can't be told.
+#[tauri::command]
+pub async fn phang_stored(
+    webview: Webview,
+    shell: Shared<'_>,
+    handle: String,
+    server: bool,
+) -> Result<Value, String> {
+    main_only(&webview)?;
+    if !ids::is_handle(&handle) {
+        return Ok(Value::Null);
+    }
+    if !server {
+        let root = lock(&shell.capture).of(&handle).root(&shell.data_dir);
+        let dir = capture::channel_dir(&root, &handle, "");
+        let n = tauri::async_runtime::spawn_blocking(move || capture::count(&dir)).await;
+        return Ok(n.map_or(Value::Null, |n| json!({"snapshots": n})));
+    }
+    let Some(url) = cloud::endpoint() else {
+        return Ok(Value::Null);
+    };
+    let device = cloud::Device::load_or_create(&shell.data_dir.join(cloud::DIR))
+        .map_err(|e| e.to_string())?;
+    Ok(
+        match cloud::Client::new(url, device).stored(&handle).await {
+            Ok(v) => v,
+            // It has had nothing from this computer yet.
+            Err(cloud::SendError::Unknown) => json!({"snapshots": 0, "comments": 0}),
+            Err(_) => Value::Null,
+        },
+    )
 }
 
 /// The last snapshot of a live: `{jpeg (base64), area, at}`, or null before the first one.

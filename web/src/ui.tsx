@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { CHANGED } from './api';
 
 export function useNow(intervalMs = 1000): number {
   const [now, setNow] = useState(Date.now());
@@ -10,24 +11,46 @@ export function useNow(intervalMs = 1000): number {
 }
 
 /** Load data, refresh on an interval, and expose reload(). */
+/** Asks again every `intervalMs`, and right away when something was changed (see `changed`). */
 export function usePoll<T>(load: () => Promise<T>, intervalMs: number, deps: unknown[] = []) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const loadRef = useRef(load);
   loadRef.current = load;
+  const asked = useRef(0);
+  const shown = useRef({ n: 0, text: '' });
   const reload = async () => {
+    const n = ++asked.current;
     try {
-      setData(await loadRef.current());
+      const v = await loadRef.current();
+      // An answer that was overtaken by a later one is old.
+      if (n < shown.current.n) return;
+      const text = JSON.stringify(v) ?? '';
+      // The same again: nothing to draw.
+      if (text !== shown.current.text || !shown.current.n) setData(v);
+      shown.current = { n, text };
       setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (n >= shown.current.n) setError(e instanceof Error ? e.message : String(e));
     }
   };
   useEffect(() => {
+    // What was asked for another channel (say) no longer counts.
+    shown.current = { n: asked.current + 1, text: '' };
     reload();
-    if (intervalMs <= 0) return;
-    const t = setInterval(reload, intervalMs);
-    return () => clearInterval(t);
+    // Nothing is asked while nobody can see it.
+    const back = () => { if (!document.hidden) reload(); };
+    const t = intervalMs > 0 ? setInterval(back, intervalMs) : undefined;
+    // At once after something was changed anywhere in the app, and on coming back to it.
+    window.addEventListener(CHANGED, back);
+    window.addEventListener('focus', back);
+    document.addEventListener('visibilitychange', back);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener(CHANGED, back);
+      window.removeEventListener('focus', back);
+      document.removeEventListener('visibilitychange', back);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
   return { data, error, reload };

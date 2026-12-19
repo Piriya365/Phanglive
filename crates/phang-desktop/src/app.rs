@@ -20,7 +20,7 @@ use url::Url;
 use crate::engine::EngineApi;
 use crate::{
     avatars, awake, capture, cloud, commands, hosts, hub, ids, ingest, monitor, onair, paths,
-    scripts, selftest, update,
+    recap, scripts, selftest, update,
 };
 
 /// The main window, and the UI webview inside it (left part; the monitor panel's webviews sit on
@@ -44,6 +44,7 @@ pub const MAIN_COMMANDS: &[&str] = &[
     "phang_capture_settings",
     "phang_pick_capture_folder",
     "phang_capture_status",
+    "phang_stored",
     "phang_last_snapshot",
     "phang_avatars",
     "phang_open_privacy_settings",
@@ -126,6 +127,7 @@ pub fn run() {
             commands::phang_capture_settings,
             commands::phang_pick_capture_folder,
             commands::phang_capture_status,
+            commands::phang_stored,
             commands::phang_last_snapshot,
             commands::phang_avatars,
             commands::phang_open_privacy_settings,
@@ -157,6 +159,15 @@ fn setup(app: &mut tauri::App, selftest: Option<String>) -> Result<(), Box<dyn s
     }
     let data_dir =
         paths::data_dir(env_data, handle.path().data_dir().ok()).ok_or("no user data folder")?;
+    if selftest.is_none() {
+        phang_log::open(&data_dir);
+        phang_log::log!(
+            "app: started, version {}, {} {}",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        );
+    }
     let web_dir = paths::web_dir(
         std::env::var_os("PHANGLIVE_WEB"),
         handle.path().resource_dir().ok(),
@@ -173,6 +184,7 @@ fn setup(app: &mut tauri::App, selftest: Option<String>) -> Result<(), Box<dyn s
                 eprintln!("SELFTEST engine failed: {e}");
                 std::process::exit(1);
             }
+            phang_log::log!("app: the engine did not start: {e}");
             error_window(&handle, &e)?;
             return Ok(());
         }
@@ -284,6 +296,7 @@ fn setup(app: &mut tauri::App, selftest: Option<String>) -> Result<(), Box<dyn s
         None => {
             tauri::async_runtime::spawn(capture::prune_loop(Arc::clone(&shell)));
             tauri::async_runtime::spawn(awake::run_loop(Arc::clone(&shell)));
+            tauri::async_runtime::spawn(recap::run_loop(Arc::clone(&shell)));
             if let Some(url) = cloud::endpoint() {
                 tauri::async_runtime::spawn(cloud::send_loop(Arc::clone(&shell), url));
                 tauri::async_runtime::spawn(cloud::collect_loop(Arc::clone(&shell)));
@@ -435,6 +448,7 @@ fn on_run_event(app: &AppHandle, event: RunEvent) {
         tauri::async_runtime::spawn(async move {
             hub::close_all(&shell);
             shell.engine.shutdown().await;
+            phang_log::log!("app: closed");
             shell.exit_ready.store(true, Ordering::SeqCst);
             app.exit(shell.exit_code.load(Ordering::SeqCst));
         });
