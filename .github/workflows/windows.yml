@@ -1,7 +1,8 @@
-# Windows half of a release (scripts/release.sh publishes the release with the Mac files):
-# builds the Windows installer on a Windows runner (it can't be cross-built from a Mac:
-# aws-lc-sys needs the MSVC toolchain), signs it for the updater, attaches it, then writes
-# latest.json (the update feed) from both platforms' signatures.
+# Windows half of a release (scripts/release.sh pushes the tag, drafts the release with the Mac
+# files and starts this): builds the Windows installer on a Windows runner (it can't be
+# cross-built from a Mac: aws-lc-sys needs the MSVC toolchain), signs it for the updater, attaches
+# it, writes latest.json (the update feed) from both platforms' signatures, and only then
+# publishes the release, so the newest release always has its feed.
 #
 # Started by hand with a branch instead of a tag it only tries the build out: nothing is attached.
 # No caches: a tag's cache can't be read by the next tag, so they only filled the repo's quota.
@@ -10,8 +11,6 @@
 name: Windows build
 
 on:
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       tag:
@@ -22,9 +21,9 @@ permissions:
   contents: write
 
 env:
-  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  TAG: ${{ inputs.tag }}
   # Where the apps download the release files from (change with the feed URL in tauri.conf.json).
-  UPDATE_BASE: https://github.com/${{ github.repository }}/releases/download/${{ github.event.release.tag_name || inputs.tag }}
+  UPDATE_BASE: https://github.com/${{ github.repository }}/releases/download/${{ inputs.tag }}
 
 jobs:
   windows:
@@ -66,3 +65,16 @@ jobs:
           node scripts/latest-json.mjs "$TAG" "$UPDATE_BASE" mac/Phanglive-mac.app.tar.gz.sig Phanglive-windows-setup.exe.sig notes.md > latest.json
           cat latest.json
           gh release upload "$TAG" latest.json --clobber
+      - name: Publish
+        if: startsWith(env.TAG, 'v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          files=$(gh release view "$TAG" --json assets -q '.assets[].name')
+          for f in Phanglive-mac.dmg Phanglive-mac.app.tar.gz Phanglive-mac.app.tar.gz.sig \
+                   Phanglive-windows-setup.exe Phanglive-windows-setup.exe.sig latest.json; do
+            grep -qx "$f" <<<"$files" || { echo "ยังไม่มี $f ใน $TAG: ไม่เผยแพร่" >&2; exit 1; }
+          done
+          gh release edit "$TAG" --draft=false --latest

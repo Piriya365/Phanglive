@@ -232,6 +232,38 @@ pub fn file_path(channel: &Path, at: DateTime<Local>) -> PathBuf {
         .join(format!("{}.jpg", at.format("%H-%M-%S")))
 }
 
+/// The snapshot of `handle` kept here from between `from` and `to` (ms) nearest the middle, in
+/// any folder snapshots go to now.
+pub fn nearest(data_dir: &Path, handle: &str, from: i64, to: i64) -> Option<PathBuf> {
+    let at = |ms: i64| DateTime::from_timestamp_millis(ms).map(|t| t.with_timezone(&Local));
+    let (first, last) = (at(from)?, at(to)?);
+    let mid = from + (to - from) / 2;
+    let days: BTreeSet<NaiveDate> = [first.date_naive(), last.date_naive()].into();
+    let mut best: Option<(i64, PathBuf)> = None;
+    for root in AllSettings::load(data_dir).roots(data_dir) {
+        let channel = channel_dir(&root, handle, "");
+        for day in &days {
+            let dir = channel.join(day.format("%Y-%m-%d").to_string());
+            for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                let name = e.file_name();
+                let Some(t) = name
+                    .to_str()
+                    .and_then(|n| n.strip_suffix(".jpg"))
+                    .and_then(|n| chrono::NaiveTime::parse_from_str(n, "%H-%M-%S").ok())
+                    .and_then(|t| day.and_time(t).and_local_timezone(Local).earliest())
+                    .map(|t| t.timestamp_millis())
+                else {
+                    continue;
+                };
+                if (from..=to).contains(&t) && best.as_ref().is_none_or(|b| (t - mid).abs() < b.0) {
+                    best = Some(((t - mid).abs(), e.path()));
+                }
+            }
+        }
+    }
+    best.map(|b| b.1)
+}
+
 /// How one live's snapshots are going (shown in the capture card).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -749,6 +781,40 @@ fn save(path: &Path, jpeg: &[u8]) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_snapshot_nearest_a_time() {
+        use super::*;
+        let data = std::env::temp_dir().join(format!("phang-nearest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        let channel = channel_dir(&data.join(DIR), "shop", "");
+        let t = |h: u32, m: u32, s: u32| {
+            chrono::NaiveDate::from_ymd_opt(2026, 12, 19)
+                .unwrap()
+                .and_hms_opt(h, m, s)
+                .unwrap()
+                .and_local_timezone(Local)
+                .unwrap()
+        };
+        for at in [t(10, 0, 0), t(10, 4, 30), t(10, 6, 0), t(10, 20, 0)] {
+            let p = file_path(&channel, at);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, b"jpg").unwrap();
+        }
+        std::fs::write(channel.join("2026-12-19/notes.txt"), b"x").unwrap();
+        let ms = |d: DateTime<Local>| d.timestamp_millis();
+        let got = nearest(&data, "shop", ms(t(10, 1, 0)), ms(t(10, 10, 0))).unwrap();
+        assert!(got.ends_with("2026-12-19/10-06-00.jpg"), "{got:?}");
+        assert_eq!(
+            nearest(&data, "shop", ms(t(10, 7, 0)), ms(t(10, 19, 0))),
+            None
+        );
+        assert_eq!(
+            nearest(&data, "else", ms(t(10, 0, 0)), ms(t(11, 0, 0))),
+            None
+        );
+        std::fs::remove_dir_all(data).unwrap();
+    }
+
     use super::*;
     use chrono::TimeZone;
 

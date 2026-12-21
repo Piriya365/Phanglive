@@ -247,6 +247,13 @@ pub enum Op {
     RemoveRecap {
         live: String,
     },
+    /// A snapshot of a channel kept on this computer from between `from` and `to` (ms), the one
+    /// nearest the middle: base64 JPEG, or null.
+    RecapShot {
+        handle: String,
+        from: i64,
+        to: i64,
+    },
     /// One list on several computers (see `roster.rs`).
     SyncStart {
         consent: bool,
@@ -890,13 +897,20 @@ impl Hosts {
                 };
                 let on = of([r.from, r.to]);
                 let peak = r.peak.map(of).unwrap_or_default();
+                let drop = r.drop.map(of).unwrap_or_default();
                 let mut v = json!(r);
                 v["people"] = json!(
                     on.iter()
-                        .map(|(ms, id)| json!({"id": id, "ms": ms}))
+                        .map(|(ms, id)| {
+                            let mut p = json!(r.during(&clip(&people[*id], r.from, r.to)));
+                            p["id"] = json!(id);
+                            p["ms"] = json!(ms);
+                            p
+                        })
                         .collect::<Vec<_>>()
                 );
                 v["peakPeople"] = json!(peak.iter().map(|x| x.1).collect::<Vec<_>>());
+                v["dropPeople"] = json!(drop.iter().map(|x| x.1).collect::<Vec<_>>());
                 v
             })
             .collect();
@@ -1056,6 +1070,15 @@ impl Periods {
 }
 
 /// How much of `spans` (that don't overlap) lies between two moments.
+/// The parts of `spans` between `from` and `to`.
+fn clip(spans: &[[i64; 2]], from: i64, to: i64) -> Vec<[i64; 2]> {
+    spans
+        .iter()
+        .map(|[a, b]| [*a.max(&from), *b.min(&to)])
+        .filter(|[a, b]| b > a)
+        .collect()
+}
+
 fn time_in(spans: &[[i64; 2]], from: i64, to: i64) -> i64 {
     spans
         .iter()
@@ -1425,6 +1448,14 @@ fn answer(shell: &Arc<Shell>, op: Op) -> Result<Value, String> {
                 return Err("ไม่มีสรุปนี้แล้ว".into());
             }
             recap::remove(&shell.data_dir, &live).map(|()| ok)
+        }
+        Op::RecapShot { handle, from, to } => {
+            let handle = channel(&handle)?;
+            let jpeg = crate::capture::nearest(&shell.data_dir, &handle, from, to)
+                .and_then(|p| fs::read(p).ok());
+            Ok(json!(jpeg.map(|b| {
+                base64::engine::general_purpose::STANDARD.encode(b)
+            })))
         }
         Op::SyncStart { .. } | Op::SyncJoin { .. } | Op::SyncStop { .. } => Ok(ok),
     }
