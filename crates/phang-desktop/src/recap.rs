@@ -4,7 +4,8 @@
 //! Written down while the live is on ([`run_loop`]), so it is there whether the live ended by
 //! itself, the app was closed or the computer went off. One file a live, on this computer only:
 //! `<data>/recaps/<live>.jsonl`, first a line about the live, then one for each comment (the text
-//! and when; not who, only a mark that tells the same person again) and for how far it has come.
+//! and when; not who, only a mark that tells the same person again), for how many watched (what
+//! TikTok's live data says, while it comes) and for how far it has come.
 //!
 //! What was asked is told from words in the comment ([`TOPICS`]); nothing is sent anywhere.
 
@@ -35,6 +36,12 @@ const MINUTE: i64 = 60_000;
 /// Fewer comments in the best stretch than this say nothing about it.
 const PEAK: usize = 3;
 const EXAMPLES: usize = 2;
+/// Questions shown while the live is on: from the last this many ms, newest first, at most
+/// [`QUESTIONS`].
+const ASKED_WITHIN: i64 = 30 * MINUTE;
+const QUESTIONS: usize = 30;
+/// Fewer watching than this lost between two bars says nothing about it.
+const DROP: i64 = 5;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Head {
@@ -56,12 +63,35 @@ enum Line {
     },
     /// It was still on then.
     On { to: i64 },
+    /// How many watched then.
+    Watching { at: i64, v: i64 },
 }
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Bar {
     pub t: i64,
     pub n: usize,
+    /// How many watched on average, when the live data said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub v: Option<i64>,
+}
+
+/// How many watched the live.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Watched {
+    pub most: i64,
+    pub most_at: i64,
+    pub average: i64,
+}
+
+/// A comment that asks something, for the list while the live is on.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Question {
+    pub k: String,
+    pub at: i64,
+    pub t: String,
+    pub topics: Vec<&'static str>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -91,6 +121,73 @@ pub struct Recap {
     /// The stretch with the most comments.
     pub peak: Option<[i64; 2]>,
     pub topics: Vec<Topic>,
+    /// Comments a minute, the whole live.
+    pub per_minute: f64,
+    /// When the live data said how many watched.
+    pub watched: Option<Watched>,
+    /// The stretch that lost the most of those watching.
+    pub drop: Option<[i64; 2]>,
+    /// While it is on: what was asked lately, newest first.
+    pub questions: Vec<Question>,
+    /// When each comment came, in order (for who was on camera then).
+    #[serde(skip)]
+    pub times: Vec<i64>,
+    /// How many watched, when.
+    #[serde(skip)]
+    pub watching: Vec<(i64, i64)>,
+}
+
+/// What it was like while someone was on camera (`spans`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct While {
+    pub comments: usize,
+    pub per_minute: f64,
+    /// How many watched on average, when the live data said.
+    pub watching: Option<i64>,
+    /// Comments a minute for every 100 watching.
+    pub per_hundred: Option<f64>,
+}
+
+impl Recap {
+    pub fn during(&self, spans: &[[i64; 2]]) -> While {
+        let inside = |t: i64| spans.iter().any(|[a, b]| (*a..*b).contains(&t));
+        let ms: i64 = spans.iter().map(|[a, b]| (b - a).max(0)).sum();
+        let comments = self.times.iter().filter(|t| inside(**t)).count();
+        let v: Vec<i64> = self
+            .watching
+            .iter()
+            .filter(|w| inside(w.0))
+            .map(|w| w.1)
+            .collect();
+        let watching = average(&v);
+        let per_minute = rate(comments, ms);
+        While {
+            comments,
+            per_minute,
+            watching,
+            per_hundred: watching
+                .filter(|w| *w > 0)
+                .map(|w| round(per_minute * 100.0 / w as f64)),
+        }
+    }
+}
+
+fn average(v: &[i64]) -> Option<i64> {
+    let n = i64::try_from(v.len()).ok().filter(|n| *n > 0)?;
+    Some((v.iter().sum::<i64>() + n / 2) / n)
+}
+
+fn round(x: f64) -> f64 {
+    (x * 10.0).round() / 10.0
+}
+
+/// Comments a minute, to one decimal.
+fn rate(comments: usize, ms: i64) -> f64 {
+    if ms < MINUTE {
+        return 0.0;
+    }
+    round(comments as f64 * MINUTE as f64 / ms as f64)
 }
 
 // ---------- what was asked ----------
@@ -328,8 +425,17 @@ fn topics(comments: &[(i64, String, String)]) -> Vec<Topic> {
     out
 }
 
-/// The comments on one clock, and the busiest stretch.
-fn bars(times: &[i64], from: i64, to: i64) -> (i64, Vec<Bar>, Option<[i64; 2]>) {
+/// From when to when (ms), if anything stood out.
+type Stretch = Option<[i64; 2]>;
+
+/// The comments and how many watched on one clock; the busiest stretch, and the one that lost the
+/// most of those watching.
+fn bars(
+    times: &[i64],
+    watching: &[(i64, i64)],
+    from: i64,
+    to: i64,
+) -> (i64, Vec<Bar>, Stretch, Stretch) {
     let step = STEPS
         .into_iter()
         .find(|s| (to - from) / (s * MINUTE) < BARS)
@@ -341,21 +447,39 @@ fn bars(times: &[i64], from: i64, to: i64) -> (i64, Vec<Bar>, Option<[i64; 2]>) 
         .map(|i| Bar {
             t: (first + i) * w,
             n: 0,
+            v: None,
         })
         .collect();
+    let at = |t: i64| usize::try_from(t.div_euclid(w) - first).ok();
     for t in times {
-        let i = usize::try_from(t.div_euclid(w) - first).ok();
-        if let Some(b) = i.and_then(|i| out.get_mut(i)) {
+        if let Some(b) = at(*t).and_then(|i| out.get_mut(i)) {
             b.n += 1;
         }
     }
+    let mut seen: Vec<Vec<i64>> = vec![Vec::new(); out.len()];
+    for (t, v) in watching {
+        if let Some(s) = at(*t).and_then(|i| seen.get_mut(i)) {
+            s.push(*v);
+        }
+    }
+    for (b, s) in out.iter_mut().zip(&seen) {
+        b.v = average(s);
+    }
+    // From one bar that says to the next that says.
+    let said: Vec<&Bar> = out.iter().filter(|b| b.v.is_some()).collect();
+    let drop = said
+        .windows(2)
+        .map(|p| (p[0].v.unwrap_or(0) - p[1].v.unwrap_or(0), p[0].t, p[1].t))
+        .filter(|(lost, ..)| *lost >= DROP)
+        .max_by_key(|(lost, t, _)| (*lost, std::cmp::Reverse(*t)))
+        .map(|(_, a, b)| [(a + w / 2).max(from), (b + w / 2).min(to)]);
     let peak = out
         .iter()
         .rev()
         .max_by_key(|b| b.n)
         .filter(|b| b.n >= PEAK)
         .map(|b| [b.t.max(from), (b.t + w).min(to)]);
-    (step, out, peak)
+    (step, out, peak, drop)
 }
 
 // ---------- the files ----------
@@ -374,39 +498,84 @@ fn read(path: &Path) -> Option<(Head, Vec<Line>)> {
 fn recap(path: &Path, now: i64) -> Option<Recap> {
     let (head, lines) = read(path)?;
     let mut comments: Vec<(i64, String, String)> = Vec::new();
+    let mut keys: Vec<String> = Vec::new();
+    let mut watching: Vec<(i64, i64)> = Vec::new();
     let (mut from, mut to) = (head.from, head.from);
     let mut seen = HashSet::new();
     for l in lines {
         match l {
             Line::Comment { k, at, u, t } => {
-                if seen.insert(k) {
+                if seen.insert(k.clone()) {
                     from = from.min(at);
                     to = to.max(at);
                     comments.push((at, u, t));
+                    keys.push(k);
                 }
             }
             Line::On { to: t } => to = to.max(t),
+            Line::Watching { at, v } => watching.push((at, v)),
         }
     }
     if comments.is_empty() && to - from < SHORTEST {
         return None;
     }
+    let on = now - to < OVER;
+    let questions = if on {
+        asked(&comments, &keys, to)
+    } else {
+        Vec::new()
+    };
     comments.sort_by_key(|c| c.0);
+    watching.sort_unstable();
     let times: Vec<i64> = comments.iter().map(|c| c.0).collect();
-    let (step, bars, peak) = bars(&times, from, to);
+    let (step, bars, peak, drop) = bars(&times, &watching, from, to);
+    let watched = watching.iter().rev().max_by_key(|w| w.1).map(|m| Watched {
+        most: m.1,
+        most_at: m.0,
+        average: average(&watching.iter().map(|w| w.1).collect::<Vec<_>>()).unwrap_or(0),
+    });
     Some(Recap {
         live: path.file_stem()?.to_str()?.to_string(),
         handle: head.handle,
         from,
         to,
-        on: now - to < OVER,
+        on,
         comments: comments.len(),
         writers: comments.iter().map(|c| &c.1).collect::<HashSet<_>>().len(),
         step,
         bars,
         peak,
         topics: topics(&comments),
+        per_minute: rate(comments.len(), to - from),
+        watched,
+        drop,
+        questions,
+        times,
+        watching,
     })
+}
+
+/// What was asked in the last [`ASKED_WITHIN`] before `to`, newest first; the same words from the
+/// same person once.
+fn asked(comments: &[(i64, String, String)], keys: &[String], to: i64) -> Vec<Question> {
+    let mut order: Vec<usize> = (0..comments.len()).collect();
+    order.sort_by_key(|i| std::cmp::Reverse(comments[*i].0));
+    let mut said = HashSet::new();
+    order
+        .into_iter()
+        .filter(|i| comments[*i].0 > to - ASKED_WITHIN)
+        .filter_map(|i| {
+            let (at, u, t) = &comments[i];
+            let topics: Vec<&'static str> = topics_of(t).collect();
+            (!topics.is_empty() && said.insert((u.clone(), plain(t)))).then(|| Question {
+                k: keys[i].clone(),
+                at: *at,
+                t: t.trim().to_string(),
+                topics,
+            })
+        })
+        .take(QUESTIONS)
+        .collect()
 }
 
 fn files(data_dir: &Path) -> Vec<PathBuf> {
@@ -443,13 +612,15 @@ pub fn remove(data_dir: &Path, live: &str) -> Result<(), String> {
 struct Open(HashMap<String, HashSet<String>>);
 
 impl Open {
-    /// Adds what is new of a live (`resp`: `GET /api/live/{sid}/comments`).
+    /// Adds what is new of a live (`resp`: `GET /api/live/{sid}/comments`), and how many watch
+    /// now when the live data says.
     fn note(
         &mut self,
         data_dir: &Path,
         handle: &str,
         live: &onair::LiveRef,
         resp: &Value,
+        watching: Option<i64>,
         now: i64,
     ) -> std::io::Result<()> {
         let dir = data_dir.join(DIR);
@@ -487,7 +658,7 @@ impl Open {
                         .flat_map(|h| h.1)
                         .filter_map(|l| match l {
                             Line::Comment { k, .. } => Some(k),
-                            Line::On { .. } => None,
+                            Line::On { .. } | Line::Watching { .. } => None,
                         })
                         .collect(),
                 )
@@ -524,6 +695,9 @@ impl Open {
             text += &(serde_json::to_string(&line)? + "\n");
             seen.insert(c.key);
         }
+        if let Some(v) = watching.filter(|v| *v > 0) {
+            text += &(serde_json::to_string(&Line::Watching { at: now, v })? + "\n");
+        }
         text += &(serde_json::to_string(&Line::On { to: now })? + "\n");
         let written = fs::File::options()
             .append(true)
@@ -552,9 +726,10 @@ pub async fn run_loop(shell: Arc<Shell>) {
             .collect();
         let mut on = HashSet::new();
         for (sid, hub_handle) in hubs {
-            let (is_on, live) = {
+            let (is_on, hears, live) = {
                 let o = lock(&shell.onair);
-                (o.on_air(&sid, Instant::now()), o.live(&sid))
+                let now = Instant::now();
+                (o.on_air(&sid, now), !o.no_chat(&sid, now), o.live(&sid))
             };
             // Without its room one live can't be told from the next.
             if !is_on || (onair::watches_channel(&sid) && live.started_at.is_none()) {
@@ -570,8 +745,17 @@ pub async fn run_loop(shell: Arc<Shell>) {
                 .unwrap_or(&hub_handle)
                 .trim_start_matches('@');
             on.insert(live.key.clone());
+            // Only while the live data comes: else the number is an old one.
+            let watching = if hears {
+                let room = shell.api.get(&format!("/api/live/{sid}/room")).await.ok();
+                room.as_ref()
+                    .and_then(|r| r.get("viewers"))
+                    .and_then(Value::as_i64)
+            } else {
+                None
+            };
             let now = chrono::Utc::now().timestamp_millis();
-            match open.note(&shell.data_dir, handle, &live, &resp, now) {
+            match open.note(&shell.data_dir, handle, &live, &resp, watching, now) {
                 Ok(()) => failed = false,
                 Err(e) if !failed => {
                     failed = true;
@@ -639,17 +823,102 @@ mod tests {
         // 10:03 to 11:00: bars of 5 minutes from 10:00.
         let (from, to) = (603 * m, 660 * m);
         let times = [604, 631, 632, 633, 659].map(|t| t * m);
-        let (step, b, peak) = bars(&times, from, to);
+        let (step, b, peak, _) = bars(&times, &[], from, to);
         assert_eq!((step, b.len(), b[0].t), (5, 12, 600 * m));
         assert_eq!((b[0].n, b[6].n, b[11].n), (1, 3, 1));
         assert_eq!(peak, Some([630 * m, 635 * m]));
         // At the very start it begins with the live.
-        let (_, _, peak) = bars(&[604 * m; 3], from, to);
+        let (_, _, peak, _) = bars(&[604 * m; 3], &[], from, to);
         assert_eq!(peak, Some([603 * m, 605 * m]));
-        assert_eq!(bars(&times[..2], from, to).2, None, "too few");
-        let (step, b, _) = bars(&[], 0, 9 * 60 * m);
+        assert_eq!(bars(&times[..2], &[], from, to).2, None, "too few");
+        let (step, b, ..) = bars(&[], &[], 0, 9 * 60 * m);
         assert_eq!((step, b.len()), (30, 18));
-        assert_eq!(bars(&[5], 5, 5).1.len(), 1);
+        assert_eq!(bars(&[5], &[], 5, 5).1.len(), 1);
+    }
+
+    #[test]
+    fn how_many_watched_and_when_they_left() {
+        let m = MINUTE;
+        let (from, to) = (600 * m, 630 * m);
+        // 100 for the first ten minutes, then 40 (lost 60 between 10:05 and 10:10), 38 at the end.
+        let mut w: Vec<(i64, i64)> = (600..610).map(|t| (t * m, 100)).collect();
+        w.extend((610..625).map(|t| (t * m, 40)));
+        w.extend((625..630).map(|t| (t * m, 38)));
+        let (step, b, _, drop) = bars(&[], &w, from, to);
+        assert_eq!(step, 5);
+        assert_eq!(
+            b.iter().map(|b| b.v).collect::<Vec<_>>(),
+            [100, 100, 40, 40, 40, 38].map(Some)
+        );
+        assert_eq!(drop, Some([607 * m + 30_000, 612 * m + 30_000]));
+        // Small changes say nothing.
+        let calm = [(600 * m, 50), (606 * m, 47)];
+        assert_eq!(bars(&[], &calm, from, to).3, None);
+        // Bars without a number are skipped over.
+        let gap = [(600 * m, 50), (621 * m, 20)];
+        let (_, b, _, drop) = bars(&[], &gap, from, to);
+        assert_eq!(
+            (b[1].v, drop),
+            (None, Some([602 * m + 30_000, 622 * m + 30_000]))
+        );
+    }
+
+    #[test]
+    fn what_it_was_like_while_someone_was_on() {
+        let m = MINUTE;
+        let r = Recap {
+            live: "x".into(),
+            handle: "shop".into(),
+            from: 0,
+            to: 20 * m,
+            on: false,
+            comments: 6,
+            writers: 3,
+            step: 5,
+            bars: Vec::new(),
+            peak: None,
+            topics: Vec::new(),
+            per_minute: 0.3,
+            watched: None,
+            drop: None,
+            questions: Vec::new(),
+            times: vec![m, 2 * m, 3 * m, 4 * m, 15 * m, 16 * m],
+            watching: vec![(0, 100), (5 * m, 200), (12 * m, 50), (18 * m, 50)],
+        };
+        // On for the first ten minutes: 4 comments, 150 watching on average.
+        let a = r.during(&[[0, 10 * m]]);
+        assert_eq!(
+            (a.comments, a.per_minute, a.watching, a.per_hundred),
+            (4, 0.4, Some(150), Some(0.3))
+        );
+        let b = r.during(&[[10 * m, 14 * m], [14 * m, 20 * m]]);
+        assert_eq!(
+            (b.comments, b.per_minute, b.watching, b.per_hundred),
+            (2, 0.2, Some(50), Some(0.4))
+        );
+        // Less than a minute, or no number: nothing to say.
+        let c = r.during(&[[19 * m, 19 * m + 1000]]);
+        assert_eq!((c.per_minute, c.watching, c.per_hundred), (0.0, None, None));
+    }
+
+    #[test]
+    fn what_was_asked_lately() {
+        let m = MINUTE;
+        let c = |at: i64, u: &str, t: &str| (at * m, u.to_string(), t.to_string());
+        let comments = [
+            c(1, "a", "ราคาเท่าไหร่"),
+            c(40, "a", "สวยมาก"),
+            c(41, "b", "ตะกร้าไหนคะ"),
+            c(42, "a", "ราคา เท่าไหร่"),
+            c(43, "a", "ราคาเท่าไหร่"),
+            c(44, "c", "ราคาเท่าไหร่"),
+        ];
+        let keys: Vec<String> = (0..comments.len()).map(|i| format!("k{i}")).collect();
+        let q = asked(&comments, &keys, 45 * m);
+        let got: Vec<(&str, i64)> = q.iter().map(|q| (q.k.as_str(), q.at / m)).collect();
+        // Newest first; the same words from the same person once; not what is too old.
+        assert_eq!(got, [("k5", 44), ("k4", 43), ("k2", 41)]);
+        assert_eq!(q[2].topics, ["basket"]);
     }
 
     #[test]
@@ -670,8 +939,9 @@ mod tests {
         let mut open = Open::default();
         let min = |n: i64| t0 + n * MINUTE;
         let r = json!({"comments": [before, first, ours]});
-        open.note(&dir, "shop", &one, &r, min(2)).unwrap();
-        open.note(&dir, "shop", &one, &r, min(3)).unwrap();
+        open.note(&dir, "shop", &one, &r, Some(120), min(2))
+            .unwrap();
+        open.note(&dir, "shop", &one, &r, Some(0), min(3)).unwrap();
         // The app was started again: the room is new and "began" later.
         let path = dir.join("recaps/x-1_2.jsonl");
         let cut = fs::read_to_string(&path).unwrap() + "{\"k\":\"";
@@ -679,10 +949,18 @@ mod tests {
         let mut open = Open::default();
         let again = live("x-1:2", "2026-12-19T03:01:30Z");
         let r = json!({"comments": [first, second]});
-        open.note(&dir, "shop", &again, &r, min(10)).unwrap();
-        let other = live("x-1:3", "2026-12-19T05:00:00Z");
-        open.note(&dir, "shop", &other, &json!({"comments": []}), min(120))
+        open.note(&dir, "shop", &again, &r, Some(80), min(10))
             .unwrap();
+        let other = live("x-1:3", "2026-12-19T05:00:00Z");
+        open.note(
+            &dir,
+            "shop",
+            &other,
+            &json!({"comments": []}),
+            None,
+            min(120),
+        )
+        .unwrap();
 
         let (all, more) = of_channel(&dir, "Shop", 5, min(11));
         assert_eq!((all.len(), more), (1, false), "the other was a moment");
@@ -692,7 +970,17 @@ mod tests {
         assert_eq!(r.bars.iter().map(|b| b.n).sum::<usize>(), 2);
         let keys: Vec<_> = r.topics.iter().map(|t| t.key).collect();
         assert_eq!(keys, ["basket", "price"]);
-        assert!(!of_channel(&dir, "shop", 5, min(13)).0[0].on);
+        let watched = r.watched.as_ref().unwrap();
+        assert_eq!(
+            (watched.most, watched.most_at, watched.average),
+            (120, min(2), 100)
+        );
+        assert_eq!(r.per_minute, 0.2);
+        // While it is on, newest first.
+        let q: Vec<_> = r.questions.iter().map(|q| q.t.as_str()).collect();
+        assert_eq!(q, ["ราคาเท่าไหร่", "ตะกร้าไหนคะ"]);
+        let done = &of_channel(&dir, "shop", 5, min(13)).0[0];
+        assert!(!done.on && done.questions.is_empty());
         assert!(of_channel(&dir, "else", 5, min(13)).0.is_empty());
         let text = fs::read_to_string(&path).unwrap();
         assert!(!text.contains("shop\",\"t\"") && !text.contains("ตะกร้า 3"));
@@ -701,8 +989,8 @@ mod tests {
         assert!(remove(&dir, "x-1_2").is_err());
         // Deleted while it is on: it starts over with everything so far.
         let r = json!({"comments": [first, second]});
-        assert!(open.note(&dir, "shop", &one, &r, min(14)).is_err());
-        open.note(&dir, "shop", &one, &r, min(15)).unwrap();
+        assert!(open.note(&dir, "shop", &one, &r, None, min(14)).is_err());
+        open.note(&dir, "shop", &one, &r, None, min(15)).unwrap();
         assert_eq!(of_channel(&dir, "shop", 5, min(15)).0[0].comments, 2);
         fs::remove_dir_all(dir).unwrap();
     }

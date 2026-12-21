@@ -444,6 +444,7 @@ export type HostsRequest =
   | { op: 'removePhoto' | 'photo'; photo: string }
   | { op: 'recheck' | 'removeLive' | 'removeRecap'; live: string }
   | { op: 'recaps'; /** answers RecapsState */ handle: string; all: boolean }
+  | { op: 'recapShot'; /** answers a base64 JPEG kept here from between from and to (ms), or null */ handle: string; from: number; to: number }
   | { op: 'syncStart'; consent: boolean }
   | { op: 'syncJoin'; code: string; consent: boolean }
   | { op: 'syncStop'; /** delete the shared list, for every computer */ wipe: boolean };
@@ -459,14 +460,24 @@ export interface LiveRecap {
   writers: number;
   /** Minutes a bar. */
   step: number;
-  bars: { t: number; n: number }[];
+  /** `v`: how many watched on average, when the live data said. */
+  bars: { t: number; n: number; v?: number }[];
   /** The stretch with the most comments. */
   peak: [number, number] | null;
   /** Most asked first. */
   topics: { key: string; n: number; examples: string[] }[];
-  /** Who was on camera, longest first, whichever computer saw them; and during `peak`. */
-  people: { id: string; ms: number }[];
+  /** Comments a minute, the whole live. */
+  perMinute: number;
+  /** How many watched, when the live data said. */
+  watched: { most: number; mostAt: number; average: number } | null;
+  /** The stretch that lost the most of those watching. */
+  drop: [number, number] | null;
+  /** While it is on: what was asked in the last 30 minutes, newest first. */
+  questions: { k: string; at: number; t: string; topics: string[] }[];
+  /** Who was on camera, longest first, whichever computer saw them, with what it was like then; and during `peak` and `drop`. */
+  people: { id: string; ms: number; comments: number; perMinute: number; watching: number | null; perHundred: number | null }[];
   peakPeople: string[];
+  dropPeople: string[];
 }
 export interface RecapsState { lives: LiveRecap[]; more: boolean }
 

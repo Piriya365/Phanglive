@@ -338,6 +338,15 @@ b { font-weight: 600; }
 .recap-line svg { margin-left: auto; transform: rotate(180deg); color: var(--muted); }
 .time-bars.by-live { height: 128px; }
 .time-bars.by-live i.top { background: var(--primary); }
+.time-bars.by-live i.low { background: var(--dark); }
+.recap-who .grow { display: flex; flex-direction: column; min-width: 0; }
+.recap-who small { font-size: 12px; }
+.recap-asks { display: flex; flex-direction: column; max-height: 320px; overflow-y: auto; border-top: 1px solid var(--border); }
+.recap-ask { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.recap-ask .grow { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.recap-ask small { font-size: 12px; }
+.recap-ask > .muted { font-variant-numeric: tabular-nums; }
+.recap-shot { display: block; max-width: 320px; width: 100%; margin-top: 12px; border-radius: 8px; border: 1px solid var(--border); }
 .time-bars.by-live .has small { color: var(--muted); font-weight: 400; }
 .times .link { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line); }
 .times td { vertical-align: top; }
