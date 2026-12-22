@@ -1,9 +1,11 @@
 import { useState } from 'react';
-import { api, type SessionRow } from '../api';
+import { api, desktop, type RecapsState, type SalesChannel, type SessionRow } from '../api';
+import { onlyHelper, useData } from '../data';
 import { formatDate, formatUptime, thaiDuration } from '../format';
-import { Badge, Empty, Icon, Pills, usePoll } from '../ui';
+import { baht, joinLives } from '../live';
+import { Badge, Empty, Icon, Pills, Tile, usePoll } from '../ui';
 import { SessionExtras } from './AccountExtras';
-import { TodayHours } from './Hosts';
+import { TodayHours, clock, minutes } from './Hosts';
 
 const reasonLabel: Record<string, string> = {
   manual: 'ปิดเอง',
@@ -74,16 +76,69 @@ export function HistoryPage({ sessionId }: { sessionId?: string }) {
 }
 
 function HistoryList() {
-  const [days, setDays] = useState(7);
-  const sum = usePoll(() => api.summary(days), 5000, [days]);
+  const { accounts } = useData();
   const rows = usePoll(() => api.sessions(), 5000);
-  const max = Math.max(1, ...(sum.data?.series.map((d) => d.seconds) ?? [1]));
+  // Most shops only watch lives from a phone here: nothing about sending lives out unless it is used.
+  const sends = !!rows.data?.length || accounts.some((a) => a.playlistId);
   return (
     <div className="page">
       <header className="page-head">
         <h1>สรุป</h1>
       </header>
+      <LatestLives />
       <TodayHours />
+      {sends ? <FromHere rows={rows.data ?? []} /> : null}
+    </div>
+  );
+}
+
+const day = (t: number) => new Date(t).toLocaleDateString('th-TH', { weekday: 'short', day: 'numeric', month: 'short' });
+const LATEST = 8;
+
+/** The latest lives of every channel, each a way in to its own summary. */
+function LatestLives() {
+  const d = useData();
+  const b = desktop();
+  const channels = d.channels.filter((c) => c.handle && !onlyHelper(c, d));
+  const kept = usePoll(async () => Promise.all(channels.map(async ({ handle }) => {
+    const [recaps, sales] = await Promise.all([
+      b?.hosts ? (b.hosts({ op: 'recaps', handle, all: false }) as Promise<RecapsState>) : null,
+      b?.sales ? (b.sales({ op: 'channel', handle, open: '' }) as Promise<SalesChannel>) : null,
+    ]);
+    return { handle, recaps: recaps?.lives ?? [], sold: sales?.lives ?? [] };
+  })), 60000, [channels.map((c) => c.handle).join()]);
+  const lives = channels.flatMap((c) => {
+    const k = kept.data?.find((x) => x.handle === c.handle);
+    const h = c.handle.toLowerCase();
+    return k ? joinLives(k.recaps, (d.hosts?.s?.lives ?? []).filter((l) => l.handle.toLowerCase() === h), k.sold).map((l) => ({ c, l })) : [];
+  }).sort((x, y) => y.l.from - x.l.from).slice(0, LATEST);
+  if (kept.data && !lives.length) return <div style={{ marginBottom: 36 }}><Empty icon={Icon.chart} title="ยังไม่มีสรุป" text="สรุปของแต่ละไลฟ์จะขึ้นที่นี่เองเมื่อช่องที่ผู้ช่วยเข้าไปดูไลฟ์ครั้งถัดไป" /></div>;
+  if (!lives.length) return null;
+  return (
+    <section style={{ marginBottom: 36 }}>
+      <h2 style={{ marginBottom: 14 }}>ไลฟ์ล่าสุด</h2>
+      <div className="card latest">
+        {lives.map(({ c, l }) => (
+          <a key={c.id + l.room} href={`#/channel/${c.id}/past/${encodeURIComponent(l.room)}`}>
+            <Tile name={c.name} icon={c.icon} photo={c.photo} size={36} />
+            <span className="who"><b className="truncate">{c.name}</b><span className="muted">{day(l.from)} {l.on ? `กำลังไลฟ์ ตั้งแต่ ${clock(l.from)}` : `${clock(l.from)}–${clock(l.to)}`}</span></span>
+            <span className="muted">{minutes(l.to - l.from)}</span>
+            <b className="sold">{l.gmv ? baht(l.gmv) : ''}</b>
+            {Icon.back}
+          </a>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/** The lives this app sent out itself. */
+function FromHere({ rows }: { rows: SessionRow[] }) {
+  const [days, setDays] = useState(7);
+  const sum = usePoll(() => api.summary(days), 5000, [days]);
+  const max = Math.max(1, ...(sum.data?.series.map((d) => d.seconds) ?? [1]));
+  return (
+    <>
       <div className="row between wrap gap" style={{ marginBottom: 14 }}>
         <h2 style={{ margin: 0 }}>ไลฟ์จากแอปนี้</h2>
         <Pills label="ช่วงเวลา" value={String(days)} onPick={(k) => setDays(Number(k))} items={[{ key: '7', label: '7 วัน' }, { key: '30', label: '30 วัน' }]} />
@@ -107,12 +162,8 @@ function HistoryList() {
         </div>
       </section>
       <h3 style={{ margin: '24px 0 10px' }}>ไลฟ์ทั้งหมด</h3>
-      {rows.data && rows.data.length === 0 ? (
-        <Empty icon={Icon.chart} title="ยังไม่มีประวัติไลฟ์" text="เมื่อเริ่มไลฟ์ครั้งแรก สรุปจะขึ้นที่นี่" />
-      ) : rows.data ? (
-        <SessionTable rows={rows.data} />
-      ) : null}
-    </div>
+      {rows.length ? <SessionTable rows={rows} /> : <Empty icon={Icon.chart} title="ยังไม่มีประวัติไลฟ์" text="เมื่อเริ่มไลฟ์ครั้งแรก สรุปจะขึ้นที่นี่" />}
+    </>
   );
 }
 

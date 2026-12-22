@@ -25,6 +25,7 @@ use tauri::{Runtime, Webview};
 
 mod awake;
 mod native;
+pub mod speech;
 
 pub use awake::{Awake, Keep};
 

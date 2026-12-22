@@ -295,7 +295,7 @@ export function TodayHours() {
         {all.length > 1 ? <Pills label="ช่อง" items={all.map((k) => ({ key: k, label: known.get(k)?.name ?? '@' + k }))} value={on} onPick={setPicked} /> : <span className="muted">{ch?.name ?? '@' + on}</span>}
       </div>
       <Today handle={on} />
-      {ch ? <p style={{ margin: '12px 0 0' }}><a href={`#/channel/${ch.id}/past`}>เวลาแยกแต่ละไลฟ์</a></p> : <div style={{ marginTop: 16 }}><HostLives handle={on} /></div>}
+      {ch ? <p style={{ margin: '12px 0 0' }}><a href={`#/channel/${ch.id}/past`}>ดูทุกไลฟ์ของช่องนี้</a></p> : <div style={{ marginTop: 16 }}><HostLives handle={on} /></div>}
     </section>
   );
 }

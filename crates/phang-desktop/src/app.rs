@@ -20,7 +20,7 @@ use url::Url;
 use crate::engine::EngineApi;
 use crate::{
     avatars, awake, capture, cloud, commands, hosts, hub, ids, ingest, monitor, onair, paths,
-    recap, scripts, selftest, update,
+    recap, sales, scripts, selftest, update,
 };
 
 /// The main window, and the UI webview inside it (left part; the monitor panel's webviews sit on
@@ -50,6 +50,7 @@ pub const MAIN_COMMANDS: &[&str] = &[
     "phang_open_privacy_settings",
     "phang_save_comments",
     "phang_hosts",
+    "phang_sales",
     "phang_update_state",
     "phang_update_check",
     "phang_update_install",
@@ -106,6 +107,8 @@ pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 pub const SELFTEST_ENV: &str = "PHANGLIVE_TYPING_SELFTEST";
 
 pub fn run() {
+    // This program also runs as the speech recognizer's own process (no window, no app).
+    phang_native::speech::serve_if_worker();
     let selftest = std::env::var(SELFTEST_ENV).ok().filter(|s| !s.is_empty());
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -133,6 +136,7 @@ pub fn run() {
             commands::phang_open_privacy_settings,
             commands::phang_save_comments,
             commands::phang_hosts,
+            commands::phang_sales,
             commands::phang_update_state,
             commands::phang_update_check,
             commands::phang_update_install,
@@ -309,6 +313,7 @@ fn setup(app: &mut tauri::App, selftest: Option<String>) -> Result<(), Box<dyn s
                 tauri::async_runtime::spawn(avatars::run_loop(handle.clone(), Arc::clone(&shell)));
             }
             tauri::async_runtime::spawn(update::run_loop(handle.clone(), Arc::clone(&shell)));
+            tauri::async_runtime::spawn(sales::run_loop(handle.clone(), Arc::clone(&shell)));
             tauri::async_runtime::spawn(hub::run_loop(handle, shell));
         }
     }
@@ -432,6 +437,24 @@ async fn confirm_close(app: &AppHandle, shell: &Shell) {
 /// Exit like the engine's SIGTERM path: stop every live (waiting for ffmpeg), let requests
 /// finish, checkpoint the database, then really exit.
 fn on_run_event(app: &AppHandle, event: RunEvent) {
+    // The Dock icon was clicked. macOS brings a minimized window back only when the app has no
+    // other window open, and it counts the hidden ones (live helper, Partner Center): do it here.
+    #[cfg(target_os = "macos")]
+    if let RunEvent::Reopen { .. } = event {
+        let app = app.clone();
+        // After this callback, not in it: a window coming back may draw at once, and drawing
+        // waits for the event loop, which would be waiting for this.
+        tauri::async_runtime::spawn(async move {
+            if let Some(w) = app.get_window(MAIN_LABEL)
+                && (w.is_minimized().unwrap_or(false) || !w.is_visible().unwrap_or(true))
+            {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        });
+        return;
+    }
     if let RunEvent::ExitRequested { api, .. } = event {
         let Some(shell) = app.try_state::<Arc<Shell>>().map(|s| Arc::clone(&s)) else {
             return;

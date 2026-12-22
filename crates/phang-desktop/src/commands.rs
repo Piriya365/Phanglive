@@ -601,6 +601,22 @@ pub async fn phang_hosts(
     hosts::run(Arc::clone(&shell), op).await
 }
 
+/// What sold when in a followed live, and following a channel (see `sales/`).
+#[tauri::command]
+pub async fn phang_sales(
+    webview: Webview,
+    shell: Shared<'_>,
+    request: Value,
+) -> Result<Value, String> {
+    main_only(&webview)?;
+    let op: crate::sales::Op = serde_json::from_value(request).map_err(|e| e.to_string())?;
+    // Reads files (lives, faces' times): off the async workers.
+    let shell = Arc::clone(&shell);
+    tauri::async_runtime::spawn_blocking(move || crate::sales::run_op(&shell, op))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Auto-update: what the sidebar shows (see `update.rs`).
 #[tauri::command]
 pub async fn phang_update_state(webview: Webview, shell: Shared<'_>) -> Result<Value, String> {

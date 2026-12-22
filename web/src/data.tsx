@@ -57,6 +57,8 @@ export interface Data {
   accounts: Account[];
   channels: Channel[];
   hosts: HostsTool | null;
+  /** Channels (lower case) whose sales are followed; null: not in this app. */
+  sales: string[] | null;
   shots: CaptureLiveStatus[];
   /** How a channel's snapshots are set; only in the desktop app. */
   shotSet?: (handle: string) => CaptureState;
@@ -92,6 +94,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const shotP = usePoll(async () => (await desktop()?.captureStatus?.()) ?? null, 2000);
   const photoP = usePoll(async () => (await desktop()?.avatars?.('')) ?? {}, 20000);
   const hosts = useHosts();
+  const salesP = usePoll(async () => ((await desktop()?.sales?.({ op: 'state' })) as { channels: string[] } | undefined)?.channels.map((h) => h.replace(/^@/, '').toLowerCase()) ?? null, 15000);
   const [busy, setBusy] = useState(false);
   const hub = hubP.data;
   const accounts = accP.data;
@@ -213,7 +216,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <Ctx.Provider value={{ hub, accounts, channels, hosts, shots, shotSet: set && ((h) => set.own[h.toLowerCase()] ?? set.shared), saveShots, reloadShots: shotP.reload, canOpenPrivacy: !!shotP.data?.canOpenSettings, cloud: shotP.data?.cloud ?? null, helper, signedIn, busy, save, signIn, switchOn, reload, findPhoto }}>
+    <Ctx.Provider value={{ hub, accounts, channels, hosts, sales: salesP.data, shots, shotSet: set && ((h) => set.own[h.toLowerCase()] ?? set.shared), saveShots, reloadShots: shotP.reload, canOpenPrivacy: !!shotP.data?.canOpenSettings, cloud: shotP.data?.cloud ?? null, helper, signedIn, busy, save, signIn, switchOn, reload, findPhoto }}>
       {children}
     </Ctx.Provider>
   );
