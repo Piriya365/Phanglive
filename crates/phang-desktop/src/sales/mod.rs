@@ -118,6 +118,9 @@ pub struct Settings {
     /// is followed ([`audio::catch_up`]).
     #[serde(default, rename = "speechLater")]
     pub speech_later: bool,
+    /// Partner Center was logged in at the last look (for the page, before the next one).
+    #[serde(default, rename = "loggedIn")]
+    pub logged_in: bool,
     /// Words the recognizer gets wrong, put right in what is shown and matched. `None`: never
     /// edited, [`DEFAULT_FIXES`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -339,9 +342,24 @@ pub static STATUS: Mutex<Status> = Mutex::new(Status {
 });
 /// The seller asked to see the Partner Center window (to log in).
 static SHOW: AtomicBool = AtomicBool::new(false);
+/// A channel was just switched on, and Partner Center was logged in at the last look: look again
+/// now, and if it wants a login after all, show that window. (Not logged in then: [`SHOW`], as a
+/// look can take a minute.) At other times no window comes up by itself, not in the middle of a
+/// live: the page says a login is needed, with a button.
+static SWITCHED_ON: AtomicBool = AtomicBool::new(false);
+/// The seller asked to log out.
+static LOG_OUT: AtomicBool = AtomicBool::new(false);
 
 fn status() -> std::sync::MutexGuard<'static, Status> {
     STATUS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What a look at Partner Center (or a log-out) showed: logged in or not.
+fn note_login(data_dir: &Path, logged_in: bool) {
+    status().login = !logged_in;
+    if Settings::load(data_dir).logged_in != logged_in {
+        let _ = Settings::change(data_dir, |s| s.logged_in = logged_in);
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -349,12 +367,14 @@ fn status() -> std::sync::MutexGuard<'static, Status> {
 pub enum Op {
     /// The channels that are followed.
     State,
-    /// Whether the channel is followed, how following goes, its lives in short, and all of the
-    /// one in room `open` (none given: the newest; empty: none).
+    /// Whether the channel is followed, how following goes, its lives in short (the newest, or
+    /// `all`), and all of the one in room `open` (none given: the newest; empty: none).
     Channel {
         handle: String,
         #[serde(default)]
         open: Option<String>,
+        #[serde(default)]
+        all: bool,
     },
     /// What was said before one sale.
     Said {
@@ -377,6 +397,9 @@ pub enum Op {
     },
     /// Show the Partner Center window (log in there).
     ShowLogin,
+    /// Forget the Partner Center login on this computer. Following stops until the next login;
+    /// what was kept of lives stays.
+    LogOut,
     /// Open System Settings where speech recognition is allowed (macOS).
     OpenSpeechSettings,
     /// Delete what was kept of one channel's lives, or of the one in `room` (sales, pins, text,
@@ -395,11 +418,12 @@ pub enum Op {
 pub fn run_op(shell: &Shell, op: Op) -> Result<Value, String> {
     match op {
         Op::State => Ok(json!({"channels": Settings::load(&shell.data_dir).handles})),
-        Op::Channel { handle, open } => {
+        Op::Channel { handle, open, all } => {
             let s = Settings::load(&shell.data_dir);
             let st = status().clone();
             let h = handle.trim_start_matches('@').to_lowercase();
-            let (mut lives, more) = moments::of_channel(&shell.data_dir, &handle, LIVES_SHOWN);
+            let most = if all { LIVES_ALL } else { LIVES_SHOWN };
+            let (mut lives, more) = moments::of_channel(&shell.data_dir, &handle, most);
             let now = now_ms();
             for l in &mut lives {
                 // Not followed now and nothing new for a while: it ended while the app was
@@ -449,6 +473,7 @@ pub fn run_op(shell: &Shell, op: Op) -> Result<Value, String> {
                 "fixes": s.fixes(),
                 "hints": s.hints(),
                 "login": st.login,
+                "loggedIn": s.logged_in,
                 "listedAt": st.listed_at,
                 "live": st.following.iter().any(|(fh, _)| fh.trim_start_matches('@').eq_ignore_ascii_case(&h)),
                 "lives": short,
@@ -509,13 +534,19 @@ pub fn run_op(shell: &Shell, op: Op) -> Result<Value, String> {
             if h.is_empty() {
                 return Err("ไม่มีชื่อช่อง".into());
             }
+            let mut logged_in = false;
             Settings::change(&shell.data_dir, |s| {
                 s.handles
                     .retain(|x| !x.trim_start_matches('@').eq_ignore_ascii_case(&h));
                 if on {
                     s.handles.push(h);
                 }
+                logged_in = s.logged_in;
             })?;
+            SWITCHED_ON.store(on && logged_in, Ordering::SeqCst);
+            if on && !logged_in {
+                SHOW.store(true, Ordering::SeqCst);
+            }
             WAKE.notify_one();
             Ok(json!({"ok": true}))
         }
@@ -525,6 +556,13 @@ pub fn run_op(shell: &Shell, op: Op) -> Result<Value, String> {
         }
         Op::ShowLogin => {
             SHOW.store(true, Ordering::SeqCst);
+            WAKE.notify_one();
+            Ok(json!({"ok": true}))
+        }
+        Op::LogOut => {
+            // The page shows it at once; the loop does it.
+            note_login(&shell.data_dir, false);
+            LOG_OUT.store(true, Ordering::SeqCst);
             WAKE.notify_one();
             Ok(json!({"ok": true}))
         }
@@ -540,8 +578,10 @@ pub fn run_op(shell: &Shell, op: Op) -> Result<Value, String> {
     }
 }
 
-/// Lives of a channel sent to the page at most (newest first; the rest stay in their files).
+/// Lives of a channel sent to the page at most (newest first; the rest stay in their files), and
+/// when it asks for all (as many as of their comments, `hosts.rs`).
 const LIVES_SHOWN: usize = 30;
+const LIVES_ALL: usize = 500;
 /// A live not followed now whose last line is older than this has ended (ms).
 const STALE: i64 = 15 * 60_000;
 
@@ -1036,8 +1076,9 @@ pub async fn run_loop(app: AppHandle, shell: Arc<Shell>) {
     let mut list: Option<WebviewWindow> = None;
     let mut list_open_since: Option<Instant> = None;
     let mut next_list = Instant::now();
-    // The window the seller logs in in: opened only when they ask (never by itself).
+    // The window the seller logs in in: opened when they ask, or have just switched a channel on.
     let mut login: Option<WebviewWindow> = None;
+    let mut login_at_once = false;
     let mut partner_id = String::new();
     let mut rooms: HashMap<String, Room> = HashMap::new();
     let mut said_login = false;
@@ -1090,6 +1131,32 @@ pub async fn run_loop(app: AppHandle, shell: Arc<Shell>) {
                 }
             }
         }
+        if LOG_OUT.swap(false, Ordering::SeqCst) {
+            // Nothing may use the profile while it is cleared.
+            for w in [list.take(), login.take(), seen.take()]
+                .into_iter()
+                .flatten()
+            {
+                let _ = w.destroy();
+            }
+            list_open_since = None;
+            for (_, r) in rooms.drain() {
+                end_room(r, "the seller logged out of Partner Center");
+            }
+            set_following(&rooms);
+            crate::login::clear_profile(&app, &shell, ids::profile_id(PROFILE)).await;
+            phang_log::log!("sales: logged out of Partner Center");
+            partner_id.clear();
+            logged_in_at = None;
+            quiet_ended.clear();
+            login_at_once = false;
+            // The next look says a login is needed; known already.
+            note_login(&shell.data_dir, false);
+            status().listed_at = 0;
+            said_login = true;
+            known = true;
+            next_list = Instant::now() + LOGIN_RETRY;
+        }
         if SHOW.swap(false, Ordering::SeqCst) {
             match login.as_ref().filter(|w| w.is_visible().is_ok()) {
                 Some(w) => {
@@ -1110,24 +1177,27 @@ pub async fn run_loop(app: AppHandle, shell: Arc<Shell>) {
                 // the page says a login is needed, with its button.
                 login = None;
                 next_list = Instant::now();
-            } else if let Some(t) = take(&w).await
-                && t.ongoing.is_some()
-                && !needs_login(&t)
-            {
-                // The lives on air came: logged in (the address alone may still turn into the
-                // login page once the page's script runs).
-                if !t.partner_id.is_empty() {
-                    partner_id = t.partner_id.clone();
+            } else if let Some(t) = take(&w).await {
+                if needs_login(&t) {
+                    note_login(&shell.data_dir, false);
+                    known = true;
+                } else if t.ongoing.is_some() {
+                    // The lives on air came: logged in (the address alone may still turn into the
+                    // login page once the page's script runs).
+                    if !t.partner_id.is_empty() {
+                        partner_id = t.partner_id.clone();
+                    }
+                    said_login = false;
+                    note_login(&shell.data_dir, true);
+                    logged_in_at = Some(Instant::now());
+                    // Rooms let go of meanwhile (their dashboard was on the login page) may come
+                    // back.
+                    quiet_ended.clear();
+                    phang_log::log!("sales: logged in to Partner Center");
+                    let _ = w.destroy();
+                    login = None;
+                    next_list = Instant::now();
                 }
-                said_login = false;
-                status().login = false;
-                logged_in_at = Some(Instant::now());
-                // Rooms let go of meanwhile (their dashboard was on the login page) may come back.
-                quiet_ended.clear();
-                phang_log::log!("sales: logged in to Partner Center");
-                let _ = w.destroy();
-                login = None;
-                next_list = Instant::now();
             }
         }
         let settings = Settings::load(&shell.data_dir);
@@ -1150,6 +1220,10 @@ pub async fn run_loop(app: AppHandle, shell: Arc<Shell>) {
             audio::LIVE_NOW.store(false, Ordering::SeqCst);
             audio::catch_up_soon(&shell);
             continue;
+        }
+        if SWITCHED_ON.swap(false, Ordering::SeqCst) {
+            next_list = Instant::now();
+            login_at_once = login.is_none();
         }
         // A channel switched off: its rooms stop now.
         let unfollowed: Vec<String> = rooms
@@ -1205,7 +1279,7 @@ pub async fn run_loop(app: AppHandle, shell: Arc<Shell>) {
             let waited = list_open_since.is_some_and(|at| at.elapsed() >= LIST_WAIT);
             match t {
                 Some(t) if needs_login(&t) => {
-                    status().login = true;
+                    note_login(&shell.data_dir, false);
                     known = true;
                     if !said_login {
                         said_login = true;
@@ -1215,13 +1289,17 @@ pub async fn run_loop(app: AppHandle, shell: Arc<Shell>) {
                     list = None;
                     list_open_since = None;
                     next_list = Instant::now() + LOGIN_RETRY;
+                    if std::mem::take(&mut login_at_once) {
+                        login = login_window(&app, &shell);
+                    }
                 }
                 Some(Taken {
                     ongoing: Some(o), ..
                 }) => {
                     known = true;
                     said_login = false;
-                    status().login = false;
+                    login_at_once = false;
+                    note_login(&shell.data_dir, true);
                     logged_in_at = Some(Instant::now());
                     // Every followed live on the list (the most followed at once applies only
                     // to opening, so a room further down the list is not taken for over).
@@ -1331,6 +1409,7 @@ pub async fn run_loop(app: AppHandle, shell: Arc<Shell>) {
                     phang_log::log!("sales: the list page gave no lives within a minute ({what})");
                     // Not knowable now: kept sound is not held back for it.
                     known = true;
+                    login_at_once = false;
                     let _ = w.destroy();
                     list = None;
                     list_open_since = None;
@@ -1362,7 +1441,7 @@ pub async fn run_loop(app: AppHandle, shell: Arc<Shell>) {
         for (k, r) in rooms.iter_mut() {
             match take(&r.window).await {
                 Some(t) if needs_login(&t) => {
-                    status().login = true;
+                    note_login(&shell.data_dir, false);
                     let since = *r.on_login_since.get_or_insert_with(Instant::now);
                     // Logged in again since: back to its live's dashboard.
                     if logged_in_at.is_some_and(|l| l > since)

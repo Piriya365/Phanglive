@@ -5,7 +5,7 @@ import { bahtShort, bestStretch, chart, joinLives, onDuring, percents, products,
 
 const MIN = 60_000, HOUR = 60 * MIN, T = 1_800_000_000_000; // a whole hour
 const moment = (at, gmv, verdict, more = {}) => ({ at, gmv, verdict, items: [{ id: 'a', name: 'A', n: 1, gmv }], hosts: [], ...more });
-const live = (more = {}) => ({ gmvLive: 0, gmvAtStart: 0, watchedFrom: T, from: T, to: T + 4 * HOUR, trend: [], pinned: [], moments: [], ...more });
+const live = (more = {}) => ({ gmvLive: 0, gmvAtStart: 0, watchedFrom: T, from: T, to: T + 4 * HOUR, trend: [], away: [], pinned: [], moments: [], ...more });
 const recap = (live, from, to, more = {}) => ({ live, from, to, on: false, comments: 1, step: 15, bars: [], ...more });
 
 test('the parts add up to all of the GMV, with what the app did not see', () => {
@@ -87,6 +87,14 @@ test('the best hour of a long live', () => {
   assert.equal(bestStretch(chart(T, T + HOUR, undefined, live())), null);
 });
 
+test('while the app was closed nothing is known of the sales', () => {
+  const sales = live({ away: [[T + HOUR + 5 * MIN, T + 2 * HOUR + 5 * MIN]], trend: [[T, 5], [T + 2 * HOUR + 5 * MIN, 9]] });
+  const c = chart(T, T + 4 * HOUR, undefined, sales);
+  assert.equal(c.step, 10 * MIN);
+  assert.deepEqual(c.slots.slice(5, 14).map((s) => s.sold), [0, 0, null, null, null, null, null, 9, 0]);
+  assert.equal(watched(sales, [[T + HOUR + 10 * MIN, T + 2 * HOUR]]), false);
+});
+
 test('the best stretch does not reach over a time that was not watched', () => {
   const slot = (i, sold) => ({ t: T + i * 15 * MIN, sold, viewers: null, comments: null });
   const slots = [40, 30, null, 50, 10, 0, 5, 0, 0, 0, 0, 0, 0].map((sold, i) => slot(i, sold));
@@ -100,9 +108,10 @@ test('hours under the chart', () => {
 });
 
 test('products by baht, and the pinned ones nobody bought', () => {
-  const pin = (id) => ({ id, name: id, times: 2, minutes: 9, soldN: 0, soldGmv: 0 });
+  const pin = (id, watched = true) => ({ id, name: id, times: 2, minutes: 9, soldN: 0, soldGmv: 0, watched });
   const p = products(live({
-    pinned: [pin('z'), pin('b')],
+    // `y` was pinned only before the app watched: it may have sold then.
+    pinned: [pin('z'), pin('y', false), pin('b')],
     moments: [moment(T, 9, 'own', { items: [{ id: 'a', name: 'A', n: 1, gmv: 2 }, { id: 'b', name: 'B', n: 1, gmv: 7 }] }), moment(T, 3, 'own')],
   }));
   assert.deepEqual(p.sold.map((x) => [x.id, x.n, x.gmv, x.pin?.times]), [['b', 1, 7, 2], ['a', 2, 5, undefined]]);

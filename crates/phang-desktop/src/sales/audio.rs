@@ -49,6 +49,8 @@ const READY_SOON: Duration = Duration::from_secs(5);
 /// change their mind (ms): the question comes again after every update, and a wrong click must
 /// not cost a live.
 const REFUSED_KEEP: i64 = 7 * 24 * 3_600_000;
+/// The file beside that sound with when the refusal was first seen (ms).
+const REFUSED: &str = "refused";
 /// Most sound kept for later, all lives together (bytes).
 const MOST_KEPT: u64 = 1_500_000_000;
 
@@ -610,9 +612,22 @@ pub fn waiting_minutes(data_dir: &Path, stem: &str) -> f64 {
         .sum()
 }
 
-/// Whether sound that ended at `to` has waited long enough after a refusal.
-fn refused_too_long(to: i64, now: i64) -> bool {
-    now - to > REFUSED_KEEP
+/// Since when speech is refused, as far as the app has seen: from the first look on, kept in a
+/// file beside the sound. The wait counts from here, however old the sound is.
+fn refused_since(data_dir: &Path, now: i64) -> i64 {
+    let mark = audio_dir(data_dir).join(REFUSED);
+    let since = std::fs::read_to_string(&mark)
+        .ok()
+        .and_then(|t| t.trim().parse().ok());
+    since.unwrap_or_else(|| {
+        let _ = std::fs::write(&mark, now.to_string());
+        now
+    })
+}
+
+/// Speech is not refused (any more): another refusal starts a wait of its own.
+fn not_refused(data_dir: &Path) {
+    let _ = std::fs::remove_file(audio_dir(data_dir).join(REFUSED));
 }
 
 /// Starts [`catch_up`] unless it runs already or nothing waits.
@@ -634,13 +649,16 @@ pub fn catch_up_soon(shell: &Arc<Shell>) {
 /// Turns the sound kept for later into text, oldest first; stops when a followed live starts
 /// or the app quits (the rest waits for the next time).
 pub async fn catch_up(shell: &Shell) {
-    match speech::access() {
-        // Refused: what is kept waits a while, then goes.
+    let access = speech::access();
+    if access != speech::Access::Denied {
+        not_refused(&shell.data_dir);
+    }
+    match access {
+        // Refused: what is kept waits a while (none is added meanwhile), then goes.
         speech::Access::Denied => {
             let now = now_ms();
-            let mut old = kept(&shell.data_dir);
-            old.retain(|k| refused_too_long(k.3, now));
-            if !old.is_empty() {
+            if now - refused_since(&shell.data_dir, now) > REFUSED_KEEP {
+                let old = kept(&shell.data_dir);
                 phang_log::log!(
                     "sales: speech not allowed for a week: deleting {} kept piece(s) of sound",
                     old.len()
@@ -648,6 +666,7 @@ pub async fn catch_up(shell: &Shell) {
                 for (path, ..) in old {
                     let _ = std::fs::remove_file(path);
                 }
+                not_refused(&shell.data_dir);
             }
             return;
         }
@@ -908,9 +927,17 @@ mod tests {
     #[test]
     fn a_wrong_click_on_dont_allow_does_not_cost_the_sound() {
         const DAY: i64 = 24 * 3_600_000;
-        assert!(!refused_too_long(10 * DAY, 10 * DAY + 1));
-        assert!(!refused_too_long(10 * DAY, 16 * DAY));
-        assert!(refused_too_long(10 * DAY, 18 * DAY));
+        let dir = std::env::temp_dir().join(format!("phang-refused-{}", std::process::id()));
+        std::fs::create_dir_all(audio_dir(&dir)).unwrap();
+        // Counted from the first look after it, not again at each.
+        assert_eq!(refused_since(&dir, 10 * DAY), 10 * DAY);
+        assert_eq!(refused_since(&dir, 16 * DAY), 10 * DAY);
+        // The mark is no piece of sound.
+        assert!(kept(&dir).is_empty());
+        // Allowed, or asked again after an update, and then refused once more.
+        not_refused(&dir);
+        assert_eq!(refused_since(&dir, 30 * DAY), 30 * DAY);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

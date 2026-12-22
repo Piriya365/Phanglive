@@ -47,7 +47,7 @@ export function Lives({ c, room, own }: { c: Channel; room: string; own?: ReactN
   /** The live whose sales are sent whole; undefined: the newest. */
   const [whole, setWhole] = useState(room || undefined);
   const recaps = usePoll(async () => (b?.hosts && handle ? ((await askHosts({ op: 'recaps', handle, all })) as RecapsState) : { lives: [], more: false }), 5000, [handle, all]);
-  const sales = usePoll(async () => (b?.sales && handle ? ((await askSales({ op: 'channel', handle, open: whole })) as SalesChannel) : null), 10000, [handle, whole]);
+  const sales = usePoll(async () => (b?.sales && handle ? ((await askSales({ op: 'channel', handle, open: whole, all })) as SalesChannel) : null), 10000, [handle, whole, all]);
 
   const got = recaps.data;
   const timed = (hosts?.s?.lives ?? []).filter((l) => l.handle.toLowerCase() === h);
@@ -55,6 +55,7 @@ export function Lives({ c, room, own }: { c: Channel; room: string; own?: ReactN
   const cut = all ? 0 : Math.max(
     got?.more ? Math.min(...got.lives.map((l) => l.from)) : 0,
     hosts?.s?.more.includes(h) && !hosts.all && timed.length ? Math.min(...timed.map((l) => l.summary.start)) : 0,
+    sales.data?.more ? Math.min(...sales.data.lives.map((l) => l.from)) : 0,
   );
   const lives = joinLives(got?.lives ?? [], timed, sales.data?.lives ?? []).filter((l) => l.to > cut);
   const showAll = () => { setAll(true); hosts?.showAll(); };
@@ -101,12 +102,13 @@ export function Lives({ c, room, own }: { c: Channel; room: string; own?: ReactN
   );
 }
 
-/** Only what keeps the numbers from coming in, each with what to do about it. */
+/** Only what keeps the numbers from coming in, each with what to do about it. On the setup page
+ *  itself (no `setup`) the login has a line of its own. */
 export function Alerts({ s, setup }: { s: SalesChannel; setup?: string }) {
   if (!s.on) return null;
   return (
     <>
-      {s.login ? <Notice action={<button className="btn" onClick={() => tell(askSales({ op: 'showLogin' }))}>เปิดหน้าล็อกอิน</button>}>Partner Center ขอให้ล็อกอินบัญชี MCN ใหม่ ยอดขายจะยังไม่เข้าจนกว่าจะล็อกอิน</Notice> : null}
+      {s.login && setup ? <Notice action={<button className="btn" onClick={() => tell(askSales({ op: 'showLogin' }))}>เปิดหน้าล็อกอิน</button>}>เครื่องนี้ยังไม่ได้ล็อกอิน Partner Center หรือล็อกอินหลุด ยอดขายจะยังไม่เข้าจนกว่าจะล็อกอินบัญชี MCN</Notice> : null}
       {s.speech && s.speechAccess === 'denied' ? (
         <Notice action={<button className="btn" onClick={() => tell(askSales({ op: 'openSpeechSettings' }))}>เปิดการตั้งค่าของ Mac</button>}>
           เครื่องนี้ตั้งไว้ว่าไม่อนุญาตให้ถอดเสียง แอปจึงไม่รู้ว่าพูดอะไรก่อนขาย และไม่เก็บเสียงของไลฟ์ใหม่ เปิดสวิตช์ของผังไลฟ์ในหน้า “การรู้จำเสียงพูด” เสียงที่เก็บไว้ก่อนหน้านี้จะรอ 7 วัน
@@ -267,8 +269,14 @@ function Plan({ live, sales, people, nameOf, during, onPick }: { live: PastLive;
     (e.currentTarget.children[Math.min(n - 1, Math.max(0, here + by))] as HTMLElement).focus();
   };
   const who = best ? whoAt(best.from, best.to) : '';
-  // How many stretches passed before the app began to watch the sales.
-  const late = Math.max(0, c.slots.findIndex((s) => s.sold != null));
+  // Where the app did not watch the sales: before it began, or while it was closed.
+  const blank: { i: number; n: number }[] = [];
+  c.slots.forEach((s, i) => {
+    const last = blank.at(-1);
+    if (s.sold != null) return;
+    if (last && last.i + last.n === i) last.n++;
+    else blank.push({ i, n: 1 });
+  });
   return (
     <section className="card lv-plan">
       <div>
@@ -283,7 +291,9 @@ function Plan({ live, sales, people, nameOf, during, onPick }: { live: PastLive;
             <div key={r.key} className="plan-row">
               <span>{r.label}</span>
               <div className={`plan-bars ${r.tall ? 'tall' : ''}`} aria-hidden>
-                {r.key === 'sold' && late >= 3 ? <small style={{ width: `${(late / n) * 100}%` }}>แอปยังไม่เริ่มดู</small> : null}
+                {r.key === 'sold' ? blank.filter((b) => b.n >= 3).map((b) => (
+                  <small key={b.i} style={{ left: `${(b.i / n) * 100}%`, width: `${(b.n / n) * 100}%` }}>{b.i ? 'แอปไม่ได้ดู' : 'แอปยังไม่เริ่มดู'}</small>
+                )) : null}
                 {c.slots.map((s) => {
                   const v = r.of(s);
                   return <span key={s.t} className={v == null ? 'none' : ''}>{v ? <i className={r.key === 'sold' && inside(s, best) ? 'top' : ''} style={{ height: `max(3px, ${(Math.max(0, v) / max) * 100}%)` }} /> : null}</span>;
@@ -401,7 +411,7 @@ function Sales({ box, l, handle, which, setWhich, setup }: { box: Ref<HTMLElemen
         {during ? <button className="chip" aria-label="เลิกกรองตามเวลา" onClick={() => setWhich({ ...which, during: undefined })}>{clock(during[0])}–{clock(during[1])} ✕</button> : null}
         {name ? <button className="chip" aria-label="เลิกกรองตามสินค้า" onClick={() => setWhich({ ...which, product: undefined })}>{shortName(name)} ✕</button> : null}
       </div> : null}
-      <div>{(all ? rows : rows.slice(0, SHORT)).map((m) => <Sale key={m.at} m={m} of={product} handle={handle} room={l.room} />)}</div>
+      <div>{(all ? rows : rows.slice(0, SHORT)).map((m) => <Sale key={`${m.at}${m.verdict}`} m={m} of={product} handle={handle} room={l.room} />)}</div>
       {!rows.length ? <p className="muted">ไม่มีครั้งที่ตรงกับที่เลือก</p> : null}
       <div className="row between gap wrap">
         {rows.length > SHORT ? <button className="btn small" onClick={() => setAll(!all)}>{all ? 'ย่อ' : `ดูทั้ง ${num(rows.length)} ครั้ง`}</button> : <span />}

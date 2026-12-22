@@ -29,13 +29,13 @@ export function SalesSetup({ c }: { c: Channel }) {
           <span><b>เก็บยอดขายจาก Partner Center</b><span className="muted small block">ตอนช่องนี้ไลฟ์ แอปจดว่าสินค้าไหนขายได้ตอนไหน และตอนนั้นปักหมุดอะไรอยู่ ต้องมีบัญชี Partner Center (MCN) ที่ดูยอดช่องนี้ได้ ทุกอย่างเก็บในเครื่องนี้</span></span>
           <Switch on={on} label="เก็บยอดขายจาก Partner Center" disabled={busy} onChange={(v) => turn(sales({ op: 'follow', handle: c.handle, on: v }))} />
         </label>
-        {on && !data.login ? (
+        {on && !data.login && (data.live || data.listedAt) ? (
           <p className="muted small" style={{ margin: '12px 0 0' }}>
             {data.live ? <>กำลังเก็บยอดของไลฟ์ตอนนี้ <a href={`#/channel/${c.id}/past`}>ดูสรุป</a></>
-              : data.listedAt ? `ดูรายชื่อไลฟ์ใน Partner Center ล่าสุด ${clock(data.listedAt)} ไม่เห็นช่องนี้ ถ้าช่องนี้ไลฟ์อยู่ บัญชี MCN นี้อาจดูยอดช่องนี้ไม่ได้`
-              : 'ยังไม่ได้ดูรายชื่อไลฟ์ใน Partner Center'}
+              : `ดูรายชื่อไลฟ์ใน Partner Center ล่าสุด ${clock(data.listedAt)} ไม่เห็นช่องนี้ ถ้าช่องนี้ไลฟ์อยู่ บัญชี MCN นี้อาจดูยอดช่องนี้ไม่ได้`}
           </p>
         ) : null}
+        <Account data={data} reload={reload} />
       </section>
       <Alerts s={data} />
       {on && !data.speech ? <p className="muted">เครื่องนี้ถอดเสียงไม่ได้ (ทำได้เฉพาะบน Mac) สรุปจะมีแค่ยอดขายกับสินค้าที่ปักหมุด</p> : null}
@@ -67,6 +67,36 @@ export function SalesSetup({ c }: { c: Channel }) {
           onConfirm={async () => {
             try { await sales({ op: 'forget', handle: c.handle }); changed(); await reload(); toast('ลบแล้ว'); } catch (e) { toast(errMsg(e), 'error'); }
           }} />
+      ) : null}
+    </div>
+  );
+}
+
+/** The Partner Center login of this computer, one for all channels: shown while the channel is
+ *  followed, and after that for as long as the login is still here. */
+function Account({ data, reload }: { data: SalesChannel; reload: () => Promise<void> }) {
+  const [leaving, setLeaving] = useState(false);
+  const ask = async (op: 'showLogin' | 'logOut') => {
+    try { await desktop()!.sales!({ op }); await reload(); } catch (e) { toast(errMsg(e), 'error'); }
+  };
+  const inside = data.loggedIn && !data.login;
+  if (!data.on && !inside) return null;
+  return (
+    <div className="row between gap wrap account">
+      <span>
+        <b>บัญชี Partner Center</b>
+        <span className="muted small block">
+          {inside ? 'ล็อกอินอยู่ ใช้ด้วยกันทุกช่องในเครื่องนี้'
+            : data.login ? 'ยังไม่ได้ล็อกอิน ยอดขายจะเข้าหลังล็อกอินบัญชี MCN ที่ดูยอดช่องนี้ได้'
+            : 'กำลังเช็กว่าล็อกอินอยู่ไหม ถ้านานเกิน 1 นาที กดเปิดหน้าล็อกอินดูได้'}
+        </span>
+      </span>
+      {inside ? <button className="btn" onClick={() => setLeaving(true)}>ออกจากระบบ</button>
+        : <button className={data.login ? 'btn primary' : 'btn'} onClick={() => ask('showLogin')}>เปิดหน้าล็อกอิน</button>}
+      {leaving ? (
+        <Confirm title="ออกจากระบบ Partner Center" danger confirmLabel="ออกจากระบบ" onClose={() => setLeaving(false)}
+          text="แอปจะหยุดเก็บยอดขายของทุกช่องในเครื่องนี้ รวมไลฟ์ที่กำลังออนแอร์ จนกว่าจะล็อกอินใหม่ ยอดที่เก็บไว้แล้วไม่หาย"
+          onConfirm={() => ask('logOut')} />
       ) : null}
     </div>
   );

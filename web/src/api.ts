@@ -437,13 +437,14 @@ export interface DesktopBridge {
 
 export type SalesRequest =
   | { op: 'state' /** answers { channels: string[] }: the ones followed */ }
-  | { op: 'channel'; /** answers SalesChannel */ handle: string; /** the room of the live to send whole; none given: the newest, '': none */ open?: string }
+  | { op: 'channel'; /** answers SalesChannel */ handle: string; /** the room of the live to send whole; none given: the newest, '': none */ open?: string; /** every live, not only the latest */ all?: boolean }
   | { op: 'said'; /** answers string | null: what was said before the sale at `at` */ handle: string; room: string; at: number }
   | { op: 'follow'; handle: string; on: boolean }
   /** Turn sound into text after the live, not during it (a slow computer). */
   | { op: 'speechLater'; on: boolean }
   | { op: 'words'; fixes: SalesFix[]; hints: string[] }
-  | { op: 'showLogin' | 'openSpeechSettings' }
+  /** `logOut`: forgets the Partner Center login on this computer; nothing is kept of new lives until the next one. */
+  | { op: 'showLogin' | 'logOut' | 'openSpeechSettings' }
   | { op: 'forget'; handle: string; /** only this live */ room?: string }
   /** Opens the live's GMV page of Partner Center in a window. */
   | { op: 'showDashboard'; room: string };
@@ -453,10 +454,9 @@ export interface SalesMoment {
   items: { id: string; name: string; n: number; gmv: number }[];
   gmv: number;
   pinned: string | null;
-  wasPinned: boolean;
-  mentioned: boolean;
   heard: boolean;
-  /** In the 3 minutes before: spoken of, only pinned, neither, or no sound to tell from. */
+  /** In the 3 minutes before, each of `items` was: spoken of, only pinned, neither, or no sound to
+   *  tell from. What sold in the same minute for another reason is one of its own (same `at`). */
   verdict: 'said' | 'pinned' | 'own' | 'unknown';
   /** There is text of what was said before it (op `said`). */
   spoken: boolean;
@@ -489,6 +489,8 @@ export interface SalesLive {
   watchedFrom: number;
   /** How much the GMV rose in each 5 minutes (start of each, baht) while the app watched. */
   trend: [number, number][];
+  /** When the app did not watch in between, from and to. */
+  away: [number, number][];
   viewers: number;
   peakViewers: number;
   /** Every product pinned in the live, longest pinned first. */
@@ -503,6 +505,8 @@ export interface SalesPin {
   /** Sold while pinned (as the app saw it). */
   soldN: number;
   soldGmv: number;
+  /** Pinned for some time while the app watched. */
+  watched: boolean;
 }
 
 /** A word the recognizer writes wrong, and what was said. */
@@ -525,6 +529,8 @@ export interface SalesChannel {
   hints: string[];
   /** Partner Center wants a login. */
   login: boolean;
+  /** It was logged in at the last look, maybe before this start. */
+  loggedIn: boolean;
   listedAt: number;
   /** Followed and on air now. */
   live: boolean;

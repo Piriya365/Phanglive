@@ -113,7 +113,8 @@ export function percents(values: number[]): number[] {
 
 export interface Product { id: string; name: string; n: number; gmv: number; pin?: SalesPin }
 
-/** What sold, the most baht first, and what was pinned and never sold, longest pinned first. */
+/** What sold, the most baht first, and what was pinned while the app watched and never sold,
+ *  longest pinned first. */
 export function products(l: SalesLive): { sold: Product[]; unsold: SalesPin[] } {
   const by = new Map<string, Product>();
   for (const it of l.moments.flatMap((m) => m.items)) {
@@ -122,11 +123,12 @@ export function products(l: SalesLive): { sold: Product[]; unsold: SalesPin[] } 
     p.gmv += it.gmv;
     by.set(it.id, p);
   }
-  return { sold: [...by.values()].sort((a, b) => b.gmv - a.gmv), unsold: l.pinned.filter((p) => !by.has(p.id)) };
+  return { sold: [...by.values()].sort((a, b) => b.gmv - a.gmv), unsold: l.pinned.filter((p) => p.watched && !by.has(p.id)) };
 }
 
 /** Whether the app watched the sales for any of this time. */
-export const watched = (l: SalesLive, spans: Spans) => spans.some(([, to]) => to > l.watchedFrom);
+export const watched = (l: SalesLive, spans: Spans) =>
+  spans.some(([from, to]) => to > l.watchedFrom && !l.away.some(([a, z]) => from >= a && to <= z));
 
 /** Baht sold while each person was on camera, by name; with two on, it counts for both. */
 export function soldWith(l: SalesLive): Map<string, number> {
@@ -183,7 +185,7 @@ export function chart(from: number, to: number, recap?: LiveRecap, sales?: Sales
   }
   for (const [s, v] of seen) s.viewers = Math.round(v.reduce((a, x) => a + x, 0) / v.length);
   if (sales?.watchedFrom) {
-    for (const s of slots) if (s.t + step > sales.watchedFrom && s.t < sales.to) s.sold = 0;
+    for (const s of slots) if (s.t < sales.to && watched(sales, [[s.t, s.t + step]])) s.sold = 0;
     for (const [t, rise] of sales.trend) {
       const s = at(t);
       if (s) s.sold = (s.sold ?? 0) + rise;

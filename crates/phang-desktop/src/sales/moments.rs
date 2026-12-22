@@ -20,6 +20,9 @@ const TOGETHER: i64 = 60_000;
 const AROUND: (usize, usize) = (50, 90);
 /// The live's running total is kept in pieces this long (ms).
 const TREND: i64 = 5 * 60_000;
+/// No numbers for longer than this: nobody watched (the app was closed, or it let go of the
+/// live, as it does when nothing new came for as long).
+const AWAY: i64 = super::QUIET_END.as_secs() as i64 * 1000;
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Item {
@@ -37,13 +40,11 @@ pub struct Moment {
     pub gmv: f64,
     /// The product pinned when it sold, if any.
     pub pinned: Option<String>,
-    /// One of the sold products was pinned during [`BEFORE`].
-    pub was_pinned: bool,
-    /// The host spoke of one of the sold products during [`BEFORE`].
-    pub mentioned: bool,
     /// Sound was turned into text for that stretch.
     pub heard: bool,
-    /// `said` (spoke of it), `pinned` (only pinned), `own` (neither: bought on their own), `unknown`.
+    /// What the host did in [`BEFORE`] with every product in `items`: `said` (spoke of it),
+    /// `pinned` (only pinned it), `own` (neither: bought on their own), `unknown`. What sold in
+    /// the same minute for another reason is a moment of its own.
     pub verdict: &'static str,
     /// What was said in [`BEFORE`]. Long: the page asks for it on its own ([`said_before`]).
     #[serde(skip)]
@@ -92,6 +93,9 @@ pub struct LiveSales {
     /// How much the live's GMV rose (baht), by the [`TREND`] it was seen in (its start); only
     /// while the app watched, whatever sold.
     pub trend: Vec<(i64, f64)>,
+    /// When the app did not watch in between (longer than [`AWAY`]), from and to: what sold then
+    /// is in `gmv_live` and not in `trend`.
+    pub away: Vec<(i64, i64)>,
     /// Viewers on the last look, and the most seen.
     pub viewers: f64,
     pub peak_viewers: f64,
@@ -110,6 +114,8 @@ pub struct PinSum {
     /// Sold while it was pinned (seen by the app).
     pub sold_n: f64,
     pub sold_gmv: f64,
+    /// It was pinned for some time while the app watched: that it did not sell means something.
+    pub watched: bool,
 }
 
 struct Said {
@@ -293,6 +299,18 @@ fn rides(c: char) -> bool {
     matches!(c, '\u{e30}'..='\u{e3a}' | '\u{e45}' | '\u{e47}'..='\u{e4e}')
 }
 
+/// The nearest place at or before `at` where a text can be cut: not in front of a letter that
+/// [`rides`], nor behind a vowel written before its letter.
+fn cut(v: &[char], mut at: usize) -> usize {
+    while at > 0 && v.get(at).is_some_and(|c| rides(*c)) {
+        at -= 1;
+    }
+    if at > 0 && matches!(v[at - 1], '\u{e40}'..='\u{e44}') {
+        at -= 1;
+    }
+    at
+}
+
 /// The last `most` characters of `t`, from a space if one is near.
 fn tail(t: &str, most: usize) -> String {
     let v: Vec<char> = t.chars().collect();
@@ -302,9 +320,7 @@ fn tail(t: &str, most: usize) -> String {
     let from = v.len() - most;
     let at = (from..from + most / 3)
         .find(|&i| v[i].is_whitespace())
-        .map(|i| i + 1)
-        .or_else(|| (from..v.len()).find(|&i| !rides(v[i])))
-        .unwrap_or(from);
+        .map_or_else(|| cut(&v, from), |i| i + 1);
     format!("…{}", v[at..].iter().collect::<String>())
 }
 
@@ -317,17 +333,7 @@ fn head(t: &str, most: usize) -> String {
     let to = (most - most / 3..most)
         .rev()
         .find(|&i| v[i].is_whitespace())
-        .unwrap_or_else(|| {
-            let mut to = most;
-            while to < v.len() && rides(v[to]) {
-                to += 1;
-            }
-            // Nor behind a vowel written before its letter.
-            if matches!(v[to - 1], '\u{e40}'..='\u{e44}') {
-                to -= 1;
-            }
-            to
-        });
+        .unwrap_or_else(|| cut(&v, most));
     format!("{}…", v[..to].iter().collect::<String>())
 }
 
@@ -363,15 +369,28 @@ pub fn read(path: &Path, fixes: &[super::Fix]) -> Option<LiveSales> {
     // When an `end` was written: numbers after it mean the live went on (it was taken for
     // over, then seen again).
     let mut ended_at: Option<i64> = None;
+    // When numbers last came (a pin has the time it began instead), the live's GMV then, and
+    // whether nobody watched between that GMV and the next.
+    let mut watched_at: Option<i64> = None;
+    let mut gmv: Option<f64> = None;
+    let mut away = false;
     for line in text.lines() {
         let Ok(v) = serde_json::from_str::<Value>(line) else {
             continue;
         };
         let at = i(&v, "at");
-        if at > out.to {
+        let kind = v.get("k").and_then(Value::as_str).unwrap_or("");
+        // An `end` is written when it is noticed, minutes after the live was over.
+        if at > out.to && kind != "end" {
             out.to = at;
         }
-        let kind = v.get("k").and_then(Value::as_str).unwrap_or("");
+        if matches!(kind, "core" | "sold" | "show" | "base") {
+            if let Some(last) = watched_at.filter(|last| at - last > AWAY) {
+                out.away.push((last, at));
+                away = true;
+            }
+            watched_at = watched_at.max(Some(at));
+        }
         if matches!(kind, "core" | "sold" | "pin" | "show" | "base")
             && ended_at.is_some_and(|e| at > e)
         {
@@ -396,12 +415,19 @@ pub fn read(path: &Path, fixes: &[super::Fix]) -> Option<LiveSales> {
                     gmv: f(&v, "gmv"),
                 },
             )),
-            "pin" => pins.push(Pin {
-                at,
-                end: v.get("end").and_then(Value::as_i64),
-                id: s(&v, "id"),
-                name: s(&v, "name"),
-            }),
+            "pin" => {
+                let (id, end) = (s(&v, "id"), v.get("end").and_then(Value::as_i64));
+                // Written twice (the app was open twice): one pin, or the other never ends.
+                match pins.iter_mut().find(|p| p.id == id && p.at == at) {
+                    Some(p) => p.end = p.end.or(end),
+                    None => pins.push(Pin {
+                        at,
+                        end,
+                        id,
+                        name: s(&v, "name"),
+                    }),
+                }
+            }
             "unpin" => {
                 let (id, start) = (s(&v, "id"), i(&v, "start"));
                 if let Some(p) = pins.iter_mut().find(|p| p.id == id && p.at == start) {
@@ -428,19 +454,20 @@ pub fn read(path: &Path, fixes: &[super::Fix]) -> Option<LiveSales> {
                 });
             }
             "core" => {
-                let g = f(&v, "gmv");
-                if g > 0.0 {
-                    if out.gmv_at_start == 0.0 {
-                        out.gmv_at_start = g;
+                // Nothing after something is an answer that came empty.
+                let now = v.get("gmv").and_then(Value::as_f64);
+                if let Some(g) = now.filter(|g| *g > 0.0 || out.gmv_live == 0.0) {
+                    match gmv {
+                        None => out.gmv_at_start = g,
+                        // Sold at some time in between, and nobody knows when.
+                        Some(_) if away => {}
+                        Some(before) if g != before => {
+                            *trend.entry(at - at.rem_euclid(TREND)).or_default() += g - before;
+                        }
+                        Some(_) => {}
                     }
-                    let before = if out.gmv_live > 0.0 {
-                        out.gmv_live
-                    } else {
-                        out.gmv_at_start
-                    };
-                    if g != before {
-                        *trend.entry(at - at.rem_euclid(TREND)).or_default() += g - before;
-                    }
+                    gmv = Some(g);
+                    away = false;
                     out.gmv_live = g;
                 }
                 if v.get("viewers").is_some_and(|x| !x.is_null()) {
@@ -451,9 +478,6 @@ pub fn read(path: &Path, fixes: &[super::Fix]) -> Option<LiveSales> {
             "base" => {
                 if out.watched_from == 0 {
                     out.watched_from = at;
-                    if f(&v, "gmv") > 0.0 && out.gmv_at_start == 0.0 {
-                        out.gmv_at_start = f(&v, "gmv");
-                    }
                 }
             }
             // `ok` again: what was missing came during the live.
@@ -478,54 +502,50 @@ pub fn read(path: &Path, fixes: &[super::Fix]) -> Option<LiveSales> {
         .map(|sd| (sd.to - sd.at) as f64 / 60_000.0)
         .sum();
     out.trend = trend.into_iter().collect();
-    out.pinned = pin_sums(&pins, &sold, out.to);
+    out.pinned = pin_sums(&pins, &sold, &out);
+    // What sold within a minute.
+    let mut together: Vec<(i64, Vec<Item>)> = Vec::new();
     for (at, item) in sold {
         out.gmv += item.gmv;
         out.items += item.n;
-        match out.moments.last_mut() {
-            Some(m) if at - m.at <= TOGETHER => {
-                m.gmv += item.gmv;
-                // The same product again: one line.
-                match m.items.iter_mut().find(|x| x.id == item.id) {
+        match together.last_mut() {
+            // The same product again: one line.
+            Some((first, items)) if at - *first <= TOGETHER => {
+                match items.iter_mut().find(|x| x.id == item.id) {
                     Some(x) => {
                         x.n += item.n;
                         x.gmv += item.gmv;
                     }
-                    None => m.items.push(item),
+                    None => items.push(item),
                 }
             }
-            _ => out.moments.push(Moment {
-                at,
-                gmv: item.gmv,
-                items: vec![item],
-                ..Moment::default()
-            }),
+            _ => together.push((at, vec![item])),
         }
     }
-    for m in &mut out.moments {
-        let from = m.at - BEFORE;
-        m.pinned = pins
+    for (sold_at, items) in together {
+        let from = sold_at - BEFORE;
+        let pinned = pins
             .iter()
             .rev()
-            .find(|p| p.at <= m.at && p.end.is_none_or(|e| e >= m.at))
+            .find(|p| p.at <= sold_at && p.end.is_none_or(|e| e >= sold_at))
             .map(|p| p.name.clone());
-        m.was_pinned = m.items.iter().any(|it| {
+        let was_pinned = |id: &str| {
             pins.iter()
-                .any(|p| p.id == it.id && p.at <= m.at && p.end.is_none_or(|e| e >= from))
-        });
+                .any(|p| p.id == id && p.at <= sold_at && p.end.is_none_or(|e| e >= from))
+        };
         // Whole pieces as the recognizer wrote them; only a piece across the edge is cut, by its
         // words' times.
         let mut parts: Vec<String> = Vec::new();
         let mut heard_ms = 0;
-        for sd in said.iter().filter(|sd| sd.to >= from && sd.at <= m.at) {
-            heard_ms += (sd.to.min(m.at) - sd.at.max(from)).max(0);
-            if sd.words.is_empty() || (sd.at >= from && sd.to <= m.at) {
+        for sd in said.iter().filter(|sd| sd.to >= from && sd.at <= sold_at) {
+            heard_ms += (sd.to.min(sold_at) - sd.at.max(from)).max(0);
+            if sd.words.is_empty() || (sd.at >= from && sd.to <= sold_at) {
                 parts.push(sd.text.trim().to_string());
             } else {
                 let ws: Vec<&str> = sd
                     .words
                     .iter()
-                    .filter(|(t, _)| *t >= from && *t <= m.at)
+                    .filter(|(t, _)| *t >= from && *t <= sold_at)
                     .map(|(_, w)| w.as_str())
                     .collect();
                 parts.push(join_words(&ws));
@@ -534,27 +554,47 @@ pub fn read(path: &Path, fixes: &[super::Fix]) -> Option<LiveSales> {
         parts.retain(|p| !p.is_empty());
         let text = fix_words(&parts.join(" "), fixes);
         // Listened to for at least half of the stretch: "not spoken of" means something.
-        m.heard = heard_ms * 2 >= BEFORE;
+        let heard = heard_ms * 2 >= BEFORE;
         let (p, at) = plain_at(&text);
-        // The dearest of what sold, if the host named several.
-        let named = m
-            .items
-            .iter()
-            .filter_map(|it| Some((it, mention(&it.name, &p)?)))
-            .max_by(|a, b| a.0.gmv.total_cmp(&b.0.gmv));
-        m.mentioned = named.is_some();
-        m.quote = named.and_then(|(it, hit)| quote(&it.id, &text, &at, &hit));
-        m.verdict = if m.mentioned {
-            "said"
-        } else if m.was_pinned {
-            "pinned"
-        } else if m.heard && m.items.iter().all(|it| can_tell(&it.name)) {
-            "own"
-        } else {
-            "unknown"
-        };
-        m.spoken = !text.is_empty();
-        m.said = text;
+        // Each product for itself: what was said of one is no reason for another.
+        let reasons: Vec<(&'static str, Item)> = items
+            .into_iter()
+            .map(|it| {
+                let verdict = if mention(&it.name, &p).is_some() {
+                    "said"
+                } else if was_pinned(&it.id) {
+                    "pinned"
+                } else if heard && can_tell(&it.name) {
+                    "own"
+                } else {
+                    "unknown"
+                };
+                (verdict, it)
+            })
+            .collect();
+        for verdict in ["said", "pinned", "own", "unknown"] {
+            let of: Vec<Item> = reasons
+                .iter()
+                .filter(|x| x.0 == verdict)
+                .map(|x| x.1.clone())
+                .collect();
+            // The dearest, if the host named several.
+            let Some(top) = of.iter().max_by(|a, b| a.gmv.total_cmp(&b.gmv)) else {
+                continue;
+            };
+            out.moments.push(Moment {
+                at: sold_at,
+                gmv: of.iter().map(|it| it.gmv).sum(),
+                pinned: pinned.clone(),
+                heard,
+                verdict,
+                spoken: !text.is_empty(),
+                quote: mention(&top.name, &p).and_then(|hit| quote(&top.id, &text, &at, &hit)),
+                said: text.clone(),
+                items: of,
+                ..Moment::default()
+            });
+        }
     }
     Some(out)
 }
@@ -681,10 +721,15 @@ fn join_words(words: &[&str]) -> String {
 
 /// Each pinned product: how often, how long (a pin still on counts up to `now`), and what of it
 /// sold while it was pinned.
-fn pin_sums(pins: &[Pin], sold: &[(i64, Item)], now: i64) -> Vec<PinSum> {
+fn pin_sums(pins: &[Pin], sold: &[(i64, Item)], live: &LiveSales) -> Vec<PinSum> {
+    let watched = |from: i64, to: i64| {
+        live.watched_from > 0
+            && to > live.watched_from
+            && !live.away.iter().any(|(a, z)| from >= *a && to <= *z)
+    };
     let mut out: Vec<PinSum> = Vec::new();
     for p in pins {
-        let end = p.end.unwrap_or(now).max(p.at);
+        let end = p.end.unwrap_or(live.to).max(p.at);
         let i = match out.iter().position(|s| s.id == p.id) {
             Some(i) => i,
             None => {
@@ -699,6 +744,7 @@ fn pin_sums(pins: &[Pin], sold: &[(i64, Item)], now: i64) -> Vec<PinSum> {
         let s = &mut out[i];
         s.times += 1;
         s.minutes += (end - p.at) as f64 / 60_000.0;
+        s.watched |= watched(p.at, end);
         for (_, it) in sold
             .iter()
             .filter(|(at, it)| it.id == p.id && *at >= p.at && *at <= end)
@@ -975,12 +1021,33 @@ mod tests {
     }
 
     #[test]
+    fn a_pin_written_twice_is_one_and_ends() {
+        let dir = std::env::temp_dir().join(format!("phang-pins-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("shop-1.jsonl");
+        let pin = r#"{"k":"pin","at":1000000,"end":null,"id":"a","name":"iPad"}"#;
+        let lines = [
+            r#"{"k":"base","at":1000000,"gmv":0}"#,
+            pin,
+            pin,
+            r#"{"k":"unpin","at":1060000,"id":"a","start":1000000}"#,
+            r#"{"k":"core","at":1600000,"gmv":0}"#,
+        ];
+        fs::write(&p, lines.join("\n")).unwrap();
+        let l = read(&p, &[]).unwrap();
+        assert_eq!(l.pinned.len(), 1);
+        assert_eq!((l.pinned[0].times, l.pinned[0].minutes), (1, 1.0));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn moments_from_a_file() {
         let dir = std::env::temp_dir().join(format!("phang-moments-{}", std::process::id()));
         let _ = fs::create_dir_all(dir.join("sales"));
         let p = dir.join("sales/shop-1.jsonl");
         let lines = [
             r#"{"k":"live","handle":"shop","room":"1","start":1000000,"at":1000000}"#,
+            r#"{"k":"base","at":1000000,"gmv":0}"#,
             r#"{"k":"pin","at":1000000,"end":null,"id":"a","name":"iPad Air 8"}"#,
             r#"{"k":"said","at":1060000,"to":1120000,"text":"ไอแพด แอร์ 8 กดเลย","w":[[1061000,"ไอแพด"],[1062000,"แอร์"],[1063000,"8"],[1064000,"กดเลย"]]}"#,
             r#"{"k":"sold","at":1130000,"id":"a","name":"iPad Air 8 M4","n":1,"gmv":28900}"#,
@@ -993,19 +1060,32 @@ mod tests {
         let l = read(&p, &[]).unwrap();
         assert_eq!(l.handle, "shop");
         assert!(l.ended);
-        // iPad Air 8 pinned from the start to the end (1000000..2000000), and it sold twice then.
+        // Over when the last numbers came, not when that was noticed.
+        assert_eq!(l.to, 1_900_000);
+        // iPad Air 8 pinned from the start to the end (1000000..1900000), and it sold twice then.
         assert_eq!(l.pinned.len(), 1);
         assert_eq!(l.pinned[0].times, 1);
-        assert!((l.pinned[0].minutes - 1000.0 / 60.0).abs() < 1e-9);
+        assert!((l.pinned[0].minutes - 15.0).abs() < 1e-9);
         assert_eq!((l.pinned[0].sold_n, l.pinned[0].sold_gmv), (2.0, 57800.0));
-        assert_eq!(l.moments.len(), 2);
-        // One line for a product, however often it sold.
-        let items = &l.moments[0].items;
-        assert_eq!(items.len(), 2);
-        assert_eq!((items[0].n, items[0].gmv), (2.0, 57800.0));
-        assert_eq!(l.moments[0].verdict, "said");
+        assert!(l.pinned[0].watched);
+        // One line for a product, however often it sold; what sold in the same minute and was
+        // not spoken of is on its own.
+        let got: Vec<_> = l
+            .moments
+            .iter()
+            .map(|m| (m.at, m.verdict, m.items.len(), m.items[0].n, m.gmv))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (1_130_000, "said", 1, 2.0, 57800.0),
+                (1_130_000, "unknown", 1, 1.0, 12973.0),
+                (1_900_000, "unknown", 1, 1.0, 12973.0),
+            ]
+        );
         assert_eq!(l.moments[0].pinned.as_deref(), Some("iPad Air 8"));
-        assert_eq!(l.moments[1].verdict, "unknown");
+        assert_eq!(l.moments[0].quote.as_ref().unwrap().of, "a");
+        assert_eq!(l.moments[1].quote, None);
         assert!((l.gmv - 83746.0).abs() < 0.01);
         assert_eq!(of_channel(&dir, "@Shop", 30).0.len(), 1);
         assert!(of_channel(&dir, "other", 30).0.is_empty());
@@ -1089,6 +1169,12 @@ mod tests {
         }
         let t = "เก".repeat(40);
         assert!((10..20).all(|most| head(&t, most).ends_with("ก…")));
+        assert!((10..20).all(|most| tail(&t, most).starts_with("…เ")));
+        let t = "แถมให้".repeat(20);
+        for most in 10..20 {
+            let first = tail(&t, most).chars().nth(1).unwrap();
+            assert!(matches!(first, 'แ' | 'ม' | 'ใ'), "{first}");
+        }
         // From and to a space, when one is near.
         assert_eq!(tail("หนึ่งสองสามสี่ ห้าหกเจ็ดแปด", 15), "…ห้าหกเจ็ดแปด");
         assert_eq!(head("ห้าหกเจ็ดแปด หนึ่งสองสามสี่", 15), "ห้าหกเจ็ดแปด…");
@@ -1104,17 +1190,43 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let p = dir.join("shop-1.jsonl");
         let core = |at: i64, gmv: f64| format!(r#"{{"k":"core","at":{at},"gmv":{gmv}}}"#);
+        let pin = |id: &str, at: i64, end: i64| {
+            format!(r#"{{"k":"pin","at":{at},"end":{end},"id":"{id}","name":"{id}"}}"#)
+        };
         let lines = [
-            core(1_000_000, 100.0),
-            core(1_010_000, 150.0),
-            core(1_020_000, 150.0),
-            // The app was closed in between: the rise counts where it was seen.
-            core(2_000_000, 400.0),
+            // The products' own sum is not where the live's GMV started.
+            r#"{"k":"base","at":990000,"gmv":40}"#.to_string(),
+            pin("before", 500_000, 900_000),
+            pin("seen", 500_000, 1_005_000),
+            // Nothing sold yet: a start too, so the first sale is a rise.
+            core(1_000_000, 0.0),
+            core(1_010_000, 50.0),
+            core(1_020_000, 50.0),
+            // Closed for a few minutes: the rise counts where it was seen.
+            core(1_500_000, 80.0),
+            // An answer that came empty.
+            core(1_510_000, 0.0),
+            // Closed for longer: it sold at some time in between, and pins of that time are
+            // known only from Partner Center's list.
+            pin("missed", 1_600_000, 1_700_000),
+            core(3_000_000, 400.0),
+            core(3_010_000, 410.0),
         ];
         fs::write(&p, lines.join("\n")).unwrap();
         let l = read(&p, &[]).unwrap();
-        assert_eq!(l.trend, [(900_000, 50.0), (1_800_000, 250.0)]);
-        assert_eq!((l.gmv_at_start, l.gmv_live), (100.0, 400.0));
+        assert_eq!(
+            l.trend,
+            [(900_000, 50.0), (1_500_000, 30.0), (3_000_000, 10.0)]
+        );
+        assert_eq!(l.away, [(1_510_000, 3_000_000)]);
+        assert_eq!((l.gmv_at_start, l.gmv_live), (0.0, 410.0));
+        let watched: Vec<&str> = l
+            .pinned
+            .iter()
+            .filter(|p| p.watched)
+            .map(|p| p.id.as_str())
+            .collect();
+        assert_eq!(watched, ["seen"]);
         let _ = fs::remove_dir_all(&dir);
     }
 }

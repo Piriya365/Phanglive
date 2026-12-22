@@ -296,11 +296,17 @@ pub async fn logout(app: &AppHandle, shell: &Arc<Shell>, account_id: &Value) -> 
     if let Some(w) = app.get_webview_window(&format!("login-{id}")) {
         let _ = w.destroy();
     }
-    let profile = ids::profile_id(&id);
+    clear_profile(app, shell, ids::profile_id(&id)).await;
+    Value::Null
+}
+
+/// Forgets everything a browser profile holds (its login too). The windows that used it are
+/// closed already.
+pub async fn clear_profile(app: &AppHandle, shell: &Shell, profile: [u8; 16]) {
     for _ in 0..5 {
         tokio::time::sleep(Duration::from_millis(400)).await;
         if app.remove_profile(profile).await.is_ok() {
-            return Value::Null;
+            return;
         }
     }
     // Still in use (or never created): wipe it through a hidden webview instead, like Electron's
@@ -318,7 +324,6 @@ pub async fn logout(app: &AppHandle, shell: &Arc<Shell>, account_id: &Value) -> 
         tokio::time::sleep(Duration::from_millis(500)).await;
         let _ = w.destroy();
     }
-    Value::Null
 }
 
 #[cfg(test)]
