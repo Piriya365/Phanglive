@@ -173,7 +173,7 @@ function useUpdate(): Updater {
 function AskedUpdate({ s }: { s: UpdateState | null }) {
   if (!s?.askedAt || s.phase !== 'available') return null;
   const left = Math.max(0, Math.round((s.askedAt - Date.now()) / 1000));
-  return <Notice>เครื่องในทีมสั่งอัปเดตเป็น {s.asked} แอปจะปิดแล้วเปิดใหม่เองใน {left >= 60 ? `${Math.floor(left / 60)} นาที ` : ''}{left % 60} วินาที ถ้าพิมพ์อะไรค้างไว้ให้บันทึกก่อน</Notice>;
+  return <div className="troubles"><Notice>เครื่องในทีมสั่งอัปเดตเป็น {s.asked} แอปจะปิดแล้วเปิดใหม่เองใน {left >= 60 ? `${Math.floor(left / 60)} นาที ` : ''}{left % 60} วินาที ถ้าพิมพ์อะไรค้างไว้ให้บันทึกก่อน</Notice></div>;
 }
 
 /** The release notes as short lines. */
