@@ -592,7 +592,7 @@ function SyncCard({ s, run }: { s: HostsState; run: Run }) {
           <code>{show ? code : code.replace(/[^-]/g, '•')}</code>
           <button className="btn ghost" onClick={() => setShow(!show)}>{show ? 'ซ่อน' : 'ดูรหัส'}</button>
           <button className="btn" onClick={copy}>คัดลอกรหัส</button>
-          <small className="muted">ใส่รหัสนี้ที่เครื่องอื่น ครั้งเดียวพอ ใครมีรหัสก็เห็นรูปและแก้รายชื่อได้ อย่าส่งให้คนนอก</small>
+          <small className="muted">ใส่รหัสนี้ที่เครื่องอื่น ครั้งเดียวพอ ใครมีรหัสก็เห็นรูป แก้รายชื่อ และสั่งให้เครื่องนี้อัปเดตแอปเป็นรุ่นใหม่ได้ อย่าส่งให้คนนอก</small>
         </div>
       ) : null}
       {open === 'start' || open === 'join' ? <SyncDialog join={open === 'join'} people={s.hosts.map((h) => h.name)} onClose={() => setOpen('')} /> : null}
@@ -638,6 +638,7 @@ function SyncDialog({ join, people, onClose }: { join: boolean; people: string[]
             <span className="small">{people.length ? <><b>{people.join(', ')}</b><br /></> : null}{SYNC_CONSENT}</span>
           </label>
         ) : null}
+        <p className="muted small">เครื่องที่ใช้รหัสเดียวกันสั่งให้กันอัปเดตแอปเป็นรุ่นใหม่ได้ แอปจะทำตอนไม่มีไลฟ์ และแจ้งก่อน 2 นาที</p>
         <div className="row end gap">
           <button type="button" className="btn ghost" onClick={onClose}>ยกเลิก</button>
           <button className="btn primary" disabled={!ready}>{busy ? 'กำลังซิงก์…' : join ? 'ซิงก์เครื่องนี้' : 'เริ่มซิงก์'}</button>

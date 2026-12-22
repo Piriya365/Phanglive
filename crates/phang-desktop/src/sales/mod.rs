@@ -21,6 +21,7 @@
 pub mod audio;
 pub mod flv;
 pub mod moments;
+pub mod share;
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -383,6 +384,11 @@ static LOG_OUT: AtomicBool = AtomicBool::new(false);
 
 fn status() -> std::sync::MutexGuard<'static, Status> {
     STATUS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether the sales of a live are being kept right now.
+pub fn follows_a_live() -> bool {
+    !status().following.is_empty()
 }
 
 /// What a look at Partner Center (or a log-out) showed: logged in or not.

@@ -1,4 +1,4 @@
-//! Sends every live's snapshots, comments and hosts' times (`hosts.rs`) to the developer's Supabase (Edge Function
+//! Sends every live's snapshots, comments, hosts' times (`hosts.rs`) and sales (`sales/share.rs`) to the developer's Supabase (Edge Function
 //! `phanglive-ingest`, see `supabase/functions/phanglive-ingest/api.ts`).
 //!
 //! Nothing is sent straight away: snapshots and comments first go into an outbox folder
@@ -171,6 +171,11 @@ pub enum Entry {
         started_at: Option<String>,
         people: Vec<PersonOut>,
     },
+    /// A followed live and what sold in it so far, as the function takes it; takes the place of
+    /// what was sent before.
+    Sales { body: Value },
+    /// Some of what was said in it.
+    Said { body: Value },
     Snapshot {
         /// The JPEG: in the seller's folder, or the outbox's `files` folder.
         file: PathBuf,
@@ -566,6 +571,14 @@ impl Client {
         serde_json::from_str(&body).map_err(|e| SendError::Retry(e.to_string()))
     }
 
+    async fn post(&self, what: &str, body: &Value) -> Result<(), SendError> {
+        let rb = self
+            .req(reqwest::Method::POST, &format!("{}/v1/{what}", self.url))
+            .header("content-type", "application/json")
+            .body(body.to_string());
+        Self::finish(rb).await
+    }
+
     pub async fn send(&self, entry: &Entry) -> Result<(), SendError> {
         match entry {
             Entry::Comments {
@@ -602,6 +615,8 @@ impl Client {
                     .body(body.to_string());
                 Self::finish(rb).await
             }
+            Entry::Sales { body } => self.post("sales", body).await,
+            Entry::Said { body } => self.post("said", body).await,
             Entry::Snapshot {
                 file,
                 handle,
@@ -685,7 +700,7 @@ pub async fn send_loop(shell: Arc<Shell>, url: String) {
                                 st.sent_comments += comments.len() as u64;
                             }
                             Entry::Snapshot { .. } => st.sent_snapshots += 1,
-                            Entry::Hosts { .. } => {}
+                            Entry::Hosts { .. } | Entry::Sales { .. } | Entry::Said { .. } => {}
                         }
                         st.pending = st.pending.saturating_sub(1);
                         st.last_sent_at = Some(chrono::Local::now().format("%H:%M:%S").to_string());
@@ -966,6 +981,30 @@ mod tests {
                     people,
                 };
                 client.send(&e).await.unwrap();
+            }
+            // What sold: the second takes the place of the first. Names with quotes and commas.
+            let sale = |id: &str, at: &str| json!({
+                "at": at, "productId": id, "product": "ทดสอบ \"1\", ก", "pieces": 1, "baht": 990.5,
+                "reason": "said", "pinned": null, "hosts": ["เอ, \"บี\"", "ซี"], "saidBefore": "ราคานี้\nเลย",
+            });
+            let at = "2026-12-14T11:00:05.120Z";
+            for sales in [vec![sale("1", at), sale("2", at)], vec![sale("1", at)]] {
+                let body = json!({
+                    "handle": "phanglive.test", "room": "1", "sales": sales,
+                    "live": {
+                        "startedAt": "2026-12-14T11:00:00Z", "ended": true, "gmv": 1000.5, "gmvSeen": 990.5, "piecesSeen": 1,
+                        "timeline": [[1_797_865_245_000_i64, 990.5, 12]], "away": [],
+                        "pins": [{"id": "1", "name": "ทดสอบ", "from": 1_797_865_245_000_i64, "to": null}], "products": [],
+                    },
+                });
+                client.send(&Entry::Sales { body }).await.unwrap();
+            }
+            for text in ["สวัสดี", "สวัสดีค่ะ"] {
+                let body = json!({
+                    "handle": "phanglive.test", "room": "1",
+                    "said": [{"at": "2026-12-14T11:00:00Z", "to": "2026-12-14T11:00:15Z", "text": text}],
+                });
+                client.send(&Entry::Said { body }).await.unwrap();
             }
             std::fs::remove_dir_all(d).unwrap();
         });

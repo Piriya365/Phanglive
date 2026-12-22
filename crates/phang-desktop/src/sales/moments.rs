@@ -110,6 +110,12 @@ pub struct LiveSales {
     /// latter filled in by the command, not from the file).
     pub later: Option<Later>,
     pub again_at: Option<i64>,
+    /// For the cloud (`share.rs`), not the page: every pin, and the GMV and viewers at the end of
+    /// each minute.
+    #[serde(skip)]
+    pub pins: Vec<Pin>,
+    #[serde(skip)]
+    pub minutes: Vec<(i64, f64, f64)>,
 }
 
 /// What Partner Center showed after the live: TikTok also counts what is bought later from a
@@ -153,11 +159,12 @@ struct Said {
     text: String,
 }
 
-struct Pin {
-    at: i64,
-    end: Option<i64>,
-    id: String,
-    name: String,
+#[derive(Clone, Debug)]
+pub struct Pin {
+    pub at: i64,
+    pub end: Option<i64>,
+    pub id: String,
+    pub name: String,
 }
 
 fn f(v: &Value, k: &str) -> f64 {
@@ -577,6 +584,11 @@ pub fn read(path: &Path, fixes: &[super::Fix]) -> Option<LiveSales> {
                     out.viewers = f(&v, "viewers");
                     out.peak_viewers = out.peak_viewers.max(out.viewers);
                 }
+                let minute = (at - at.rem_euclid(60_000), out.gmv_live, out.viewers);
+                match out.minutes.last_mut() {
+                    Some(m) if m.0 == minute.0 => *m = minute,
+                    _ => out.minutes.push(minute),
+                }
             }
             "base" => {
                 if out.watched_from == 0 {
@@ -722,6 +734,7 @@ pub fn read(path: &Path, fixes: &[super::Fix]) -> Option<LiveSales> {
             });
         }
     }
+    out.pins = pins;
     Some(out)
 }
 
@@ -922,7 +935,7 @@ fn of_room(file: &Path, room: &str) -> bool {
 }
 
 /// [`read`], again only if the file changed since; without the long texts.
-fn read_kept(path: &Path, fixes: &[super::Fix]) -> Option<LiveSales> {
+pub fn read_kept(path: &Path, fixes: &[super::Fix]) -> Option<LiveSales> {
     let meta = fs::metadata(path).ok()?;
     let (len, modified, fk) = (meta.len(), meta.modified().ok(), fixes_key(fixes));
     {
@@ -939,6 +952,7 @@ fn read_kept(path: &Path, fixes: &[super::Fix]) -> Option<LiveSales> {
     for m in &mut sales.moments {
         m.said = String::new();
     }
+    (sales.pins, sales.minutes) = Default::default();
     let mut all = READ.lock().unwrap_or_else(|e| e.into_inner());
     all.get_or_insert_with(Default::default).insert(
         path.to_path_buf(),

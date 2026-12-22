@@ -10,6 +10,8 @@ function fake() {
   const snaps: { id: number; live: number; takenAt: string; path: string }[] = [];
   const objects = new Map<string, number>();
   const people = new Map<string, unknown>();
+  const sales = new Map<string, { live: unknown; rows: unknown[] }>();
+  const said = new Map<string, unknown>();
   let registered = 0;
   const deps: Deps = {
     random: () => 1,
@@ -37,6 +39,8 @@ function fake() {
         return n;
       },
       hosts: async (_d, h, key, _s, rows) => { people.set(`${h}|${key}`, rows); },
+      sales: async (d, h, room, live, rows) => { sales.set(`${d}|${h}|${room}`, { live, rows }); },
+      said: async (d, h, room, rows) => { for (const r of rows) said.set(`${d}|${h}|${room}|${r.at}`, r.text); },
       recent: async () => ({ comments: comments.size, snapshots: snaps.length }),
       snapshot: async (live, takenAt, path) => {
         if (snaps.some((s) => s.live === live && s.takenAt === takenAt)) return false;
@@ -61,7 +65,7 @@ function fake() {
       remove: async (paths) => paths.forEach((p) => objects.delete(p)),
     },
   };
-  return { deps, devices, comments, snaps, objects, people };
+  return { deps, devices, comments, snaps, objects, people, sales, said };
 }
 
 if (Deno.args[0] === "--serve") {
@@ -134,6 +138,43 @@ Deno.test("hosts' times replace the earlier ones; only names and times are taken
   for (const bad of [null, [{ ...p, key: "../x" }], [p, p], [{ ...p, seconds: -1 }], [{ ...p, seconds: "x" }], [{ ...p, spans: [{ from: "nope", to: "nope" }] }], [null]]) {
     assertEquals((await handle(post("/v1/hosts", body(bad)), f.deps)).status, 400);
   }
+});
+
+Deno.test("what sold in a live replaces what was there, and odd data is refused", async () => {
+  const f = fake();
+  const sale = { at: "2026-12-14T11:00:05.120Z", productId: "77", product: "โทรศัพท์", pieces: 1, baht: 990.5, reason: "said", pinned: null, hosts: ["เอ", "บี, ซี"], saidBefore: "ราคานี้เลย" };
+  const live = {
+    startedAt: "2026-12-14T10:00:00Z", watchedFrom: "2026-12-14T10:05:00Z", ended: false, gmv: 990.5, gmvSeen: 990.5, piecesSeen: 1,
+    timeline: [[1797865245000, 990.5, 12]], away: [], pins: [{ id: "77", name: "โทรศัพท์", from: 1797865245000, to: null }], products: [],
+  };
+  const body = (s: unknown, l: unknown = live, room: unknown = "7721") => ({ handle: "@shop.th", room, live: l, sales: s });
+  assertEquals((await handle(post("/v1/sales", body([sale])), f.deps)).status, 401);
+  await handle(post("/v1/hello", {}), f.deps);
+  assertEquals(await (await handle(post("/v1/sales", body([sale, { ...sale, productId: "78" }])), f.deps)).json(), { sales: 2 });
+  assertEquals(await (await handle(post("/v1/sales", body([sale])), f.deps)).json(), { sales: 1 });
+  const there = f.sales.get(`${DEV}|shop.th|7721`)!;
+  assertEquals(there.rows, [sale]);
+  assertEquals((there.live as { gmvAfter: number; pins: unknown[] }).gmvAfter, 0);
+  assertEquals((there.live as { pins: unknown[] }).pins, live.pins);
+  for (const bad of ["x", [sale, sale], [{ ...sale, at: "" }], [{ ...sale, productId: "" }], [{ ...sale, baht: -1 }], [{ ...sale, baht: "9" }], [{ ...sale, reason: "luck" }], [{ ...sale, hosts: "a" }], [null]]) {
+    assertEquals((await handle(post("/v1/sales", body(bad)), f.deps)).status, 400);
+  }
+  for (const bad of [null, [], { ...live, gmv: -5 }, { ...live, timeline: [[1]] }, { ...live, pins: [{ name: "no id", from: 1 }] }]) {
+    assertEquals((await handle(post("/v1/sales", body([], bad)), f.deps)).status, 400);
+  }
+  for (const room of [undefined, "", "../7", "7 or 1=1"]) assertEquals((await handle(post("/v1/sales", { ...body([]), room }), f.deps)).status, 400);
+});
+
+Deno.test("what was said is added, a piece sent again is replaced", async () => {
+  const f = fake();
+  await handle(post("/v1/hello", {}), f.deps);
+  const p = { at: "2026-12-14T11:00:00Z", to: "2026-12-14T11:00:15Z", text: "สวัสดี" };
+  const send = (said: unknown) => handle(post("/v1/said", { handle: "shop.th", room: "7721", said }), f.deps);
+  assertEquals(await (await send([p, { ...p, at: "2026-12-14T11:00:15Z" }])).json(), { said: 2 });
+  assertEquals(await (await send([p, { ...p, text: "สวัสดีค่ะ" }])).json(), { said: 1 });
+  assertEquals([...f.said.values()], ["สวัสดีค่ะ", "สวัสดี"]);
+  assertEquals((await send([{ ...p, to: "nope" }])).status, 400);
+  assertEquals((await send(Array.from({ length: LIMITS.saidPerRequest + 1 }, () => p))).status, 400);
 });
 
 Deno.test("old snapshots expire from storage and the table", async () => {

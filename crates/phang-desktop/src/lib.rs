@@ -33,6 +33,7 @@ pub mod recap;
 pub mod sales;
 pub mod scripts;
 pub mod selftest;
+pub mod team;
 pub mod update;
 
 pub use app::run;

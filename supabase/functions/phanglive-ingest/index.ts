@@ -3,7 +3,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.5";
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
-import { type Comment, type Deps, type Files, handle, type Person, type Store } from "./api.ts";
+import { type Comment, type Deps, type Files, handle, type LiveSales, type Person, type Said, type Sale, type Store } from "./api.ts";
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 3, idle_timeout: 20 });
 const secret = (() => {
@@ -17,6 +17,18 @@ const storage = createClient(Deno.env.get("SUPABASE_URL")!, secret, { auth: { pe
 const BUCKET = "phanglive-captures";
 /** At most this many new installs per hour (a stranger with the app can't flood the table). */
 const NEW_DEVICES_PER_HOUR = 200;
+
+/** The row of a followed live, made if needed. Not `live()`: an older live sent again must not look
+ * as if it was on just now. */
+async function followed(tx: postgres.TransactionSql, device: string, handle: string, room: string): Promise<number> {
+  await tx`insert into phanglive.channels (device_id, handle) values (${device}, ${handle})
+    on conflict (device_id, handle) do nothing`;
+  const [ch] = await tx`select id from phanglive.channels where device_id = ${device} and handle = ${handle}`;
+  await tx`insert into phanglive.live_sales (channel_id, room) values (${ch.id}, ${room})
+    on conflict (channel_id, room) do nothing`;
+  const [s] = await tx`select id from phanglive.live_sales where channel_id = ${ch.id} and room = ${room} for update`;
+  return Number(s.id);
+}
 
 const store: Store = {
   async deviceHash(id) {
@@ -81,6 +93,37 @@ const store: Store = {
           on conflict (live_id, host_key) do update
             set name = excluded.name, seconds = excluded.seconds, spans = excluded.spans, updated_at = now()`;
       }
+    });
+  },
+  async sales(device, handle, room, l: LiveSales, rows: Sale[]) {
+    await sql.begin(async (tx) => {
+      const id = await followed(tx, device, handle, room);
+      await tx`update phanglive.live_sales set
+        started_at = ${l.startedAt}, watched_from = ${l.watchedFrom}, last_at = ${l.lastAt}, ended = ${l.ended},
+        gmv = ${l.gmv}, gmv_at_start = ${l.gmvAtStart}, gmv_seen = ${l.gmvSeen}, pieces_seen = ${l.piecesSeen},
+        gmv_after = ${l.gmvAfter}, pieces_after = ${l.piecesAfter}, read_again_at = ${l.readAgainAt},
+        peak_viewers = ${l.peakViewers}, heard_minutes = ${l.heardMinutes},
+        timeline = ${tx.json(l.timeline)}, away = ${tx.json(l.away)}, pins = ${tx.json(l.pins)},
+        products = ${tx.json(l.products)}, updated_at = now()
+        where id = ${id}`;
+      await tx`delete from phanglive.sales where live_sales_id = ${id}`;
+      for (let i = 0; i < rows.length; i += 500) {
+        const batch = rows.slice(i, i + 500).map((s) => ({
+          live_sales_id: id, sold_at: s.at, product_id: s.productId, product: s.product, pieces: s.pieces,
+          baht: s.baht, reason: s.reason, pinned: s.pinned, hosts: s.hosts, said_before: s.saidBefore,
+        }));
+        // As JSON: names in a list need no care for quotes and commas.
+        await tx`insert into phanglive.sales
+          select * from jsonb_populate_recordset(null::phanglive.sales, ${tx.json(batch)})`;
+      }
+    });
+  },
+  async said(device, handle, room, rows: Said[]) {
+    await sql.begin(async (tx) => {
+      const id = await followed(tx, device, handle, room);
+      const batch = rows.map((s) => ({ live_sales_id: id, said_at: s.at, said_to: s.to, body: s.text }));
+      await tx`insert into phanglive.said ${tx(batch)}
+        on conflict (live_sales_id, said_at) do update set said_to = excluded.said_to, body = excluded.body`;
     });
   },
   async recent(device) {

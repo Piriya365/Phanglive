@@ -26,7 +26,7 @@ export function SalesSetup({ c }: { c: Channel }) {
     <div className="col gap">
       <section className="card">
         <label className="switch-line">
-          <span><b>เก็บยอดขายจาก Partner Center</b><span className="muted small block">ตอนช่องนี้ไลฟ์ แอปจดว่าสินค้าไหนขายได้ตอนไหน และตอนนั้นปักหมุดอะไรอยู่ ต้องมีบัญชี Partner Center (MCN) ที่ดูยอดช่องนี้ได้ ทุกอย่างเก็บในเครื่องนี้</span></span>
+          <span><b>เก็บยอดขายจาก Partner Center</b><span className="muted small block">ตอนช่องนี้ไลฟ์ แอปจดว่าสินค้าไหนขายได้ตอนไหน และตอนนั้นปักหมุดอะไรอยู่ ต้องมีบัญชี Partner Center (MCN) ที่ดูยอดช่องนี้ได้ ยอดขาย ชื่อคนหน้ากล้อง และคำพูดที่ถอดเป็นข้อความ เก็บในเครื่องนี้และส่งไปเก็บที่เซิร์ฟเวอร์ของผู้พัฒนาผังไลฟ์ด้วย เสียงไม่ถูกส่ง</span></span>
           <Switch on={on} label="เก็บยอดขายจาก Partner Center" disabled={busy} onChange={(v) => turn(sales({ op: 'follow', handle: c.handle, on: v }))} />
         </label>
         {on && !data.login && (data.live || data.listedAt) ? (
@@ -63,7 +63,7 @@ export function SalesSetup({ c }: { c: Channel }) {
       ) : null}
       {forgetting ? (
         <Confirm title="ลบยอดขายที่เก็บไว้ของช่องนี้" danger confirmLabel="ลบทั้งหมด" onClose={() => setForgetting(false)}
-          text="ยอดขาย สินค้าที่ปักหมุด ข้อความที่ถอดจากเสียง และเสียงที่ยังไม่ได้ถอดของทุกไลฟ์ช่องนี้ในเครื่องนี้จะหายไป กู้คืนไม่ได้ ข้อมูลใน Partner Center ไม่ถูกลบ"
+          text="ยอดขาย สินค้าที่ปักหมุด ข้อความที่ถอดจากเสียง และเสียงที่ยังไม่ได้ถอดของทุกไลฟ์ช่องนี้ในเครื่องนี้จะหายไป กู้คืนไม่ได้ ข้อมูลใน Partner Center และที่ส่งขึ้น Supabase แล้วไม่ถูกลบ"
           onConfirm={async () => {
             try { await sales({ op: 'forget', handle: c.handle }); changed(); await reload(); toast('ลบแล้ว'); } catch (e) { toast(errMsg(e), 'error'); }
           }} />

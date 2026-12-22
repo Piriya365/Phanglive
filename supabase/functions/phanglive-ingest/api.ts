@@ -10,6 +10,10 @@
 //   POST /v1/comments                    {handle, live:{key, startedAt}, comments:[…]} → {inserted}
 //   POST /v1/hosts                       {handle, live:{key, startedAt}, people:[{key, name, seconds, spans:[{from,to}]}]}
 //        everyone's time so far in this live; replaces what was there       → {people}
+//   POST /v1/sales                       {handle, room, live:{…}, sales:[…]}
+//        a followed live's numbers and what sold in it so far; replaces what was there → {sales}
+//   POST /v1/said                        {handle, room, said:[{at, to, text}]}
+//        what was said in it, piece by piece; a piece sent again is replaced  → {said}
 //   PUT  /v1/snapshot?handle=&live=&startedAt=&takenAt=&local=YYYY-MM-DD/HH-MM-SS&video=1|0
 //        body: the JPEG                                                    → {path, duplicate}
 //   GET  /v1/stored?handle=              what is there now of this channel from this device
@@ -33,6 +37,42 @@ export interface Person {
   spans: { from: string; to: string }[];
 }
 
+/** A followed live's numbers (see the `live_sales` table). */
+export interface LiveSales {
+  startedAt: string | null;
+  watchedFrom: string | null;
+  lastAt: string | null;
+  ended: boolean;
+  gmv: number;
+  gmvAtStart: number;
+  gmvSeen: number;
+  piecesSeen: number;
+  gmvAfter: number;
+  piecesAfter: number;
+  readAgainAt: string | null;
+  peakViewers: number;
+  heardMinutes: number;
+  timeline: number[][];
+  away: number[][];
+  pins: { id: string; name: string; from: number; to: number | null }[];
+  products: { id: string; name: string; pieces: number; baht: number }[];
+}
+
+/** One product sold at one time. */
+export interface Sale {
+  at: string;
+  productId: string;
+  product: string;
+  pieces: number;
+  baht: number;
+  reason: string;
+  pinned: string | null;
+  hosts: string[];
+  saidBefore: string;
+}
+
+export interface Said { at: string; to: string; text: string }
+
 export interface Store {
   /** The device's stored secret hash, or null when it is new. */
   deviceHash(id: string): Promise<string | null>;
@@ -45,6 +85,10 @@ export interface Store {
   comments(live: number, rows: Comment[]): Promise<number>;
   /** Puts these people in the place of the live's earlier ones; nobody = removes them. */
   hosts(device: string, handle: string, key: string, startedAt: string | null, people: Person[]): Promise<void>;
+  /** Puts a followed live and all that sold in it in the place of what was there. */
+  sales(device: string, handle: string, room: string, live: LiveSales, rows: Sale[]): Promise<void>;
+  /** Adds what was said in a followed live; a piece already there (by its time) is replaced. */
+  said(device: string, handle: string, room: string, rows: Said[]): Promise<void>;
   /** Comments / snapshots this device sent in the last minute. */
   recent(device: string): Promise<{ comments: number; snapshots: number }>;
   /** Records a snapshot; false when it was already there. */
@@ -73,6 +117,10 @@ export const LIMITS = {
   peoplePerLive: 60,
   spansPerPerson: 1000,
   keepSnapshotDays: 90,
+  salesPerLive: 5000,
+  pinsPerLive: 10000,
+  minutesPerLive: 3000,
+  saidPerRequest: 500,
 };
 
 const CORS = { "access-control-allow-origin": "*" };
@@ -81,6 +129,9 @@ const SECRET = /^[0-9a-f]{64}$/;
 const HANDLE = /^[A-Za-z0-9._]{1,64}$/;
 const LIVE_KEY = /^[A-Za-z0-9._:-]{1,80}$/;
 const LOCAL = /^(\d{4}-\d{2}-\d{2})\/(\d{2}-\d{2}-\d{2})$/;
+
+const ROOM = /^[0-9]{1,30}$/;
+const REASONS = ["said", "pinned", "own", "unknown"];
 
 class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); }
@@ -175,6 +226,106 @@ export function parsePeople(v: unknown): Person[] {
   });
 }
 
+function num(v: unknown, field: string, max = 1e10): number {
+  if (v == null) return 0;
+  if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > max) throw new ApiError(400, "bad_field", `${field} is not valid`);
+  return v;
+}
+
+function list(v: unknown, field: string, max: number): unknown[] {
+  if (v == null) return [];
+  if (!Array.isArray(v) || v.length > max) throw new ApiError(400, "bad_field", `${field} must be a list of at most ${max}`);
+  return v;
+}
+
+function roomOf(v: unknown): string {
+  const r = String(v ?? "");
+  if (!ROOM.test(r)) throw new ApiError(400, "bad_field", "room is not a live's id");
+  return r;
+}
+
+function idOf(v: unknown, field: string): string {
+  const id = str(v, field, 65);
+  if (!id || id.length > 64) throw new ApiError(400, "bad_field", `${field} is not valid`);
+  return id;
+}
+
+export function parseLiveSales(v: unknown): LiveSales {
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw new ApiError(400, "bad_field", "live must be an object");
+  const o = v as Record<string, unknown>;
+  const rows = (k: string, width: number) =>
+    list(o[k], `live.${k}`, LIMITS.minutesPerLive).map((r) => {
+      if (!Array.isArray(r) || r.length !== width) throw new ApiError(400, "bad_field", `live.${k} is not valid`);
+      return r.map((x) => num(x, `live.${k}`, 1e14));
+    });
+  const money = (k: string) => num(o[k], `live.${k}`);
+  return {
+    startedAt: date(o.startedAt, "live.startedAt", false),
+    watchedFrom: date(o.watchedFrom, "live.watchedFrom", false),
+    lastAt: date(o.lastAt, "live.lastAt", false),
+    ended: o.ended === true,
+    gmv: money("gmv"),
+    gmvAtStart: money("gmvAtStart"),
+    gmvSeen: money("gmvSeen"),
+    piecesSeen: num(o.piecesSeen, "live.piecesSeen", 1e8),
+    gmvAfter: money("gmvAfter"),
+    piecesAfter: num(o.piecesAfter, "live.piecesAfter", 1e8),
+    readAgainAt: date(o.readAgainAt, "live.readAgainAt", false),
+    peakViewers: Math.round(num(o.peakViewers, "live.peakViewers", 2e9)),
+    heardMinutes: num(o.heardMinutes, "live.heardMinutes", 1e6),
+    timeline: rows("timeline", 3),
+    away: rows("away", 2),
+    pins: list(o.pins, "live.pins", LIMITS.pinsPerLive).map((p) => {
+      const x = (p ?? {}) as Record<string, unknown>;
+      return {
+        id: idOf(x.id, "pin.id"), name: str(x.name, "pin.name", 500), from: num(x.from, "pin.from", 1e14),
+        to: x.to == null ? null : num(x.to, "pin.to", 1e14),
+      };
+    }),
+    products: list(o.products, "live.products", LIMITS.salesPerLive).map((p) => {
+      const x = (p ?? {}) as Record<string, unknown>;
+      return {
+        id: idOf(x.id, "product.id"), name: str(x.name, "product.name", 500), pieces: num(x.pieces, "product.pieces", 1e8),
+        baht: num(x.baht, "product.baht"),
+      };
+    }),
+  };
+}
+
+export function parseSales(v: unknown): Sale[] {
+  const seen = new Set<string>();
+  return list(v, "sales", LIMITS.salesPerLive).map((s) => {
+    const o = (s ?? {}) as Record<string, unknown>;
+    const at = date(o.at, "sale.at", true)!;
+    const productId = idOf(o.productId, "sale.productId");
+    if (seen.has(`${at}|${productId}`)) throw new ApiError(400, "bad_field", "a sale is in the list twice");
+    seen.add(`${at}|${productId}`);
+    if (!REASONS.includes(o.reason as string)) throw new ApiError(400, "bad_field", "sale.reason is not valid");
+    return {
+      at,
+      productId,
+      product: str(o.product, "sale.product", 500),
+      pieces: num(o.pieces, "sale.pieces", 1e8),
+      baht: num(o.baht, "sale.baht"),
+      reason: o.reason as string,
+      pinned: str(o.pinned, "sale.pinned", 500) || null,
+      hosts: list(o.hosts, "sale.hosts", LIMITS.peoplePerLive).map((h) => str(h, "sale.hosts", 120)),
+      saidBefore: str(o.saidBefore, "sale.saidBefore", 20000),
+    };
+  });
+}
+
+export function parseSaid(v: unknown): Said[] {
+  // One a time, the last: the table takes a time once.
+  const by = new Map<string, Said>();
+  for (const s of list(v, "said", LIMITS.saidPerRequest)) {
+    const o = (s ?? {}) as Record<string, unknown>;
+    const at = date(o.at, "said.at", true)!;
+    by.set(at, { at, to: date(o.to, "said.to", true)!, text: str(o.text, "said.text", 5000) });
+  }
+  return [...by.values()];
+}
+
 export async function handle(req: Request, deps: Deps): Promise<Response> {
   try {
     return await route(req, deps);
@@ -236,6 +387,25 @@ async function route(req: Request, deps: Deps): Promise<Response> {
     await store.hosts(id, handleOf(b.handle), liveKeyOf(live.key), date(live.startedAt, "live.startedAt", false), people);
     await store.seen(id, null, null);
     return json({ people: people.length });
+  }
+
+  if (path === "/v1/sales" && m === "POST") {
+    const b = await jsonBody(req);
+    const id = await device(req, store, null);
+    const rows = parseSales(b.sales);
+    await store.sales(id, handleOf(b.handle), roomOf(b.room), parseLiveSales(b.live), rows);
+    await store.seen(id, null, null);
+    return json({ sales: rows.length });
+  }
+
+  if (path === "/v1/said" && m === "POST") {
+    const b = await jsonBody(req);
+    const id = await device(req, store, null);
+    const rows = parseSaid(b.said);
+    const [handle, room] = [handleOf(b.handle), roomOf(b.room)];
+    if (rows.length) await store.said(id, handle, room, rows);
+    await store.seen(id, null, null);
+    return json({ said: rows.length });
   }
 
   if (path === "/v1/stored" && m === "GET") {

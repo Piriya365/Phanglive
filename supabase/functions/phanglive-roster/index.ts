@@ -3,7 +3,7 @@
 // roster_devices; reads the times of a list's own computers from host_times.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.5";
-import { handle, type Store, type Time } from "./api.ts";
+import { type Computer, handle, type Store, type Time } from "./api.ts";
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 3, idle_timeout: 20 });
 const NEW_PER_HOUR = 20;
@@ -54,10 +54,38 @@ const store: Store = {
     const [r] = await sql`select secret_sha256 from phanglive.devices where id = ${device}`;
     return r ? r.secret_sha256 : null;
   },
-  async link(id, device) {
-    await sql`insert into phanglive.roster_devices (device_id, roster_id) values (${device}, ${id})
-      on conflict (device_id) do update set roster_id = excluded.roster_id, linked_at = now()
-      where roster_devices.roster_id <> excluded.roster_id`;
+  async link(id, device, version) {
+    // In another list until now: what was asked of it there is gone with the row.
+    await sql`delete from phanglive.roster_devices where device_id = ${device} and roster_id <> ${id}`;
+    await sql`insert into phanglive.roster_devices (device_id, roster_id, app_version, seen_at) values (${device}, ${id}, ${version}, now())
+      on conflict (device_id) do update set app_version = coalesce(excluded.app_version, roster_devices.app_version), seen_at = now()`;
+  },
+  async order(id, device) {
+    const [r] = await sql`select update_to, update_asked_at from phanglive.roster_devices
+      where device_id = ${device} and roster_id = ${id} and update_to is not null`;
+    return r ? { to: r.update_to, at: +new Date(r.update_asked_at) } : null;
+  },
+  async report(id, device, to, state, note) {
+    await sql`update phanglive.roster_devices set update_state = ${state}, update_note = ${note}, update_state_at = now()
+      where device_id = ${device} and roster_id = ${id} and update_to = ${to}`;
+  },
+  async team(id) {
+    // Apps from before 0.12.0 don't say their version here, only to phanglive-ingest.
+    const rows = await sql`select r.device_id, coalesce(r.app_version, d.app_version) as version, greatest(r.seen_at, d.last_seen_at) as seen,
+        r.update_to, r.update_asked_at, r.update_state, r.update_note
+      from phanglive.roster_devices r join phanglive.devices d on d.id = r.device_id
+      where r.roster_id = ${id} order by r.linked_at`;
+    return rows.map((r): Computer => ({
+      id: r.device_id, version: r.version, seen: r.seen ? +new Date(r.seen) : null,
+      update: r.update_to ? { to: r.update_to, at: +new Date(r.update_asked_at), state: r.update_state, note: r.update_note } : null,
+    }));
+  },
+  async ask(id, devices, to) {
+    const state = to && "asked";
+    const r = await sql`update phanglive.roster_devices set update_to = ${to}, update_asked_at = case when ${to}::text is null then null else now() end,
+        update_state = ${state}, update_note = null, update_state_at = now()
+      where roster_id = ${id} and device_id = any(${devices}::uuid[]) returning device_id`;
+    return r.length;
   },
   async unlink(id, device) {
     await sql`delete from phanglive.roster_devices where device_id = ${device} and roster_id = ${id}`;

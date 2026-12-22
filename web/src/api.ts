@@ -664,6 +664,10 @@ export interface UpdateState {
   notes?: string | null;
   percent?: number | null;
   error?: string | null;
+  /** The version another computer with the sync code asked this one to install. */
+  asked?: string | null;
+  /** When that starts (ms since 1970), once it is about to. */
+  askedAt?: number | null;
 }
 
 /** One channel's snapshot settings. */

@@ -81,6 +81,7 @@ function Shell() {
       </header>
       <main className="main">
         {xmas ? <Lights /> : null}
+        <AskedUpdate s={u.state} />
         <Troubles sys={sys} />
         {page}
       </main>
@@ -146,10 +147,10 @@ function useUpdate(): Updater {
     let alive = true;
     const read = () => d.updateState!().then((s) => alive && setU(s)).catch(() => {});
     read();
-    const busy = u && (u.phase === 'downloading' || u.phase === 'installing' || u.phase === 'checking');
+    const busy = u && (u.phase === 'downloading' || u.phase === 'installing' || u.phase === 'checking' || u.askedAt);
     const t = setInterval(read, busy ? 1000 : 30000);
     return () => { alive = false; clearInterval(t); };
-  }, [d, u?.phase]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [d, u?.phase, !!u?.askedAt]); // eslint-disable-line react-hooks/exhaustive-deps
   return {
     state: u,
     check: async () => {
@@ -166,6 +167,13 @@ function useUpdate(): Updater {
       } catch (e) { toast(String(e), 'error'); }
     },
   };
+}
+
+/** Another computer of the team asked for an update, and it is about to start. */
+function AskedUpdate({ s }: { s: UpdateState | null }) {
+  if (!s?.askedAt || s.phase !== 'available') return null;
+  const left = Math.max(0, Math.round((s.askedAt - Date.now()) / 1000));
+  return <div className="troubles"><Notice>เครื่องในทีมสั่งอัปเดตเป็น {s.asked} แอปจะปิดแล้วเปิดใหม่เองใน {left >= 60 ? `${Math.floor(left / 60)} นาที ` : ''}{left % 60} วินาที ถ้าพิมพ์อะไรค้างไว้ให้บันทึกก่อน</Notice></div>;
 }
 
 /** The release notes as short lines. */
@@ -213,6 +221,7 @@ function UpdateButton({ u }: { u: Updater }) {
             <>
               {s.notes ? <ul>{noteLines(s.notes).map((l, i) => <li key={i}>{l}</li>)}</ul> : null}
               {s.error ? <div className="alert error small">{s.error}</div> : null}
+              {s.asked ? <p className="muted">เครื่องในทีมสั่งอัปเดตแล้ว แอปจะอัปเดตเองเมื่อไม่มีไลฟ์</p> : null}
               {lives ? <div className="notice" style={{ marginBottom: 16 }}>{Icon.warn}<span>ไลฟ์อยู่ {lives} ช่อง อัปเดตได้เมื่อไลฟ์จบ เพราะแอปต้องปิดแล้วเปิดใหม่</span></div> : null}
               <div className="row gap">
                 <button className="btn primary grow" disabled={lives > 0} onClick={u.install}>{lives ? 'รอไลฟ์จบก่อน' : 'อัปเดตแล้วเปิดใหม่'}</button>

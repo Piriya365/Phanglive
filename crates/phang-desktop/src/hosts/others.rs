@@ -40,10 +40,19 @@ pub(super) struct Others {
     all_at: i64,
 }
 
+/// `at`: when it was asked (ms), which tells two for the same version apart.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Order {
+    pub to: String,
+    pub at: i64,
+}
+
 /// What the server says.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub(super) struct Answer {
+    /// Another computer with the code asked this one to update.
+    pub(super) update: Option<Order>,
     tag: String,
     same: bool,
     computers: usize,
