@@ -4,7 +4,7 @@
 //! The verdict is from words only: the product's brand and model words (and a few Thai ways of
 //! saying them) found in what was said in the [`BEFORE`] ms before the sale.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::ops::Range;
 use std::path::Path;
@@ -23,6 +23,11 @@ const TREND: i64 = 5 * 60_000;
 /// No numbers for longer than this: nobody watched (the app was closed, or it let go of the
 /// live, as it does when nothing new came for as long).
 const AWAY: i64 = super::QUIET_END.as_secs() as i64 * 1000;
+/// Seen this close to the live's end (ms): what came later was bought after it.
+const AT_END: i64 = 2 * 60_000;
+/// Products' baht that add up to the live's this closely (they are rounded one by one) are all
+/// of them.
+const ROUNDING: f64 = 5.0;
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Item {
@@ -101,6 +106,29 @@ pub struct LiveSales {
     pub peak_viewers: f64,
     /// Every product pinned in the live, longest pinned first.
     pub pinned: Vec<PinSum>,
+    /// The live read again after it was over, the last time, and when that is done next (the
+    /// latter filled in by the command, not from the file).
+    pub later: Option<Later>,
+    pub again_at: Option<i64>,
+}
+
+/// What Partner Center showed after the live: TikTok also counts what is bought later from a
+/// link opened in the live. It is all in `gmv_live`.
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Later {
+    /// When it was read, and when the live was over.
+    pub at: i64,
+    pub over: i64,
+    /// Baht bought after the live. 0 also if nobody watched as it ended: some of what came since
+    /// the last look was then sold during the live.
+    pub gmv: f64,
+    /// How many pieces (0: not known), and which, if what each product had sold by the end of
+    /// the live is known.
+    pub n: f64,
+    pub items: Vec<Item>,
+    /// All that was bought from the live, by product.
+    pub products: Vec<Item>,
 }
 
 /// One product's pins over a live.
@@ -140,6 +168,73 @@ fn i(v: &Value, k: &str) -> i64 {
 }
 fn s(v: &Value, k: &str) -> String {
     v.get(k).and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+/// `[[id, name, pieces, baht], …]`
+fn items(v: &Value, k: &str) -> Option<Vec<Item>> {
+    let of = |x: &Value| {
+        Some(Item {
+            id: x.get(0)?.as_str()?.to_string(),
+            name: x.get(1)?.as_str()?.to_string(),
+            n: x.get(2)?.as_f64()?,
+            gmv: x.get(3)?.as_f64()?,
+        })
+    };
+    Some(v.get(k)?.as_array()?.iter().filter_map(of).collect())
+}
+
+/// What the products had sold at the last look: all together (pieces, baht), and each, if the
+/// file says what each had at the first.
+#[derive(Default)]
+struct Counted {
+    n: f64,
+    gmv: f64,
+    each: Option<HashMap<String, (f64, f64)>>,
+}
+
+impl Counted {
+    fn add(&mut self, it: &Item) {
+        self.n += it.n;
+        self.gmv += it.gmv;
+        if let Some(each) = &mut self.each {
+            let e = each.entry(it.id.clone()).or_default();
+            e.0 += it.n;
+            e.1 += it.gmv;
+        }
+    }
+}
+
+/// What of `l`, the live read again when all of it had sold `all` baht, was bought after it.
+/// `before`: its GMV at the last look during it, and when that was.
+fn bought_after(mut l: Later, all: f64, before: Option<(f64, i64)>, had: &Counted) -> Later {
+    let Some((gmv, _)) = before.filter(|(g, at)| all > *g && *at >= l.over - AT_END) else {
+        return l;
+    };
+    l.gmv = all - gmv;
+    // Pieces only if both lists are whole: then they add up to the live's baht.
+    let (n, sum) = l
+        .products
+        .iter()
+        .fold((0.0, 0.0), |a, p| (a.0 + p.n, a.1 + p.gmv));
+    if (sum - all).abs() > ROUNDING || (had.gmv - gmv).abs() > ROUNDING {
+        return l;
+    }
+    l.n = (n - had.n).max(0.0);
+    if let Some(each) = &had.each {
+        l.items = l
+            .products
+            .iter()
+            .filter_map(|p| {
+                let (n, gmv) = each.get(&p.id).copied().unwrap_or_default();
+                (p.n > n).then(|| Item {
+                    n: p.n - n,
+                    gmv: (p.gmv - gmv).max(0.0),
+                    ..p.clone()
+                })
+            })
+            .collect();
+    }
+    l
 }
 
 /// Thai ways hosts say brand names → the Latin the product names use.
@@ -374,14 +469,17 @@ pub fn read(path: &Path, fixes: &[super::Fix]) -> Option<LiveSales> {
     let mut watched_at: Option<i64> = None;
     let mut gmv: Option<f64> = None;
     let mut away = false;
+    let mut had = Counted::default();
+    let mut later: Option<(Later, f64)> = None;
     for line in text.lines() {
         let Ok(v) = serde_json::from_str::<Value>(line) else {
             continue;
         };
         let at = i(&v, "at");
         let kind = v.get("k").and_then(Value::as_str).unwrap_or("");
-        // An `end` is written when it is noticed, minutes after the live was over.
-        if at > out.to && kind != "end" {
+        // An `end` is written when it is noticed, minutes after the live was over, and `later`
+        // hours after it.
+        if at > out.to && !matches!(kind, "end" | "later") {
             out.to = at;
         }
         if matches!(kind, "core" | "sold" | "show" | "base") {
@@ -406,15 +504,18 @@ pub fn read(path: &Path, fixes: &[super::Fix]) -> Option<LiveSales> {
                     st => st,
                 };
             }
-            "sold" => sold.push((
-                at,
-                Item {
+            "sold" | "had" => {
+                let it = Item {
                     id: s(&v, "id"),
                     name: s(&v, "name"),
                     n: f(&v, "n"),
                     gmv: f(&v, "gmv"),
-                },
-            )),
+                };
+                had.add(&it);
+                if kind == "sold" {
+                    sold.push((at, it));
+                }
+            }
             "pin" => {
                 let (id, end) = (s(&v, "id"), v.get("end").and_then(Value::as_i64));
                 // Written twice (the app was open twice): one pin, or the other never ends.
@@ -469,6 +570,8 @@ pub fn read(path: &Path, fixes: &[super::Fix]) -> Option<LiveSales> {
                     gmv = Some(g);
                     away = false;
                     out.gmv_live = g;
+                    // On air after all: what it shows now is newer.
+                    later = None;
                 }
                 if v.get("viewers").is_some_and(|x| !x.is_null()) {
                     out.viewers = f(&v, "viewers");
@@ -479,6 +582,12 @@ pub fn read(path: &Path, fixes: &[super::Fix]) -> Option<LiveSales> {
                 if out.watched_from == 0 {
                     out.watched_from = at;
                 }
+                had = Counted {
+                    n: f(&v, "sales"),
+                    gmv: f(&v, "gmv"),
+                    each: items(&v, "had")
+                        .map(|a| a.into_iter().map(|x| (x.id, (x.n, x.gmv))).collect()),
+                };
             }
             // `ok` again: what was missing came during the live.
             "speech" => {
@@ -487,8 +596,25 @@ pub fn read(path: &Path, fixes: &[super::Fix]) -> Option<LiveSales> {
             "end" => {
                 out.ended = true;
                 ended_at = Some(at);
+                // The last look, if nothing was new in it.
+                watched_at = watched_at.max(Some(i(&v, "seen")).filter(|t| *t > 0));
+            }
+            "later" => {
+                let l = Later {
+                    at,
+                    over: i(&v, "over"),
+                    products: items(&v, "products").unwrap_or_default(),
+                    ..Later::default()
+                };
+                later = Some((l, f(&v, "gmv")));
             }
             _ => {}
+        }
+    }
+    if let Some((l, all)) = later {
+        out.later = Some(bought_after(l, all, gmv.zip(watched_at), &had));
+        if all > 0.0 {
+            out.gmv_live = all;
         }
     }
     sold.sort_by_key(|x| x.0);
@@ -1038,6 +1164,84 @@ mod tests {
         assert_eq!(l.pinned.len(), 1);
         assert_eq!((l.pinned[0].times, l.pinned[0].minutes), (1, 1.0));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A live's file: its lines, then what `more` adds.
+    fn later_file(name: &str, base: &str, more: &[&str]) -> Option<LiveSales> {
+        let dir = std::env::temp_dir().join(format!("phang-later-{name}-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("shop-1.jsonl");
+        let mut lines = vec![
+            r#"{"k":"live","handle":"shop","room":"1","start":1000000,"at":1000000}"#,
+            base,
+            r#"{"k":"core","at":1000000,"gmv":100.0,"viewers":3}"#,
+            r#"{"k":"sold","at":1060000,"id":"a","name":"iPad","n":1,"gmv":50.0,"total":2}"#,
+            r#"{"k":"had","at":1070000,"id":"c","name":"Case","n":2,"gmv":20.0}"#,
+            r#"{"k":"core","at":1070000,"gmv":170.0,"viewers":3}"#,
+        ];
+        lines.extend(more);
+        fs::write(&p, lines.join("\n")).unwrap();
+        let l = read(&p, &[]);
+        let _ = fs::remove_dir_all(&dir);
+        l
+    }
+
+    #[test]
+    fn what_was_bought_after_the_live() {
+        let base = r#"{"k":"base","at":1000000,"products":2,"sales":2,"gmv":100.0,"had":[["a","iPad",1,50.0],["b","POCO",1,50.0]]}"#;
+        let end = r#"{"k":"end","at":1500000,"seen":1310000}"#;
+        let again = r#"{"k":"later","at":5000000,"over":1300000,"gmv":279.8,"products":[["a","iPad",3,150.0],["b","POCO",1,50.0],["c","Case",2,20.0],["d","S26",1,60.0]]}"#;
+        let l = later_file("all", base, &[end, again]).unwrap();
+        // All of it is in the total; when the live was and how it sold stay as they were.
+        assert_eq!((l.gmv_live, l.to, l.ended), (279.8, 1_070_000, true));
+        assert_eq!(l.trend.iter().map(|t| t.1).sum::<f64>(), 70.0);
+        let x = l.later.unwrap();
+        assert_eq!((x.at, x.over, x.n), (5_000_000, 1_300_000, 2.0));
+        assert!((x.gmv - 109.8).abs() < 0.01, "{}", x.gmv);
+        let items: Vec<_> = x
+            .items
+            .iter()
+            .map(|i| (i.id.as_str(), i.n, i.gmv))
+            .collect();
+        assert_eq!(items, [("a", 1.0, 50.0), ("d", 1.0, 60.0)]);
+        assert_eq!(x.products.len(), 4);
+        // Read once more: the last one counts.
+        let more = r#"{"k":"later","at":9000000,"over":1300000,"gmv":170.0,"products":[]}"#;
+        let l = later_file("last", base, &[end, again, more]).unwrap();
+        let x = l.later.unwrap();
+        assert_eq!((l.gmv_live, x.at, x.gmv, x.n), (170.0, 9_000_000, 0.0, 0.0));
+        // On air again after all: its own numbers.
+        let on = r#"{"k":"core","at":9100000,"gmv":300.0,"viewers":3}"#;
+        let l = later_file("on", base, &[end, again, on]).unwrap();
+        assert_eq!(
+            (l.gmv_live, l.ended, l.later.is_none()),
+            (300.0, false, true)
+        );
+    }
+
+    #[test]
+    fn what_is_not_known_of_what_was_bought_after() {
+        let again = r#"{"k":"later","at":5000000,"over":1300000,"gmv":280.0,"products":[["a","iPad",3,150.0],["b","POCO",1,50.0],["c","Case",2,20.0],["d","S26",1,60.0]]}"#;
+        // An older file, which does not say what each product had sold at first: how many, not
+        // which.
+        let old = r#"{"k":"base","at":1000000,"products":2,"sales":2,"gmv":100.0}"#;
+        let end = r#"{"k":"end","at":1500000,"seen":1310000}"#;
+        let x = later_file("old", old, &[end, again])
+            .unwrap()
+            .later
+            .unwrap();
+        assert_eq!((x.gmv, x.n, x.items.len()), (110.0, 2.0, 0));
+        // The products seen do not add up to the live's GMV: only the baht.
+        let short = r#"{"k":"base","at":1000000,"products":2,"sales":1,"gmv":50.0,"had":[["a","iPad",1,50.0]]}"#;
+        let x = later_file("short", short, &[end, again])
+            .unwrap()
+            .later
+            .unwrap();
+        assert_eq!((x.gmv, x.n, x.items.len()), (110.0, 0.0, 0));
+        // Nobody watched as it ended (the app was closed): not known when it sold.
+        let l = later_file("away", old, &[again]).unwrap();
+        assert_eq!(l.gmv_live, 280.0);
+        assert_eq!(l.later.unwrap().gmv, 0.0);
     }
 
     #[test]

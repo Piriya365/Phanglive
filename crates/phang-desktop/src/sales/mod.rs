@@ -9,11 +9,14 @@
 //!   keeps a short copy of the answers the page already got (no request of ours), and every
 //!   [`EVERY`] the app takes it: each product's sales, the pin history, GMV and viewers;
 //! - the live's sound comes from its TikTok page's audio-only stream and is turned into text on
-//!   this computer, 15 seconds at a time ([`audio`]).
+//!   this computer, 15 seconds at a time ([`audio`]);
+//! - once the live is over its dashboard is opened again for a moment, an hour later and the next
+//!   morning ([`again_at`]): TikTok also counts what is bought later from a link opened in the live.
 //!
 //! Everything goes to `<data>/sales/<channel>-<room>.jsonl` on this computer only: a head line,
-//! then `base` (the products as first seen), `sold` (a product sold more since the last look),
-//! `pin`, `show`, `core` and `said` lines, each with its time (ms since 1970).
+//! then `base` (the products as first seen; `had`: one that came to the list later), `sold` (a
+//! product sold more since the last look), `pin`, `show`, `core`, `said`, `end` and `later` (read
+//! again after the live) lines, each with its time (ms since 1970).
 
 pub mod audio;
 pub mod flv;
@@ -37,6 +40,7 @@ use url::Url;
 
 use crate::app::Shell;
 use crate::ids;
+use moments::LiveSales;
 
 pub const DIR: &str = "sales";
 const SETTINGS: &str = "settings.json";
@@ -60,6 +64,17 @@ const LIST_WAIT: Duration = Duration::from_secs(60);
 const GONE_AFTER: u32 = 2;
 /// At most this many lives are followed at once.
 const MOST: usize = 3;
+/// A live that is over is read again this long after it (ms), and at this hour here the next
+/// morning (at least [`NIGHT`] ms after it) ...
+const AGAIN_AFTER: i64 = 60 * 60_000;
+const MORNING: u32 = 8;
+const NIGHT: i64 = 6 * 60 * 60_000;
+/// ... or when the app is next open, but not a live that was over longer ago than this (ms).
+const AGAIN_WITHIN: i64 = 7 * 24 * 60 * 60_000;
+/// How often the lives kept are looked through for one to read again, and how long one that
+/// could not be read waits at first ([`retry_after`]).
+const AGAIN_EVERY: Duration = Duration::from_secs(300);
+const AGAIN_RETRY: Duration = Duration::from_secs(3600);
 const HOST: &str = "partner.tiktokshop.com";
 const LIST_URL: &str =
     "https://partner.tiktokshop.com/compass/creator-service/live?live_tab=ongoing_live";
@@ -70,7 +85,8 @@ const PROFILE: &str = "partner-center";
 
 /// Runs in every Partner Center page of these windows, before the page's own scripts. Keeps a
 /// short copy of the answers the page gets about lives (no request of its own), and keeps the
-/// pages from loading the lives' video (about 2 Mbit/s each, for no one). The LIVE dashboard is
+/// pages from loading the lives' video (about 2 Mbit/s each, for no one), and the recording that
+/// stands in its place once a live is over. The LIVE dashboard is
 /// not drawn at all (it still asks for its numbers): drawing its comments and charts every few
 /// seconds took most of a core.
 pub const HOOK_JS: &str = r#"(()=>{try{
@@ -84,15 +100,19 @@ const keep=(u,t)=>{try{
  const pid=(u.match(/[?&]partner_id=(\d+)/)||[])[1];if(pid)S.partnerId=pid;
  const j=JSON.parse(t);if(!j||j.code!==0||!j.data)return;const d=j.data,at=Date.now();
  if(/\/partner\/live\/ongoing\/list/.test(u)){S.ongoing={at,lives:(d.lives||[]).map(l=>({room:String(l.room_id||''),handle:String((l.creator_meta&&l.creator_meta.creator_handle)||''),start:num(l.start_timestamp)||0}))};}
- else if(/\/live\/detail\/core\/stats/.test(u)){S.core={at,gmv:find(d,/gmv/i,0,amt),viewers:find(d,/current_visitor|online|viewer/i,0,num)};if(!S.coreKeys)S.coreKeys=Object.keys(d).join(',').slice(0,300);}
- else if(/\/live\/detail\/product\/list/.test(u)){S.products={at,list:(d.segments||[]).flatMap(s=>s.stats||[]).map(p=>[String(p.id||''),String(p.name||'').slice(0,120),num(p.sales)||0,amt(p.gmv_local)||0,num(p.add_shop_cart_cnt)||0])};}
+ else if(/\/live\/detail\/core\/stats(\?|$)/.test(u)){S.core={at,gmv:find(d,/gmv/i,0,amt),viewers:find(d,/current_visitor|online|viewer/i,0,num)};if(!S.coreKeys)S.coreKeys=Object.keys(d).join(',').slice(0,300);}
+ else if(/\/live\/detail\/product\/list(\?|$)/.test(u)){S.products={at,list:(d.segments||[]).flatMap(s=>s.stats||[]).map(p=>[String(p.id||''),String(p.name||'').slice(0,120),num(p.sales)||0,amt(p.gmv_local)||0,num(p.add_shop_cart_cnt)||0])};}
  else if(/\/live\/detail\/event\/timeline/.test(u)){const ev=(d.stats&&d.stats.events)||[];S.pins={at,list:ev.filter(e=>e&&e.pin_product_event).map(e=>{const p=e.pin_product_event;return[num(p.start_timestamp)||0,num(p.end_timestamp),String(p.product_id||''),String(p.product_name||'').slice(0,120)];})};}
  else if(/\/live\/detail\/showing\/product/.test(u)){S.showing={at,id:String(find(d,/^(product_id|id)$/,0,v=>typeof v==='string'||typeof v==='number'?String(v):null)||''),name:String(find(d,/name/i,0,v=>typeof v==='string'?v:null)||'').slice(0,120)};}
+ else if(/\/live\/detail\/room\/info(\?|$)/.test(u)){S.info={at,over:num(d.status&&d.status.ended_at)||0};}
  else return;
  S.seq++;
 }catch(e){}};
 if(!window.__phangShown&&/^\/workbench\/live\//.test(location.pathname)){const st=()=>{try{const s=document.createElement('style');s.textContent='html{display:none!important}*{animation:none!important;transition:none!important}';(document.head||document.documentElement).appendChild(s);}catch(e){}};if(document.documentElement)st();else document.addEventListener('DOMContentLoaded',st);}
 const media=u=>/\.(flv|m3u8)(\?|$)|\/\/pull-[^/]*\//i.test(String(u||''));
+if(!window.__phangShown)try{const M=HTMLMediaElement.prototype,D=Object.getOwnPropertyDescriptor(M,'src'),sa=M.setAttribute,rec=v=>/^https?:/i.test(String(v))&&!media(v);
+Object.defineProperty(M,'src',{configurable:true,enumerable:true,get(){return D.get.call(this);},set(v){if(!rec(v))D.set.call(this,v);}});
+M.setAttribute=function(k,v){if(String(k).toLowerCase()==='src'&&rec(v))return;return sa.call(this,k,v);};}catch(e){}
 try{HTMLMediaElement.prototype.play=function(){try{this.muted=true;this.pause();}catch(e){}return Promise.resolve();};}catch(e){}
 const of=window.fetch;if(of)window.fetch=function(i,o){const u0=typeof i==='string'?i:(i&&i.url);if(media(u0))return Promise.reject(new TypeError('video is not loaded here'));const p=of.apply(this,arguments);try{const u=typeof i==='string'?i:(i&&i.url);if(/\/api\/v\d+\/insights\//.test(String(u||'')))p.then(r=>{try{r.clone().text().then(t=>keep(u,t)).catch(()=>{});}catch(e){}}).catch(()=>{});}catch(e){}return p;};
 const xo=XMLHttpRequest.prototype.open,xs=XMLHttpRequest.prototype.send;
@@ -108,7 +128,7 @@ XMLHttpRequest.prototype.send=function(){if(media(this.__phangU)){const x=this;s
 const NO_WORKERS_JS: &str = r#"(()=>{try{ServiceWorkerContainer.prototype.register=function(){return Promise.reject(new DOMException('not used here','SecurityError'));};}catch(e){}})()"#;
 
 /// Takes the copy [`HOOK_JS`] kept (and clears it), and keeps the page's videos still.
-pub const TAKE_JS: &str = r#"(()=>{try{document.querySelectorAll('video').forEach(v=>{try{v.muted=true;if(!v.paused)v.pause();if(v.getAttribute('src')||v.currentSrc){v.removeAttribute('src');v.load();}}catch(e){}});const S=window.__phangSales;const o={host:location.hostname,path:location.pathname,seq:S?S.seq:-1,partnerId:(S&&S.partnerId)||'',coreKeys:(S&&S.coreKeys)||'',ongoing:(S&&S.ongoing)||null,core:(S&&S.core)||null,products:(S&&S.products)||null,pins:(S&&S.pins)||null,showing:(S&&S.showing)||null};if(S){S.ongoing=S.core=S.products=S.pins=S.showing=null;}return o;}catch(e){return null;}})()"#;
+pub const TAKE_JS: &str = r#"(()=>{try{document.querySelectorAll('video').forEach(v=>{try{v.muted=true;if(!v.paused)v.pause();if(v.getAttribute('src')||v.currentSrc){v.removeAttribute('src');v.load();}}catch(e){}});const S=window.__phangSales;const o={host:location.hostname,path:location.pathname,seq:S?S.seq:-1,partnerId:(S&&S.partnerId)||'',coreKeys:(S&&S.coreKeys)||'',ongoing:(S&&S.ongoing)||null,core:(S&&S.core)||null,products:(S&&S.products)||null,pins:(S&&S.pins)||null,showing:(S&&S.showing)||null,info:(S&&S.info)||null};if(S){S.ongoing=S.core=S.products=S.pins=S.showing=S.info=null;}return o;}catch(e){return null;}})()"#;
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Settings {
@@ -295,6 +315,14 @@ struct Showing {
     name: String,
 }
 
+/// About the live itself.
+#[derive(Clone, Debug, Default, Deserialize)]
+struct Info {
+    /// When it was over (seconds since 1970), 0 while it is on air.
+    #[serde(default, deserialize_with = "lenient_i64")]
+    over: i64,
+}
+
 /// What [`TAKE_JS`] gave. Each part is read on its own ([`parse_taken`]): one the page sends in
 /// an unexpected shape is left out, not the whole take.
 #[derive(Clone, Debug, Default)]
@@ -308,6 +336,7 @@ pub struct Taken {
     products: Option<Products>,
     pins: Option<Pins>,
     showing: Option<Showing>,
+    info: Option<Info>,
 }
 
 /// What one live's file knows so far (to write only what changed).
@@ -321,6 +350,8 @@ pub struct Book {
     viewers: Option<f64>,
     showing: String,
     based: bool,
+    /// When the live's GMV was last seen (ms), new or not.
+    looked: i64,
 }
 
 /// How following is going, for the UI.
@@ -426,12 +457,7 @@ pub fn run_op(shell: &Shell, op: Op) -> Result<Value, String> {
             let (mut lives, more) = moments::of_channel(&shell.data_dir, &handle, most);
             let now = now_ms();
             for l in &mut lives {
-                // Not followed now and nothing new for a while: it ended while the app was
-                // closed (or was let go of without an `end` line).
-                if !l.ended && !st.following.iter().any(|(_, r)| *r == l.room) && now - l.to > STALE
-                {
-                    l.ended = true;
-                }
+                l.ended = l.ended || is_over(l, &st.following, now);
             }
             let short: Vec<Value> = lives
                 .iter()
@@ -452,6 +478,9 @@ pub fn run_op(shell: &Shell, op: Op) -> Result<Value, String> {
             let mut open = at.map(|i| lives.swap_remove(i));
             if let Some(l) = &mut open {
                 l.waiting_minutes = audio::waiting_minutes(&shell.data_dir, &l.file);
+                l.again_at = (l.ended && s.follows(&handle))
+                    .then(|| next_read(l, now))
+                    .flatten();
                 // Who was on camera at each sale, in one look at the faces' times.
                 let times: Vec<i64> = l.moments.iter().map(|m| m.at).collect();
                 let who = shell.hosts.on_camera_at(&h, &times);
@@ -585,6 +614,122 @@ const LIVES_ALL: usize = 500;
 /// A live not followed now whose last line is older than this has ended (ms).
 const STALE: i64 = 15 * 60_000;
 
+/// Whether a live is over: it says so, or it is not followed now and nothing new came for a while
+/// (it ended while the app was closed, or was let go of without an `end` line).
+fn is_over(l: &LiveSales, following: &[(String, String)], now: i64) -> bool {
+    !following.iter().any(|(_, r)| *r == l.room) && (l.ended || now - l.to > STALE)
+}
+
+/// The next [`MORNING`] here at least [`NIGHT`] after `over` (ms).
+fn next_morning(over: i64) -> i64 {
+    use chrono::{Days, Local, NaiveTime, TimeZone};
+    let Some(t) = Local.timestamp_millis_opt(over).single() else {
+        return over + 24 * AGAIN_AFTER;
+    };
+    let at = NaiveTime::from_hms_opt(MORNING, 0, 0).unwrap_or_default();
+    (0..3)
+        .filter_map(|d| {
+            (t.date_naive() + Days::new(d))
+                .and_time(at)
+                .and_local_timezone(Local)
+                .earliest()
+        })
+        .map(|m| m.timestamp_millis())
+        .find(|m| m - over >= NIGHT)
+        .unwrap_or(over + 24 * AGAIN_AFTER)
+}
+
+/// When a live that was over at `over` is to be read again next: an hour after it, then the next
+/// morning. `read`: when it was last read again (0: not yet). `None`: that was the last time.
+fn again_at(over: i64, read: i64) -> Option<i64> {
+    let (hour, morning) = (over + AGAIN_AFTER, next_morning(over));
+    if read < hour {
+        Some(hour)
+    } else if read < morning {
+        Some(morning)
+    } else {
+        None
+    }
+}
+
+/// [`again_at`] for a live that is over, as long as it is not from too long ago.
+fn next_read(l: &LiveSales, now: i64) -> Option<i64> {
+    let (over, read) = l.later.as_ref().map_or((l.to, 0), |x| (x.over, x.at));
+    again_at(over, read).filter(|_| now - over <= AGAIN_WITHIN)
+}
+
+/// How long a live that could not be read again `n` times waits: twice as long each time (a page
+/// that TikTok changed would keep the computer busy for nothing).
+fn retry_after(n: u32) -> Duration {
+    AGAIN_RETRY * 2_u32.pow(n.clamp(1, 8) - 1)
+}
+
+/// The live of a followed channel that is to be read again now, the oldest first; not one of
+/// `tried` (rooms).
+fn to_read_again(
+    data_dir: &Path,
+    handles: &[String],
+    following: &[(String, String)],
+    tried: &[String],
+    now: i64,
+) -> Option<LiveSales> {
+    handles
+        .iter()
+        .flat_map(|h| moments::of_channel(data_dir, h, LIVES_SHOWN).0)
+        .filter(|l| is_over(l, following, now) && !tried.contains(&l.room))
+        .filter(|l| next_read(l, now).is_some_and(|t| t <= now))
+        .min_by_key(|l| l.to)
+}
+
+/// What the dashboard of a live that is over showed, taken in one look or more.
+#[derive(Debug, Default)]
+struct Again {
+    over: i64,
+    gmv: Option<f64>,
+    products: Vec<(String, String, f64, f64, f64)>,
+}
+
+impl Again {
+    fn note(&mut self, t: Taken) {
+        if let Some(i) = t.info {
+            self.over = to_ms(i.over);
+        }
+        if let Some(g) = t.core.and_then(|c| c.gmv) {
+            self.gmv = Some(g);
+        }
+        if let Some(p) = t.products.filter(|p| !p.list.is_empty()) {
+            self.products = p.list;
+        }
+    }
+
+    fn whole(&self) -> bool {
+        self.over > 0 && self.gmv.is_some() && !self.products.is_empty()
+    }
+
+    /// The line for the live's file. `None`: the page did not say its GMV, or that it is over
+    /// (it may still be on air).
+    fn line(&self, at: i64) -> Option<Value> {
+        let gmv = self.gmv.filter(|_| self.over > 0)?;
+        let products: Vec<Value> = self
+            .products
+            .iter()
+            .filter(|p| p.2 > 0.0)
+            .map(|(id, name, n, gmv, _)| json!([id, name, n, gmv]))
+            .collect();
+        Some(json!({"k": "later", "at": at, "over": self.over, "gmv": gmv, "products": products}))
+    }
+}
+
+/// A live that is over, its dashboard open in a hidden window to be read once more.
+struct Reading {
+    handle: String,
+    room: String,
+    path: PathBuf,
+    window: WebviewWindow,
+    since: Instant,
+    got: Again,
+}
+
 /// System Settings › Privacy & Security › Speech Recognition (macOS).
 fn open_speech_settings() -> bool {
     cfg!(target_os = "macos")
@@ -676,9 +821,15 @@ impl Book {
                     .list
                     .iter()
                     .fold((0.0, 0.0), |a, x| (a.0 + x.2, a.1 + x.3));
+                let had: Vec<Value> = p
+                    .list
+                    .iter()
+                    .filter(|x| x.2 > 0.0)
+                    .map(|(id, name, n, gmv, _)| json!([id, name, n, gmv]))
+                    .collect();
                 append(
                     &self.path,
-                    &json!({"k": "base", "at": p.at, "products": p.list.len(), "sales": count, "gmv": gmv}),
+                    &json!({"k": "base", "at": p.at, "products": p.list.len(), "sales": count, "gmv": gmv, "had": had}),
                 );
                 for (id, _, sales, gmv, cart) in &p.list {
                     self.products.insert(id.clone(), (*sales, *gmv, *cart));
@@ -689,6 +840,13 @@ impl Book {
                         // First seen after the base (added to the live, or further down the
                         // list): what it sold before is not known to be now, so it is its base.
                         None => {
+                            if *sales > 0.0 {
+                                n.wrote = true;
+                                append(
+                                    &self.path,
+                                    &json!({"k": "had", "at": p.at, "id": id, "name": name, "n": sales, "gmv": gmv}),
+                                );
+                            }
                             self.products.insert(id.clone(), (*sales, *gmv, *cart));
                         }
                         Some((s0, g0, _)) if *sales > s0 => {
@@ -740,6 +898,9 @@ impl Book {
                 &self.path,
                 &json!({"k": "show", "at": s.at, "id": s.id, "name": s.name}),
             );
+        }
+        if let Some(c) = t.core.as_ref().filter(|c| c.gmv.is_some()) {
+            self.looked = self.looked.max(c.at);
         }
         if let Some(c) = &t.core
             && (c.gmv != self.gmv || c.viewers != self.viewers)
@@ -921,6 +1082,7 @@ fn parse_taken(v: &Value) -> Option<Taken> {
         products: part(o, "products"),
         pins: part(o, "pins"),
         showing: part(o, "showing"),
+        info: part(o, "info"),
     })
 }
 
@@ -1065,7 +1227,10 @@ fn end_room(r: Room, why: &str) {
         r.live.handle,
         r.live.room
     );
-    append(&r.book.path, &json!({"k": "end", "at": now_ms()}));
+    append(
+        &r.book.path,
+        &json!({"k": "end", "at": now_ms(), "seen": r.book.looked}),
+    );
     r.stop.store(true, Ordering::SeqCst);
     let _ = r.window.destroy();
 }
@@ -1096,6 +1261,11 @@ pub async fn run_loop(app: AppHandle, shell: Arc<Shell>) {
     let mut logged_in_at: Option<Instant> = None;
     // The dashboard the seller opened to look at, if still open.
     let mut seen: Option<WebviewWindow> = None;
+    // A live that is over being read again, when to look for the next one, and those that could
+    // not be read: when that was last, and how many times.
+    let mut again: Option<Reading> = None;
+    let mut next_again = Instant::now();
+    let mut tried: HashMap<String, (Instant, u32)> = HashMap::new();
     loop {
         tokio::select! {
             () = tokio::time::sleep(EVERY) => {}
@@ -1133,7 +1303,8 @@ pub async fn run_loop(app: AppHandle, shell: Arc<Shell>) {
         }
         if LOG_OUT.swap(false, Ordering::SeqCst) {
             // Nothing may use the profile while it is cleared.
-            for w in [list.take(), login.take(), seen.take()]
+            let again = again.take().map(|a| a.window);
+            for w in [list.take(), login.take(), seen.take(), again]
                 .into_iter()
                 .flatten()
             {
@@ -1207,6 +1378,9 @@ pub async fn run_loop(app: AppHandle, shell: Arc<Shell>) {
             }
             list_open_since = None;
             next_list = Instant::now();
+            if let Some(a) = again.take() {
+                let _ = a.window.destroy();
+            }
             for (_, r) in rooms.drain() {
                 end_room(r, "no channel is followed");
             }
@@ -1424,6 +1598,90 @@ pub async fn run_loop(app: AppHandle, shell: Arc<Shell>) {
         if !live_now {
             audio::catch_up_soon(&shell);
         }
+        // A live that is over, read once more: one at a time, and not while another page loads.
+        if let Some(mut a) = again.take() {
+            let t = take(&a.window).await;
+            let login_needed = t.as_ref().is_some_and(needs_login);
+            match t {
+                Some(_) if login_needed => note_login(&shell.data_dir, false),
+                Some(t) => a.got.note(t),
+                None => {}
+            }
+            if a.got.whole() || login_needed || a.since.elapsed() >= LIST_WAIT {
+                let line = a.got.line(now_ms()).filter(|_| !login_needed);
+                match line {
+                    // Deleted by the seller meanwhile: it stays deleted.
+                    Some(line) if a.path.exists() => {
+                        append(&a.path, &line);
+                        tried.remove(&a.room);
+                        phang_log::log!("sales: @{} room {} read again", a.handle, a.room);
+                    }
+                    Some(_) => {}
+                    None => {
+                        phang_log::log!(
+                            "sales: @{} room {} could not be read again (login {login_needed}, over {}, gmv {:?})",
+                            a.handle,
+                            a.room,
+                            a.got.over,
+                            a.got.gmv
+                        );
+                        if !login_needed {
+                            let n = tried.get(&a.room).map_or(0, |t| t.1) + 1;
+                            tried.insert(a.room.clone(), (Instant::now(), n));
+                        }
+                        next_again = Instant::now() + AGAIN_EVERY;
+                    }
+                }
+                let _ = a.window.destroy();
+            } else {
+                again = Some(a);
+            }
+        } else if list.is_none()
+            && login.is_none()
+            && logged_in_at.is_some()
+            && !status().login
+            && !partner_id.is_empty()
+            && Instant::now() >= next_again
+        {
+            let (dir, handles) = (shell.data_dir.clone(), settings.handles.clone());
+            let following: Vec<(String, String)> = rooms
+                .values()
+                .map(|r| (r.live.handle.clone(), r.live.room.clone()))
+                .collect();
+            let skip: Vec<String> = tried
+                .iter()
+                .filter(|(_, (at, n))| at.elapsed() < retry_after(*n))
+                .map(|(room, _)| room.clone())
+                .collect();
+            let found = tauri::async_runtime::spawn_blocking(move || {
+                to_read_again(&dir, &handles, &following, &skip, now_ms())
+            })
+            .await
+            .ok()
+            .flatten();
+            match found.and_then(|l| Some((dashboard_url(&l.room, &partner_id)?, l))) {
+                Some((u, l)) => {
+                    let title = format!("LIVE dashboard — @{}", l.handle);
+                    match window(&app, &shell, ROOM_PREFIX, u, &title, false) {
+                        Ok(window) => {
+                            again = Some(Reading {
+                                path: live_file(&shell.data_dir, &l.handle, &l.room),
+                                handle: l.handle,
+                                room: l.room,
+                                window,
+                                since: Instant::now(),
+                                got: Again::default(),
+                            });
+                        }
+                        Err(e) => {
+                            phang_log::log!("sales: dashboard to read again: {e}");
+                            next_again = Instant::now() + AGAIN_EVERY;
+                        }
+                    }
+                }
+                None => next_again = Instant::now() + AGAIN_EVERY,
+            }
+        }
         let mut quiet: Vec<String> = Vec::new();
         // The newest room of each channel: only it may be excused by the helper's "on air".
         let newest: HashMap<String, String> = {
@@ -1636,7 +1894,103 @@ mod tests {
         let text = fs::read_to_string(&b.path).unwrap();
         assert_eq!(text.matches(r#""k":"sold""#).count(), 2);
         assert!(text.contains(r#""n":1.0"#));
+        // What each had sold when first seen is kept.
+        let l = moments::read(&b.path, &[]).unwrap();
+        assert_eq!(l.gmv, 60.0);
+        assert!(text.contains(r#""had":[["a","iPad",2.0,100.0]]"#));
+        assert_eq!(text.matches(r#""k":"had""#).count(), 1);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_live_is_read_again_after_an_hour_and_the_next_morning() {
+        use chrono::{Local, NaiveDate};
+        let t = |d: u32, h: u32, m: u32| {
+            let day = NaiveDate::from_ymd_opt(2027, 1, d).unwrap();
+            let at = day.and_hms_opt(h, m, 0).unwrap();
+            at.and_local_timezone(Local)
+                .earliest()
+                .unwrap()
+                .timestamp_millis()
+        };
+        let over = t(10, 22, 0);
+        assert_eq!(again_at(over, 0), Some(t(10, 23, 0)));
+        assert_eq!(again_at(over, t(10, 23, 1)), Some(t(11, 8, 0)));
+        assert_eq!(again_at(over, t(11, 8, 1)), None);
+        // The app was closed until noon: once is enough.
+        assert_eq!(again_at(over, t(11, 12, 0)), None);
+        // One that cannot be read is left alone for longer each time.
+        let hours: Vec<u64> = [1, 2, 3, 20]
+            .map(|n| retry_after(n).as_secs() / 3600)
+            .into();
+        assert_eq!(hours, [1, 2, 4, 128]);
+        // Over after midnight: that day's morning. Shortly before it: the next day's.
+        assert_eq!(again_at(t(11, 0, 30), t(11, 2, 0)), Some(t(11, 8, 0)));
+        assert_eq!(again_at(t(11, 5, 0), t(11, 6, 30)), Some(t(12, 8, 0)));
+    }
+
+    #[test]
+    fn which_live_is_read_again() {
+        let dir = std::env::temp_dir().join(format!("phang-sales-again-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let (now, hour) = (now_ms(), 60 * 60_000);
+        let kept = |room: &str, over: i64, more: &[Value]| {
+            let p = live_file(&dir, "shop", room);
+            append(
+                &p,
+                &json!({"k": "live", "handle": "shop", "room": room, "start": over - hour, "at": over - hour}),
+            );
+            append(
+                &p,
+                &json!({"k": "core", "at": over, "gmv": 100.0, "viewers": 3}),
+            );
+            for m in more {
+                append(&p, m);
+            }
+        };
+        let end = |over: i64| json!({"k": "end", "at": over + 180_000, "seen": over});
+        kept("1", now - 2 * hour, &[end(now - 2 * hour)]);
+        // Not an hour ago; too long ago; read again already, and the morning is still to come.
+        kept("2", now - hour / 2, &[end(now - hour / 2)]);
+        kept("3", now - 8 * 24 * hour, &[end(now - 8 * 24 * hour)]);
+        let read = json!({"k": "later", "at": now - 2 * hour, "over": now - 4 * hour, "gmv": 120.0, "products": []});
+        kept("4", now - 4 * hour, &[end(now - 4 * hour), read]);
+        // The app was closed as this one ended: no `end`.
+        kept("5", now - 3 * hour, &[]);
+        let shop = ["shop".to_string()];
+        let find = |following: &[(String, String)], tried: &[&str]| {
+            let tried: Vec<String> = tried.iter().map(|r| (*r).to_string()).collect();
+            to_read_again(&dir, &shop, following, &tried, now).map(|l| l.room)
+        };
+        assert_eq!(find(&[], &[]).as_deref(), Some("5"));
+        assert_eq!(find(&[], &["5"]).as_deref(), Some("1"));
+        assert_eq!(find(&[], &["1", "5"]), None);
+        // On air again (or still): not now.
+        let on = [("shop".to_string(), "5".to_string())];
+        assert_eq!(find(&on, &["1"]), None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_live_read_again_says_it_is_over() {
+        let mut a = Again::default();
+        a.note(taken(
+            json!({"host": HOST, "path": "/workbench/live/overview",
+            "core": {"at": 1, "gmv": 120.5, "viewers": 0}, "info": {"at": 1, "over": 0}}),
+        ));
+        // Still on air, or the page did not say.
+        assert!(!a.whole() && a.line(9).is_none());
+        a.note(taken(
+            json!({"host": HOST, "path": "/workbench/live/overview",
+            "info": {"at": 2, "over": 1_797_865_245},
+            "products": {"at": 2, "list": [["a", "iPad", 2, 100.5, 0], ["b", "Case", 0, 0.0, 3]]}}),
+        ));
+        assert!(a.whole());
+        assert_eq!(
+            a.line(9).unwrap(),
+            json!({"k": "later", "at": 9, "over": 1_797_865_245_000_i64, "gmv": 120.5,
+                "products": [["a", "iPad", 2.0, 100.5]]})
+        );
     }
 
     #[test]

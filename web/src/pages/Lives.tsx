@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import { changed, desktop, type HostsRequest, type LiveRecap, type RecapsState, type SalesChannel, type SalesLive, type SalesMoment, type SalesRequest } from '../api';
 import { errMsg, useData, type Channel } from '../data';
-import { baht, bahtShort, bestStretch, chart, joinLives, onDuring, percents, products, roomOf, shortName, soldWith, split, ticks, watched as sawSales, whoWas, worth, type PastLive, type Person, type Reason, type Slot } from '../live';
+import { baht, bahtShort, bestStretch, chart, joinLives, onDuring, percents, products, roomOf, shortName, soldWith, split, ticks, watched as sawSales, whoWas, worth, type Part, type PastLive, type Person, type Reason, type Slot } from '../live';
 import { Confirm, Empty, Face, Icon, More, Notice, Pills, toast, usePoll } from '../ui';
 import { openShots } from './Captures';
 import { clock, minutes, namesOf, usePhotos } from './Hosts';
@@ -15,7 +15,10 @@ const day = (t: number) => new Date(t).toLocaleDateString('th-TH', { weekday: 's
 const dayLong = (t: number) => new Date(t).toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'long' });
 const and = (names: string[]) => (names.length < 3 ? names.join(' และ ') : `${names.slice(0, -1).join(' ')} และ ${names[names.length - 1]}`);
 
-const REASON: Record<Reason, string> = { said: 'พูดถึงสินค้านั้น', pinned: 'ปักหมุดไว้', own: 'ไม่ได้พูด ไม่ได้ปัก', unknown: 'ไม่รู้' };
+/** Today only the time; any other day with its date. */
+const when = (t: number) => (day(t) === day(Date.now()) ? clock(t) : `${day(t)} ${clock(t)}`);
+
+const REASON: Record<Part, string> = { said: 'พูดถึงสินค้านั้น', pinned: 'ปักหมุดไว้', own: 'ไม่ได้พูด ไม่ได้ปัก', unknown: 'ไม่รู้', after: 'ซื้อหลังไลฟ์จบ' };
 
 const TOPIC: Record<string, string> = {
   basket: 'อยู่ตะกร้าไหน',
@@ -172,7 +175,7 @@ function OneLive({ c, live, sales, offer, setup, reload }: { c: Channel; live: P
       {recap?.on ? <Questions l={recap} /> : null}
       {sales ? <Total l={sales} on={live.on} which={which} onPick={(reason) => show({ reason })} /> : live.gmv != null ? <section className="card muted">กำลังโหลดยอดขาย…</section> : null}
       <Plan live={live} sales={sales} people={people} nameOf={nameOf} during={which.during} onPick={(during) => show({ during })} />
-      {sales?.moments.length ? <Products l={sales} onPick={(product) => show({ product })} /> : null}
+      {sales && (sales.moments.length || sales.later?.products.length) ? <Products l={sales} onPick={(product) => show({ product })} /> : null}
       {sales?.moments.length ? <Sales box={list} l={sales} handle={c.handle} which={which} setWhich={setWhich} setup={setup} /> : null}
       <People live={live} sales={sales} people={people} nameOf={nameOf} photo={photo} onRecheck={() => run(askHosts({ op: 'recheck', live: live.hosts!.live }))} />
       {recap ? <Asked l={recap} handle={c.handle} /> : null}
@@ -188,17 +191,20 @@ function Total({ l, on, which, onPick }: { l: SalesLive; on: boolean; which: Whi
   const { total, parts, before, missed } = split(l);
   const share = percents(parts.map((p) => p.gmv));
   const silent = l.moments.reduce((n, m) => n + (m.verdict === 'unknown' ? m.gmv : 0), 0);
-  const more: Record<Reason, string[]> = {
+  const more: Record<Part, string[]> = {
     said: [],
     pinned: [l.moments.some((m) => m.verdict === 'pinned' && m.heard) ? 'ไม่ได้ยินว่าพูดถึง' : 'ไม่มีเสียงให้เทียบ'],
     own: ['ลูกค้าเลือกซื้อเอง'],
-    unknown: [before >= 1 ? `ขายก่อนแอปเริ่มดู ${baht(before)}` : '', missed >= 1 ? `แอปไม่เห็นว่าขายอะไร ${baht(missed)}` : '', silent >= 1 ? `ไม่มีเสียงให้เทียบ ${baht(silent)}` : ''].filter(Boolean),
+    unknown: [before >= 1 ? `ขายก่อนแอปเริ่มดู ${baht(before)}` : '', missed >= 1 ? `ไม่เห็นว่าขายอะไร ${baht(missed)}` : '', silent >= 1 ? `ไม่มีเสียงให้เทียบ ${baht(silent)}` : ''].filter(Boolean),
+    after: ['กดสินค้าในไลฟ์แล้วซื้อทีหลัง'],
   };
+  const often = (p: { key: Part; times: number }) => (p.key === 'after' ? (l.later?.n ? ` ${num(l.later.n)} ชิ้น` : '') : p.times && p.key !== 'unknown' ? ` ขายได้ ${num(p.times)} ครั้ง` : '');
   return (
     <section className="card lv-total">
       <div>
         <span className="muted">{on ? 'ยอดขาย (GMV) ถึงตอนนี้' : 'ยอดขาย (GMV) ทั้งไลฟ์'}</span>
         <b className="n">{baht(total)}</b>
+        {on ? null : <ReadAt l={l} />}
       </div>
       {total > 0 ? (
         <>
@@ -213,13 +219,14 @@ function Total({ l, on, which, onPick }: { l: SalesLive; on: boolean; which: Whi
                 <>
                   <span><i className={`key r-${p.key}`} />{REASON[p.key]}</span>
                   <b>{baht(p.gmv)}</b>
-                  <small>{share[i]}% ของยอด{p.times && p.key !== 'unknown' ? ` ขายได้ ${num(p.times)} ครั้ง` : ''}</small>
+                  <small>{share[i]}% ของยอด{often(p)}</small>
                   {more[p.key].map((t) => <small key={t}>{t}</small>)}
                 </>
               );
-              return p.times
-                ? <button key={p.key} type="button" className={which.reason === p.key ? 'on' : ''} title="ดูว่าขายได้ตอนไหนบ้าง" onClick={() => onPick(p.key)}>{body}</button>
-                : <div key={p.key}>{body}</div>;
+              const { key } = p;
+              return p.times && key !== 'after'
+                ? <button key={key} type="button" className={which.reason === key ? 'on' : ''} title="ดูว่าขายได้ตอนไหนบ้าง" onClick={() => onPick(key)}>{body}</button>
+                : <div key={key}>{body}</div>;
             })}
           </div>
         </>
@@ -228,6 +235,13 @@ function Total({ l, on, which, onPick }: { l: SalesLive; on: boolean; which: Whi
         : l.waitingMinutes >= 1 ? <p className="muted">ยังถอดเสียงไม่ครบ เหลืออีก {num(Math.round(l.waitingMinutes))} นาที ตัวเลขด้านบนจะเปลี่ยนเองเมื่อถอดเสร็จ</p> : null}
     </section>
   );
+}
+
+/** When the total was read after the live, and when it is next: people buy from a live later, too. */
+function ReadAt({ l: { later, againAt } }: { l: SalesLive }) {
+  const next = againAt == null ? '' : againAt <= Date.now() ? 'ในอีกไม่กี่นาที' : when(againAt);
+  if (!later && !next) return null;
+  return <small className="muted">{later ? `ยอดเมื่อ ${when(later.at)}` : 'ยังไม่รวมที่ซื้อหลังไลฟ์จบ'}{next ? ` จะเช็กอีกครั้ง ${next}` : ''}</small>;
 }
 
 // ---- when, and with whom ----
@@ -367,8 +381,8 @@ function Products({ l, onPick }: { l: SalesLive; onPick: (id: string) => void })
         <tbody>
           {(all ? sold : sold.slice(0, SHORT)).map((p) => (
             <tr key={p.id}>
-              <td><button type="button" className="as-link" title={`${p.name} กดเพื่อดูว่าขายได้ตอนไหน`} onClick={() => onPick(p.id)}>{shortName(p.name)}</button></td>
-              <td className="n">{num(p.n)} ชิ้น</td>
+              <td>{p.seen ? <button type="button" className="as-link" title={`${p.name} กดเพื่อดูว่าขายได้ตอนไหน`} onClick={() => onPick(p.id)}>{shortName(p.name)}</button> : <span title={p.name}>{shortName(p.name)}</span>}</td>
+              <td className="n">{num(p.n)} ชิ้น{p.after ? <small className="muted block">หลังไลฟ์จบ {num(p.after)}</small> : null}</td>
               <td className="share"><span className="track"><i style={{ left: 0, width: `${(p.gmv / top) * 100}%` }} /></span></td>
               <td className="n"><b>{baht(p.gmv)}</b></td>
               <td className="n muted">{pinned(p.pin)}</td>
@@ -567,7 +581,7 @@ function Sources({ live, sales }: { live: PastLive; sales: SalesLive | null }) {
     <details className="lv-sources">
       <summary>ตัวเลขพวกนี้มาจากไหน</summary>
       <ul>
-        {sales ? <li><b>ยอดขาย</b> มาจากหน้า LIVE dashboard ของ Partner Center ระหว่างไลฟ์ ออเดอร์ที่เข้าหรือยกเลิกหลังไลฟ์จบไม่รวมอยู่ในนี้</li> : null}
+        {sales ? <li><b>ยอดขาย</b> มาจากหน้า LIVE dashboard ของ Partner Center ระหว่างไลฟ์ แล้วเช็กอีกครั้งหลังจบ 1 ชั่วโมงและตอนเช้าวันถัดไป เพราะ TikTok นับคนที่กดสินค้าในไลฟ์แล้วซื้อทีหลังด้วย ออเดอร์ที่ยกเลิกหรือคืนสินค้า TikTok ไม่ได้หักออก</li> : null}
         {sales ? <li><b>พูดถึงสินค้านั้น</b> คือได้ยินชื่อหรือยี่ห้อของสินค้าใน 3 นาทีก่อนขาย ไม่ได้แปลว่าขายได้เพราะพูด สินค้าที่พูดถึงเกือบตลอดไลฟ์จะเข้ากลุ่มนี้ง่ายกว่า</li> : null}
         {live.recap?.watched ? <li><b>คนดู</b> มาจากข้อมูลไลฟ์ของ TikTok ทุก 10 วินาที</li> : null}
         {live.recap?.topics.length ? <li><b>เรื่องที่ลูกค้าถาม</b> จัดกลุ่มจากคำในคอมเมนต์ หนึ่งข้อความอยู่ได้หลายเรื่อง จึงเป็นตัวเลขโดยประมาณ</li> : null}

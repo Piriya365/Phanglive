@@ -1,6 +1,6 @@
 // One live as its summary shows it, put together from what the app keeps in three places: comments
 // and viewers (recap), who was on camera (hosts) and what sold (sales). Only sums; no drawing.
-import type { HostLive, LiveRecap, SalesBrief, SalesLive, SalesMoment, SalesPin } from './api';
+import type { HostLive, LiveRecap, SalesBrief, SalesItem, SalesLive, SalesMoment, SalesPin } from './api';
 
 const MIN = 60_000;
 
@@ -85,18 +85,24 @@ const sum = (ms: { gmv: number }[]) => ms.reduce((a, m) => a + m.gmv, 0);
 /** Baht of one sale; with a product given, only that product's: others may have sold with it. */
 export const worth = (m: SalesMoment, product?: string) => (product ? sum(m.items.filter((it) => it.id === product)) : m.gmv);
 
-/** All of the live's GMV in parts by what the host did before each sale; the parts add up to it.
- *  What the app did not see by product is unknown: sold `before` it began to watch, or `missed`
- *  (it was closed, or the product came into Partner Center's list only after it sold). */
-export function split(l: SalesLive): { total: number; parts: { key: Reason; gmv: number; times: number }[]; before: number; missed: number } {
+/** What the host did before a sale, or that it was bought after the live. */
+export type Part = Reason | 'after';
+
+/** All of the live's GMV in parts by what the host did before each sale, and what was bought after
+ *  the live; the parts add up to it. What the app did not see by product is unknown: sold `before`
+ *  it began to watch, or `missed` (it was closed, or the product came into Partner Center's list
+ *  only after it sold). */
+export function split(l: SalesLive): { total: number; parts: { key: Part; gmv: number; times: number }[]; before: number; missed: number } {
   const seen = sum(l.moments);
   const total = Math.max(l.gmvLive, seen);
-  const unseen = total - seen;
+  const after = Math.min(total - seen, l.later?.gmv ?? 0);
+  const unseen = total - seen - after;
   const before = Math.min(unseen, l.gmvLive ? l.gmvAtStart : 0);
-  const parts = REASONS.map((key) => {
+  const parts: { key: Part; gmv: number; times: number }[] = REASONS.map((key) => {
     const of = l.moments.filter((m) => m.verdict === key);
     return { key, gmv: sum(of) + (key === 'unknown' ? unseen : 0), times: of.length };
   });
+  if (after > 0) parts.push({ key: 'after', gmv: after, times: 0 });
   return { total, parts, before, missed: unseen - before };
 }
 
@@ -111,18 +117,27 @@ export function percents(values: number[]): number[] {
   return out;
 }
 
-export interface Product { id: string; name: string; n: number; gmv: number; pin?: SalesPin }
+export interface Product extends SalesItem {
+  pin?: SalesPin;
+  /** The app saw it sell: it is in `moments`. */
+  seen: boolean;
+  /** Of `n`, bought after the live (0: none, or not known). */
+  after: number;
+}
 
 /** What sold, the most baht first, and what was pinned while the app watched and never sold,
- *  longest pinned first. */
+ *  longest pinned first. Once the live was read again after it, the products are all that sold
+ *  in it, as Partner Center has them; before that, those the app saw. */
 export function products(l: SalesLive): { sold: Product[]; unsold: SalesPin[] } {
   const by = new Map<string, Product>();
+  const product = (it: SalesItem): Product => ({ ...it, pin: l.pinned.find((x) => x.id === it.id), seen: by.has(it.id), after: l.later?.items.find((x) => x.id === it.id)?.n ?? 0 });
   for (const it of l.moments.flatMap((m) => m.items)) {
-    const p = by.get(it.id) ?? { id: it.id, name: it.name, n: 0, gmv: 0, pin: l.pinned.find((x) => x.id === it.id) };
+    const p = by.get(it.id) ?? { ...product(it), n: 0, gmv: 0, seen: true };
     p.n += it.n;
     p.gmv += it.gmv;
     by.set(it.id, p);
   }
+  for (const it of l.later?.products ?? []) by.set(it.id, product(it));
   return { sold: [...by.values()].sort((a, b) => b.gmv - a.gmv), unsold: l.pinned.filter((p) => p.watched && !by.has(p.id)) };
 }
 

@@ -24,6 +24,31 @@ test('without a total from Partner Center the sales seen are the total', () => {
   assert.deepEqual([s.total, s.before, s.missed], [400, 0, 0]);
 });
 
+test('what was bought after the live is a part of its own, and in the total', () => {
+  const l = live({
+    gmvLive: 1000, gmvAtStart: 200,
+    moments: [moment(T, 400, 'said'), moment(T, 150, 'own')],
+    later: { at: T + 5 * HOUR, over: T + 4 * HOUR, gmv: 100, n: 2, items: [], products: [] },
+  });
+  const s = split(l);
+  assert.deepEqual(s.parts.map((p) => [p.key, p.gmv, p.times]), [['said', 400, 1], ['pinned', 0, 0], ['own', 150, 1], ['unknown', 350, 0], ['after', 100, 0]]);
+  assert.equal(s.parts.reduce((a, p) => a + p.gmv, 0), s.total);
+  assert.deepEqual([s.total, s.before, s.missed], [1000, 200, 150]);
+  // Read again, and nobody had bought anything: no such part.
+  assert.ok(!split({ ...l, later: { ...l.later, gmv: 0, n: 0 } }).parts.some((p) => p.key === 'after'));
+});
+
+test('read again after the live, the products are all that sold in it', () => {
+  const pin = { id: 'b', name: 'B', times: 1, minutes: 5, soldN: 0, soldGmv: 0, watched: true };
+  const l = live({
+    moments: [moment(T, 400, 'said')], pinned: [pin, { ...pin, id: 'c', name: 'C' }],
+    later: { at: T, over: T, gmv: 500, n: 1, items: [{ id: 'a', name: 'A', n: 1, gmv: 500 }], products: [{ id: 'a', name: 'A', n: 2, gmv: 900 }, { id: 'b', name: 'B', n: 1, gmv: 50 }] },
+  });
+  const p = products(l);
+  assert.deepEqual(p.sold.map((x) => [x.id, x.n, x.gmv, x.seen, x.after, !!x.pin]), [['a', 2, 900, true, 1, false], ['b', 1, 50, false, 0, true]]);
+  assert.deepEqual(p.unsold.map((x) => x.id), ['c']);
+});
+
 test('percents add up to 100', () => {
   assert.deepEqual(percents([1389622, 675693, 488174, 363281]), [48, 23, 17, 12]);
   assert.deepEqual(percents([1, 1, 1]), [34, 33, 33]);

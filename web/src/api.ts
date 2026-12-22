@@ -451,7 +451,7 @@ export type SalesRequest =
 
 export interface SalesMoment {
   at: number;
-  items: { id: string; name: string; n: number; gmv: number }[];
+  items: SalesItem[];
   gmv: number;
   pinned: string | null;
   heard: boolean;
@@ -466,7 +466,7 @@ export interface SalesMoment {
   hosts: string[];
 }
 
-/** A live in the list. `gmv`: all of it, as Partner Center showed it last. */
+/** A live in the list. `gmv`: all of it, as Partner Center showed it last (also after the live). */
 export interface SalesBrief { room: string; from: number; to: number; ended: boolean; gmv: number }
 
 export interface SalesLive {
@@ -495,6 +495,26 @@ export interface SalesLive {
   peakViewers: number;
   /** Every product pinned in the live, longest pinned first. */
   pinned: SalesPin[];
+  /** The live read again after it was over: what is bought later from its links counts too. */
+  later: SalesLater | null;
+  /** When that is done next; null: no more. */
+  againAt: number | null;
+}
+
+export interface SalesItem { id: string; name: string; n: number; gmv: number }
+
+export interface SalesLater {
+  /** When it was read, and when the live was over. */
+  at: number;
+  over: number;
+  /** Baht bought after the live (they are in `gmvLive`); 0 also when nobody watched as it ended,
+   *  so that what came since may have sold during the live. */
+  gmv: number;
+  /** How many pieces that is (0: not known), and which, if known. */
+  n: number;
+  items: SalesItem[];
+  /** All that was bought from the live, by product. */
+  products: SalesItem[];
 }
 
 export interface SalesPin {
