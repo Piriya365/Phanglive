@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use super::others::Order;
 use super::{Book, Host, Hosts, MAX_PHOTOS, Photo, is_id, now_ms, replace};
 use crate::app::{Shell, lock};
 use crate::cloud;
@@ -299,6 +300,8 @@ pub struct Sync {
     /// Held during a pass, and while it is started or stopped.
     known: tokio::sync::Mutex<Known>,
     wake: tokio::sync::Notify,
+    /// The version another computer with the code asked this one to install.
+    order: Mutex<Option<Order>>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -323,6 +326,8 @@ struct Remote {
     code: Code,
     /// Which of the seller's computers this is, where that matters.
     device: Option<cloud::Device>,
+    /// The app that is running here, when it says so (not the command in a terminal).
+    version: Option<&'static str>,
 }
 
 impl Remote {
@@ -332,6 +337,7 @@ impl Remote {
             url: url.to_string(),
             code,
             device: None,
+            version: None,
         }
     }
 
@@ -342,6 +348,9 @@ impl Remote {
             req = req
                 .header("x-phang-device", &d.id)
                 .header("x-phang-device-secret", &d.secret);
+        }
+        if let Some(v) = self.version {
+            req = req.header("x-phang-version", v);
         }
         let resp = req
             .header("x-phang-roster", self.code.hex("id"))
@@ -428,6 +437,7 @@ impl Hosts {
             return Err(format!("บันทึกไม่ได้: {e}"));
         }
         *lock(&self.sync.code) = code;
+        *lock(&self.sync.order) = None;
         *lock(&self.sync.status) = Status::default();
         // Another code, other computers.
         self.forget_others();
@@ -614,6 +624,7 @@ impl Hosts {
         };
         let mut remote = Remote::new(url, code);
         remote.device = Some(self.device()?);
+        remote.version = Some(env!("CARGO_PKG_VERSION"));
         let (from, path) = {
             let others = lock(&self.others);
             let (from, tag) = others.ask(now_ms());
@@ -624,7 +635,9 @@ impl Hosts {
         };
         match remote.call(Method::GET, &path, Vec::new()).await {
             Ok(b) => {
-                let a = serde_json::from_slice(&b).map_err(|e| e.to_string())?;
+                let a: super::others::Answer =
+                    serde_json::from_slice(&b).map_err(|e| e.to_string())?;
+                *lock(&self.sync.order) = a.update.clone();
                 self.take_others(from, a)
             }
             // The list was deleted (the next pass sees to it), or this computer has sent nothing
@@ -633,6 +646,25 @@ impl Hosts {
             Err(Fail::Other(e)) if e.contains("unknown_device") => Ok(()),
             Err(Fail::Other(e)) => Err(e),
             Err(Fail::Changed) => Err("changed".into()),
+        }
+    }
+
+    /// The version another computer with the code asked for, while this one is older.
+    pub fn asked_to_update(&self) -> Option<Order> {
+        lock(&self.sync.order).clone()
+    }
+
+    /// Tells the others how that goes: `waiting`, `installing` or `failed`.
+    pub async fn say_update(&self, to: &str, state: &str, note: Option<&str>) {
+        let (Some(url), Some(code)) = (endpoint(), *lock(&self.sync.code)) else {
+            return;
+        };
+        let mut remote = Remote::new(&url, code);
+        remote.device = self.device().ok();
+        let body = json!({"to": to, "state": state, "note": note}).to_string();
+        let said = remote.call(Method::POST, "/v1/update", body.into_bytes());
+        if let Err(e) = said.await {
+            phang_log::log!("update: telling the other computers: {e:?}");
         }
     }
 
@@ -712,6 +744,32 @@ impl Hosts {
         *known = Known::default();
         self.save_code(None)
     }
+}
+
+/// For `phanglive --team` (see `team.rs`): asks the server as this computer, without the app. Only
+/// reads the code and which device this is.
+pub async fn as_this_computer(
+    data: &std::path::Path,
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+) -> Result<Value, String> {
+    let saved = std::fs::read(data.join("hosts").join(FILE)).ok();
+    let saved = saved.and_then(|b| serde_json::from_slice::<Saved>(&b).ok());
+    let code = saved
+        .and_then(|s| Code::read(&s.code))
+        .ok_or("เครื่องนี้ยังไม่ได้ซิงก์กับเครื่องอื่น (คนไลฟ์ › ใช้รายชื่อเดียวกันหลายเครื่อง)")?;
+    let mut remote = Remote::new(&endpoint().ok_or(NO_CLOUD)?, code);
+    let dir = data.join(cloud::DIR);
+    remote.device = Some(cloud::Device::load_or_create(&dir).map_err(|e| e.to_string())?);
+    let body = body.map_or_else(Vec::new, |b| b.to_string().into_bytes());
+    let b = remote.call(method, path, body).await.map_err(|e| match e {
+        Fail::None => "ไม่มีรายชื่อของรหัสซิงก์นี้แล้ว".into(),
+        Fail::Other(e) if e.contains("no_computer") => "ไม่มีเครื่องนี้ในทีม".into(),
+        Fail::Other(e) => e,
+        Fail::Changed => "ลองใหม่อีกครั้ง".to_string(),
+    })?;
+    serde_json::from_slice(&b).map_err(|e| e.to_string())
 }
 
 /// What the page asks for (`SyncStart`, `SyncJoin`, `SyncStop`).

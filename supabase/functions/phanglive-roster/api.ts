@@ -20,12 +20,34 @@
 //
 //   GET    /v1/times?from=<ms>&have=<tag>    → {tag, same: true} | {tag, computers, times: [{handle, host, at, spans: [[ms, ms]]}]}
 //          lives that began at `from` or later; the computer is one of the list's from then on
+//          and update: {to, at} when it was asked to install a newer version than it says it has
+//          (x-phang-version: 1.2.3)
 //   DELETE /v1/device                        → {ok}    no longer
+//   POST   /v1/update   {to, state, note}    → {ok}    how it goes: waiting | installing | failed
+//
+// Any computer with the code may ask the others to install a version (the app takes only signed
+// ones, from its own release feed):
+//
+//   GET    /v1/team                          → {computers: [{id, me, version, seen, update}]}   id: its first 8
+//   POST   /v1/team/update   {to, ids | null} → {asked: n}   null: every other computer
+//   DELETE /v1/team/update                   → {ok}    asks nobody any more
 
 export interface Roster { hash: string; rev: number; photos: string[] }
 
 /** One person's time in one live that another computer watched. */
 export interface Time { handle: string; host: string; /** When the live began, ms. */ at: number; spans: [number, number][] }
+
+/** `at`: when it was asked, ms. */
+export interface Order { to: string; at: number }
+
+/** One computer with the code, as `/v1/team` shows it. */
+export interface Computer {
+  id: string;
+  version: string | null;
+  /** ms */
+  seen: number | null;
+  update: (Order & { state: string; note: string | null }) | null;
+}
 
 export interface Store {
   roster(id: string): Promise<Roster | null>;
@@ -41,7 +63,14 @@ export interface Store {
   putPhoto(id: string, photo: string, body: Uint8Array): Promise<void>;
   /** The secret's hash of a device phanglive-ingest knows. */
   device(device: string): Promise<string | null>;
-  link(id: string, device: string): Promise<void>;
+  /** The computer is one of the list's, and has this version when it says so. What another list asked of it is gone. */
+  link(id: string, device: string, version: string | null): Promise<void>;
+  /** What a computer of the list was asked to install. */
+  order(id: string, device: string): Promise<Order | null>;
+  report(id: string, device: string, to: string, state: string, note: string | null): Promise<void>;
+  team(id: string): Promise<Computer[]>;
+  /** `to` null: nothing any more. Gives how many. */
+  ask(id: string, devices: string[], to: string | null): Promise<number>;
   unlink(id: string, device: string): Promise<void>;
   /** The list's other computers, and something that changes whenever `times` does. */
   others(id: string, device: string, from: number): Promise<{ computers: number; tag: string }>;
@@ -52,6 +81,7 @@ export const LIMITS = { photos: 500, photoBytes: 1536 * 1024, bodyBytes: 4 * 102
 
 const HEX64 = /^[0-9a-f]{64}$/;
 const PHOTO = /^[0-9a-f]{32}$/;
+const VERSION = /^\d{1,5}\.\d{1,5}\.\d{1,5}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 class ApiError extends Error {
@@ -77,6 +107,23 @@ async function readCapped(req: Request, max: number): Promise<Uint8Array> {
   const b = new Uint8Array(await req.arrayBuffer());
   if (b.length > max) throw new ApiError(413, "too_large", "Body is too large");
   return b;
+}
+
+/** Whether version `a` is older than `b`. */
+export function older(a: string, b: string): boolean {
+  const [x, y] = [a, b].map((v) => v.split(".").map(Number));
+  const i = x.findIndex((n, i) => n !== y[i]);
+  return i >= 0 && x[i] < y[i];
+}
+
+async function readJson(req: Request): Promise<Record<string, unknown>> {
+  try {
+    const b = JSON.parse(new TextDecoder().decode(await readCapped(req, 16 * 1024)));
+    if (b && typeof b === "object" && !Array.isArray(b)) return b;
+  } catch (e) {
+    if (e instanceof ApiError) throw e;
+  }
+  throw new ApiError(400, "bad_json", "Body must be an object");
 }
 
 export async function handle(req: Request, store: Store): Promise<Response> {
@@ -160,7 +207,7 @@ async function route(req: Request, store: Store): Promise<Response> {
     return json({ ok: true });
   }
 
-  if ((path === "/v1/times" && req.method === "GET") || (path === "/v1/device" && req.method === "DELETE")) {
+  if (["GET /v1/times", "DELETE /v1/device", "POST /v1/update", "GET /v1/team", "POST /v1/team/update", "DELETE /v1/team/update"].includes(`${req.method} ${path}`)) {
     if (!there) throw none();
     const device = (req.headers.get("x-phang-device") ?? "").toLowerCase();
     const secret = req.headers.get("x-phang-device-secret") ?? "";
@@ -169,17 +216,46 @@ async function route(req: Request, store: Store): Promise<Response> {
     // It hasn't sent anything to phanglive-ingest yet.
     if (known == null) throw new ApiError(404, "unknown_device", "This computer is not known yet");
     if (known !== await sha256hex(secret)) throw new ApiError(401, "bad_secret", "This device's secret does not match");
-    if (req.method === "DELETE") {
+    if (path === "/v1/device") {
       await store.unlink(id, device);
       return json({ ok: true });
+    }
+    const says = req.headers.get("x-phang-version") ?? "";
+    const version = VERSION.test(says) ? says : null;
+    if (path === "/v1/update") {
+      const b = await readJson(req);
+      const note = b.note == null ? null : String(b.note).slice(0, 300);
+      if (typeof b.to !== "string" || !VERSION.test(b.to) || !["waiting", "installing", "failed"].includes(b.state as string)) throw new ApiError(400, "bad_field", "to or state is not valid");
+      await store.report(id, device, b.to, b.state as string, note);
+      return json({ ok: true });
+    }
+    if (path.startsWith("/v1/team")) {
+      await store.link(id, device, version);
+      const team = await store.team(id);
+      if (req.method === "GET") {
+        return json({ computers: team.map((c) => ({ ...c, id: c.id.slice(0, 8), me: c.id === device })) });
+      }
+      if (req.method === "DELETE") {
+        await store.ask(id, team.map((c) => c.id), null);
+        return json({ ok: true });
+      }
+      const b = await readJson(req);
+      if (typeof b.to !== "string" || !VERSION.test(b.to)) throw new ApiError(400, "bad_field", "to is not valid");
+      if (b.ids != null && !Array.isArray(b.ids)) throw new ApiError(400, "bad_field", "ids is not valid");
+      const ids = b.ids as unknown[] | null | undefined;
+      const which = team.filter((c) => ids ? ids.includes(c.id.slice(0, 8)) : c.id !== device).map((c) => c.id);
+      if (ids && which.length !== new Set(ids).size) throw new ApiError(404, "no_computer", "There is no such computer with this code");
+      return json({ asked: await store.ask(id, which, b.to) });
     }
     const q = new URL(req.url).searchParams;
     const from = Number(q.get("from") ?? 0);
     if (!Number.isSafeInteger(from) || from < 0) throw new ApiError(400, "bad_field", "from is not valid");
-    await store.link(id, device);
+    await store.link(id, device, version);
+    const asked = await store.order(id, device);
+    const update = asked && version && older(version, asked.to) ? { update: { to: asked.to, at: asked.at } } : {};
     const { computers, tag } = await store.others(id, device, from);
-    if (q.get("have") === tag) return json({ tag, same: true });
-    return json({ tag, computers, times: await store.times(id, device, from) });
+    if (q.get("have") === tag) return json({ tag, same: true, ...update });
+    return json({ tag, computers, times: await store.times(id, device, from), ...update });
   }
 
   throw new ApiError(404, "not_found", "No such endpoint");

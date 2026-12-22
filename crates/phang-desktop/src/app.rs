@@ -109,6 +109,10 @@ pub const SELFTEST_ENV: &str = "PHANGLIVE_TYPING_SELFTEST";
 pub fn run() {
     // This program also runs as the speech recognizer's own process (no window, no app).
     phang_native::speech::serve_if_worker();
+    // Nor with `--team`: a command for the terminal.
+    if let Some(code) = crate::team::run_if_asked() {
+        std::process::exit(code);
+    }
     let selftest = std::env::var(SELFTEST_ENV).ok().filter(|s| !s.is_empty());
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -314,6 +318,7 @@ fn setup(app: &mut tauri::App, selftest: Option<String>) -> Result<(), Box<dyn s
                 tauri::async_runtime::spawn(avatars::run_loop(handle.clone(), Arc::clone(&shell)));
             }
             tauri::async_runtime::spawn(update::run_loop(handle.clone(), Arc::clone(&shell)));
+            tauri::async_runtime::spawn(update::order_loop(handle.clone(), Arc::clone(&shell)));
             tauri::async_runtime::spawn(sales::run_loop(handle.clone(), Arc::clone(&shell)));
             tauri::async_runtime::spawn(hub::run_loop(handle, shell));
         }

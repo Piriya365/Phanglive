@@ -7,25 +7,39 @@
 //!   release can be passed off as an update.
 //! - Never while a live is on air or the shared reply account is reading a live's chat: installing
 //!   restarts the app. The seller is told to finish (and download the comments) first.
+//! - Another computer with the same sync code can ask this one to update (`phanglive --team`, see
+//!   `team.rs`): the same update from the same feed, with the same checks, at the first moment
+//!   without a live, and after a notice in the window. Nothing else can be asked for.
 //! - Only an installed build updates itself: a debug build, or one run from the mounted `.dmg`,
 //!   says so instead (the updater would otherwise replace the folder the program is in).
 
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::AppHandle;
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 use crate::app::{Shell, lock};
+use crate::hosts::others::Order;
 use crate::hub;
 
 /// First check this long after start (the engine and the hub loop get going first).
 const FIRST_CHECK: Duration = Duration::from_secs(20);
 /// Then again this often.
 const EVERY: Duration = Duration::from_secs(6 * 3600);
+
+/// Whether what was asked for from another computer can be done now.
+const ORDER_EVERY: Duration = Duration::from_secs(10);
+/// How long the window says so before the app goes down.
+const NOTICE: Duration = Duration::from_secs(120);
+/// After a try that failed; and how many tries one order gets, over restarts too.
+const ORDER_AGAIN: Duration = Duration::from_secs(600);
+const ORDER_TRIES: u32 = 3;
+const ORDER_FILE: &str = "update-order.json";
 
 /// What the sidebar shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -45,6 +59,10 @@ pub struct State {
     pub percent: Option<u8>,
     /// Why the last check or install failed, or why this build can't update itself.
     pub error: Option<String>,
+    /// The version another computer asked for, while it is still to be installed.
+    pub asked: Option<String>,
+    /// When that starts (ms since 1970), once it is about to.
+    pub asked_at: Option<i64>,
 }
 
 /// The updater's state plus the update on offer.
@@ -250,6 +268,159 @@ pub async fn install(app: &AppHandle, shell: &Arc<Shell>) -> Result<(), String> 
     Ok(())
 }
 
+/// How often one order was tried, in `<data>/update-order.json`: an install that fails restarts
+/// the app, which would otherwise try for ever.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Tried {
+    order: Order,
+    times: u32,
+}
+
+fn tries(data: &Path, order: &Order) -> u32 {
+    let t = std::fs::read(data.join(ORDER_FILE)).ok();
+    let t = t.and_then(|b| serde_json::from_slice::<Tried>(&b).ok());
+    t.filter(|t| t.order == *order).map_or(0, |t| t.times)
+}
+
+/// Before the try. Without the note there is no try.
+fn note_try(data: &Path, order: &Order) -> Result<(), String> {
+    let t = Tried {
+        times: tries(data, order) + 1,
+        order: order.clone(),
+    };
+    let text = serde_json::to_string(&t).map_err(|e| e.to_string())?;
+    std::fs::write(data.join(ORDER_FILE), text).map_err(|e| format!("บันทึกไม่ได้: {e}"))
+}
+
+/// Whether version `have` is at least `want` (both `1.2.3`).
+pub(crate) fn new_enough(have: &str, want: &str) -> bool {
+    let n = |v: &str| -> Option<Vec<u32>> { v.split('.').map(|p| p.parse().ok()).collect() };
+    matches!((n(have), n(want)), (Some(a), Some(b)) if a >= b)
+}
+
+/// More than `busy_reason`: nobody at this computer chose this moment.
+async fn busy_for_order(shell: &Shell) -> Option<String> {
+    if let Some(why) = busy_reason(shell).await {
+        return Some(why);
+    }
+    if crate::sales::follows_a_live() {
+        return Some("กำลังเก็บยอดขายของไลฟ์อยู่".into());
+    }
+    (!lock(&shell.logins).is_empty()).then(|| "มีหน้าต่างล็อกอินเปิดอยู่".into())
+}
+
+/// Installs what another computer with the sync code asked for (see the top).
+pub async fn order_loop(app: AppHandle, shell: Arc<Shell>) {
+    // The last thing the others were told, so that they are told once.
+    let mut told = None;
+    let mut rest = Duration::ZERO;
+    loop {
+        tokio::time::sleep(ORDER_EVERY.max(rest)).await;
+        rest = Duration::ZERO;
+        if shell.quitting.load(Ordering::SeqCst) {
+            return;
+        }
+        let order = shell.hosts.asked_to_update();
+        lock(&shell.updates).state.asked = order.as_ref().map(|o| o.to.clone());
+        let Some(order) = order else {
+            told = None;
+            continue;
+        };
+        let (state, note) = match follow_order(&app, &shell, &order).await {
+            Step::Installing => continue,
+            Step::Wait(why) => ("waiting", why),
+            Step::Failed(why) => {
+                rest = ORDER_AGAIN;
+                ("failed", why)
+            }
+        };
+        lock(&shell.updates).state.asked_at = None;
+        let tell = (order.clone(), state, note);
+        if told.as_ref() != Some(&tell) {
+            phang_log::log!("update: asked for {}: {state}: {}", order.to, tell.2);
+            shell
+                .hosts
+                .say_update(&order.to, state, Some(&tell.2))
+                .await;
+            told = Some(tell);
+        }
+    }
+}
+
+enum Step {
+    Installing,
+    Wait(String),
+    Failed(String),
+}
+
+async fn follow_order(app: &AppHandle, shell: &Arc<Shell>, order: &Order) -> Step {
+    let s = state(shell);
+    match s.phase {
+        "unsupported" => return Step::Failed(s.error.unwrap_or_default()),
+        // Someone here pressed the button.
+        "checking" | "downloading" | "installing" => return Step::Installing,
+        _ => {}
+    }
+    if tries(&shell.data_dir, order) >= ORDER_TRIES {
+        return Step::Failed(format!(
+            "ลองติดตั้งแล้ว {ORDER_TRIES} ครั้งไม่สำเร็จ ให้กดอัปเดตที่เครื่องนี้"
+        ));
+    }
+    if let Some(why) = busy_for_order(shell).await {
+        return Step::Wait(why);
+    }
+    let there = |s: &State| {
+        s.phase == "available"
+            && s.latest
+                .as_deref()
+                .is_some_and(|v| new_enough(v, &order.to))
+    };
+    let mut s = s;
+    if !there(&s) {
+        s = check(app, shell).await;
+    }
+    if !there(&s) {
+        return Step::Failed(
+            s.error
+                .unwrap_or_else(|| format!("ยังไม่มีรุ่น {} ให้โหลด", order.to)),
+        );
+    }
+    phang_log::log!("update: asked for {}, installing in {NOTICE:?}", order.to);
+    shell.hosts.say_update(&order.to, "installing", None).await;
+    let at = crate::sales::now_ms() + NOTICE.as_millis() as i64;
+    lock(&shell.updates).state.asked_at = Some(at);
+    while crate::sales::now_ms() < at {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        if shell.quitting.load(Ordering::SeqCst) || state(shell).phase != "available" {
+            return Step::Installing;
+        }
+        // Taken back meanwhile.
+        if shell.hosts.asked_to_update().as_ref() != Some(order) {
+            lock(&shell.updates).state.asked_at = None;
+            return Step::Installing;
+        }
+    }
+    if let Some(why) = busy_for_order(shell).await {
+        return Step::Wait(why);
+    }
+    if let Err(e) = note_try(&shell.data_dir, order) {
+        return Step::Failed(e);
+    }
+    if let Err(e) = install(app, shell).await {
+        return Step::Failed(e);
+    }
+    loop {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let s = state(shell);
+        if s.phase == "available" {
+            return Step::Failed(s.error.unwrap_or_default());
+        }
+        if s.phase == "installing" {
+            return Step::Installing;
+        }
+    }
+}
+
 async fn download_and_install(
     app: &AppHandle,
     shell: &Arc<Shell>,
@@ -303,7 +474,28 @@ async fn download_and_install(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
+
+    #[test]
+    fn an_order_is_tried_a_few_times_and_a_new_one_again() {
+        let dir = std::env::temp_dir().join(format!("phang-order-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let order = |at| Order {
+            to: "0.13.0".into(),
+            at,
+        };
+        assert_eq!(tries(&dir, &order(1)), 0);
+        note_try(&dir, &order(1)).unwrap();
+        note_try(&dir, &order(1)).unwrap();
+        assert_eq!((tries(&dir, &order(1)), tries(&dir, &order(2))), (2, 0));
+        note_try(&dir, &order(2)).unwrap();
+        assert_eq!(tries(&dir, &order(2)), 1);
+        assert!(note_try(&dir.join("none"), &order(1)).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+
+        assert!(new_enough("0.13.0", "0.13.0") && new_enough("0.13.1", "0.13.0"));
+        assert!(new_enough("0.13.0", "0.9.9") && new_enough("1.0.0", "0.13.0"));
+        assert!(!new_enough("0.9.9", "0.13.0") && !new_enough("x", "0.13.0"));
+    }
 
     #[test]
     fn only_installed_release_builds_update() {

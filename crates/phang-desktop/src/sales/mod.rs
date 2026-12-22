@@ -386,6 +386,11 @@ fn status() -> std::sync::MutexGuard<'static, Status> {
     STATUS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Whether the sales of a live are being kept right now.
+pub fn follows_a_live() -> bool {
+    !status().following.is_empty()
+}
+
 /// What a look at Partner Center (or a log-out) showed: logged in or not.
 fn note_login(data_dir: &Path, logged_in: bool) {
     status().login = !logged_in;

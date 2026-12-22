@@ -16,7 +16,7 @@
 //! - `lives/<name>.jsonl`: one line about the live, then one for each time what is seen changes:
 //!   which hosts, and how many faces of nobody enrolled (only the number, nothing about the face)
 
-mod others;
+pub(crate) mod others;
 pub mod roster;
 
 use std::collections::{BTreeMap, HashMap};
