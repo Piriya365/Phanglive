@@ -132,7 +132,7 @@ type Gone = 'recap' | 'hosts' | 'sales';
 const GONE: Record<Gone, { title: string; text: string }> = {
   recap: { title: 'ลบสรุปและคอมเมนต์ของไลฟ์นี้', text: 'ลบสรุปและข้อความคอมเมนต์ที่ใช้ทำสรุปออกจากเครื่องนี้ กู้คืนไม่ได้ เวลาของคนไลฟ์ ยอดขาย และคอมเมนต์บน Supabase ไม่ถูกลบ' },
   hosts: { title: 'ลบเวลาคนไลฟ์ของไลฟ์นี้', text: 'ลบเวลาที่จับไว้ ทั้งในเครื่องนี้และบน Supabase กู้คืนไม่ได้ ภาพหน้าไลฟ์และยอดขายไม่ถูกลบ' },
-  sales: { title: 'ลบยอดขายและคำพูดของไลฟ์นี้', text: 'ยอดขาย สินค้าที่ปักหมุด ข้อความที่ถอดจากเสียง และเสียงที่ยังไม่ได้ถอดของไลฟ์นี้ในเครื่องนี้จะหายไป กู้คืนไม่ได้ ข้อมูลใน Partner Center ไม่ถูกลบ' },
+  sales: { title: 'ลบยอดขายและคำพูดของไลฟ์นี้', text: 'ยอดขาย สินค้าที่ปักหมุด ข้อความที่ถอดจากเสียง และเสียงที่ยังไม่ได้ถอดของไลฟ์นี้ในเครื่องนี้จะหายไป กู้คืนไม่ได้ ข้อมูลใน Partner Center และที่ส่งขึ้น Supabase แล้วไม่ถูกลบ' },
 };
 
 function OneLive({ c, live, sales, offer, setup, reload }: { c: Channel; live: PastLive; sales: SalesLive | null; offer: boolean; setup: string; reload: () => Promise<void> }) {

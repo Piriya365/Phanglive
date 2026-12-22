@@ -21,6 +21,7 @@
 pub mod audio;
 pub mod flv;
 pub mod moments;
+pub mod share;
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
