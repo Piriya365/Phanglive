@@ -7,11 +7,12 @@ import { LiveTools } from './AccountExtras';
 import { SECTIONS } from './AppLive';
 import { ChannelBasics } from './ChannelForms';
 import { ChannelStar, LivePill, StartButton, StopButton, WatchButton, trouble } from './Channels';
-import { ShotsSetup, shotSummary } from './Captures';
+import { ShotsSetup, openShots, shotSummary } from './Captures';
 import { Answers, Timed, saySummary } from './Comments';
 import { SessionTable, StageLog } from './History';
-import { Recaps } from './Recap';
-import { HostLives, Lanes, PeopleSetup, Today, minutes, namesOf, onCamera, usePhotos } from './Hosts';
+import { Lives } from './Lives';
+import { SalesSetup } from './Sales';
+import { Lanes, PeopleSetup, minutes, namesOf, onCamera, usePhotos } from './Hosts';
 
 export function ChannelPage({ id, tab, section }: { id: string; tab: string; section: string }) {
   const d = useData();
@@ -33,7 +34,7 @@ export function ChannelPage({ id, tab, section }: { id: string; tab: string; sec
             items={[{ key: '', label: 'ตอนนี้' }, { key: 'past', label: 'ไลฟ์ที่ผ่านมา' }, { key: 'setup', label: 'ตั้งค่าช่อง' }]} />
         </div>
       </header>
-      {on === 'past' ? <Past c={c} /> : on === 'setup' ? <Setup c={c} section={section} /> : c.live && c.sessionId ? <Live key={c.sessionId} c={c} sessionId={c.sessionId} /> : <NotLive c={c} />}
+      {on === 'past' ? <Lives c={c} room={section} own={c.account ? <FromHere c={c} /> : undefined} /> : on === 'setup' ? <Setup c={c} section={section} /> : c.live && c.sessionId ? <Live key={c.sessionId} c={c} sessionId={c.sessionId} /> : <NotLive c={c} />}
     </div>
   );
 }
@@ -150,6 +151,7 @@ function parts(c: Channel, d: Data): { key: string; label: string; note: string 
     ...(d.hosts ? [{ key: 'hosts', label: 'คนไลฟ์', note: `${people ? `${people} คน` : 'ยังไม่มีคน'} · ${timing ? 'จับเวลาอยู่' : 'ไม่จับเวลา'}` }] : []),
     { key: 'messages', label: 'ข้อความส่งตามเวลา', note: saySummary(c.say, 'timed') },
     { key: 'answers', label: 'ตอบตามคำ', note: saySummary(c.say, 'answers') },
+    ...(d.sales ? [{ key: 'sales', label: 'ยอดขาย', note: d.sales.includes(c.handle.toLowerCase()) ? 'เก็บจาก Partner Center' : 'ไม่ได้เก็บ' }] : []),
     ...(d.shotSet ? [{ key: 'shots', label: 'ถ่ายภาพหน้าไลฟ์', note: c.handle ? shotSummary(d.shotSet(c.handle)) : 'ยังไม่ได้ใส่ชื่อ @' }] : []),
   ];
 }
@@ -164,11 +166,6 @@ function SetupList({ c }: { c: Channel }) {
       {parts(c, d).map((p) => <a key={p.key} href={`${at}/${p.key}`}><b>{p.label}</b><span>{p.note}</span>{Icon.back}</a>)}
     </section>
   );
-}
-
-async function openShots(handle: string) {
-  const e = await desktop()!.openCaptures!(handle);
-  if (e) toast(e, 'error');
 }
 
 /** A live from this app: the clip on now and the product to pin. */
@@ -258,22 +255,16 @@ function NotLive({ c }: { c: Channel }) {
 
 // ---- lives before ----
 
-function Past({ c }: { c: Channel }) {
-  const { hosts } = useData();
-  const sessions = usePoll(async () => (c.account ? api.sessions(c.id) : []), 5000, [c.id]);
-  const latest = sessions.data?.[0];
+/** The lives this app sent out itself: what it played, and how the latest went. */
+function FromHere({ c }: { c: Channel }) {
+  const { data } = usePoll(() => api.sessions(c.id), 5000, [c.id]);
+  const latest = data?.[0];
+  if (!data) return <section className="card muted">กำลังโหลด…</section>;
+  if (!latest) return <section className="card muted">ยังไม่เคยไลฟ์จากแอปนี้</section>;
   return (
     <div className="col gap">
-      {c.handle && desktop()?.openCaptures ? <div><button className="btn" onClick={() => openShots(c.handle)}>เปิดภาพที่ถ่ายไว้</button></div> : null}
-      {hosts && c.handle ? <><h2 style={{ margin: 0 }}>สรุปหลังจบไลฟ์</h2><Recaps handle={c.handle} /></> : null}
-      {hosts && c.handle ? <><h2 style={{ margin: '8px 0 0' }}>วันนี้</h2>{hosts.s ? <Today handle={c.handle} /> : null}<h2 style={{ margin: '8px 0 0' }}>เวลาแยกแต่ละไลฟ์</h2><HostLives handle={c.handle} /></> : null}
-      {c.account ? (
-        <>
-          <h2 style={{ margin: '8px 0 0' }}>ไลฟ์จากแอปนี้</h2>
-          {latest ? <SessionTable rows={sessions.data!} /> : <section className="card muted">ยังไม่เคยไลฟ์จากแอปนี้</section>}
-          {latest ? <section className="card"><div className="row between"><h3>ขั้นตอนของไลฟ์ล่าสุด</h3><a href={`#/history/${latest.id}`}>ดูทั้งหมด</a></div><StageLog sessionId={latest.id} live={!!c.account.live} /></section> : null}
-        </>
-      ) : null}
+      <SessionTable rows={data} />
+      <section className="card"><div className="row between"><h3>ขั้นตอนของไลฟ์ล่าสุด</h3><a href={`#/history/${latest.id}`}>ดูทั้งหมด</a></div><StageLog sessionId={latest.id} live={!!c.account!.live} /></section>
     </div>
   );
 }
@@ -317,7 +308,7 @@ function Setup({ c, section }: { c: Channel; section: string }) {
         <label className="switch-line"><span><b>เข้าไลฟ์เองเมื่อช่องขึ้น</b><span className="muted small block">ต้องเปิดไว้ ผู้ช่วยจึงจะเก็บแชท ถ่ายภาพ จับเวลาคนไลฟ์ และส่งข้อความในช่องนี้ได้</span></span><Switch on={c.joined} label="เข้าไลฟ์เองเมื่อช่องขึ้น" disabled={d.busy} onChange={join} /></label>
       </section>
       <Sections items={items} value={at} href={link}>
-        {own ? own.body(a!, d.reload) : at === 'hosts' ? <PeopleSetup c={c} /> : at === 'messages' ? <Timed c={c} /> : at === 'answers' ? <Answers c={c} /> : at === 'shots' ? <ShotsSetup c={c} /> : <ChannelBasics key={c.id + c.handle} c={c} />}
+        {own ? own.body(a!, d.reload) : at === 'hosts' ? <PeopleSetup c={c} /> : at === 'messages' ? <Timed c={c} /> : at === 'answers' ? <Answers c={c} /> : at === 'sales' ? <SalesSetup c={c} /> : at === 'shots' ? <ShotsSetup c={c} /> : <ChannelBasics key={c.id + c.handle} c={c} />}
         {next ? <div className="row end" style={{ marginTop: 28 }}><a className="btn" href={link(next.key)}>ต่อไป: {next.label}</a></div> : null}
       </Sections>
     </>

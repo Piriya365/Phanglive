@@ -13,5 +13,8 @@
   <string>ผังไลฟ์ใช้ไดรฟ์นี้เก็บภาพบันทึกหน้าไลฟ์ที่คุณเลือกไว้ กด "อนุญาต" เพื่อให้บันทึกภาพได้</string>
   <key>NSNetworkVolumesUsageDescription</key>
   <string>ผังไลฟ์ใช้ไดรฟ์นี้เก็บภาพบันทึกหน้าไลฟ์ที่คุณเลือกไว้ กด "อนุญาต" เพื่อให้บันทึกภาพได้</string>
+  <!-- Asked once when a followed live's sound is first turned into text (sales moments), on this Mac only. -->
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>ผังไลฟ์ถอดเสียงคนไลฟ์เป็นข้อความในเครื่องนี้ เพื่อดูว่าพูดอะไรก่อนขายได้ เสียงไม่ถูกส่งออกจากเครื่อง</string>
 </dict>
 </plist>

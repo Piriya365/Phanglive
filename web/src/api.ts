@@ -427,10 +427,139 @@ export interface DesktopBridge {
   saveComments?: (sessionId: string, handle: string) => Promise<{ ok: boolean; path?: string; count?: number; cancelled?: boolean; error?: string }>;
   /** Who is on camera (the "คนไลฟ์" page). New in the Tauri build. */
   hosts?: (request: HostsRequest) => Promise<unknown>;
+  /** What sold when in a followed live (Partner Center), and following a channel. New in the Tauri build. */
+  sales?: (request: SalesRequest) => Promise<unknown>;
   /** Auto-update (Tauri build): current state, check now, install the version on offer. */
   updateState?: () => Promise<UpdateState>;
   updateCheck?: () => Promise<UpdateState>;
   updateInstall?: () => Promise<{ ok: boolean; error?: string }>;
+}
+
+export type SalesRequest =
+  | { op: 'state' /** answers { channels: string[] }: the ones followed */ }
+  | { op: 'channel'; /** answers SalesChannel */ handle: string; /** the room of the live to send whole; none given: the newest, '': none */ open?: string; /** every live, not only the latest */ all?: boolean }
+  | { op: 'said'; /** answers string | null: what was said before the sale at `at` */ handle: string; room: string; at: number }
+  | { op: 'follow'; handle: string; on: boolean }
+  /** Turn sound into text after the live, not during it (a slow computer). */
+  | { op: 'speechLater'; on: boolean }
+  | { op: 'words'; fixes: SalesFix[]; hints: string[] }
+  /** `logOut`: forgets the Partner Center login on this computer; nothing is kept of new lives until the next one. */
+  | { op: 'showLogin' | 'logOut' | 'openSpeechSettings' }
+  | { op: 'forget'; handle: string; /** only this live */ room?: string }
+  /** Opens the live's GMV page of Partner Center in a window. */
+  | { op: 'showDashboard'; room: string };
+
+export interface SalesMoment {
+  at: number;
+  items: SalesItem[];
+  gmv: number;
+  pinned: string | null;
+  heard: boolean;
+  /** In the 3 minutes before, each of `items` was: spoken of, only pinned, neither, or no sound to
+   *  tell from. What sold in the same minute for another reason is one of its own (same `at`). */
+  verdict: 'said' | 'pinned' | 'own' | 'unknown';
+  /** There is text of what was said before it (op `said`). */
+  spoken: boolean;
+  /** Where the host named the product `of` (its id). */
+  quote: { of: string; before: string; word: string; after: string } | null;
+  /** Who was on camera when it sold (empty if not known). */
+  hosts: string[];
+}
+
+/** A live in the list. `gmv`: all of it, as Partner Center showed it last (also after the live). */
+export interface SalesBrief { room: string; from: number; to: number; ended: boolean; gmv: number }
+
+export interface SalesLive {
+  file: string;
+  handle: string;
+  room: string;
+  from: number;
+  to: number;
+  ended: boolean;
+  gmv: number;
+  items: number;
+  heardMinutes: number;
+  /** Sound kept for after the live that is not text yet. */
+  waitingMinutes: number;
+  speechOff: string | null;
+  moments: SalesMoment[];
+  /** The whole live's GMV on Partner Center's last look, and when the app began to watch. */
+  gmvLive: number;
+  gmvAtStart: number;
+  watchedFrom: number;
+  /** How much the GMV rose in each 5 minutes (start of each, baht) while the app watched. */
+  trend: [number, number][];
+  /** When the app did not watch in between, from and to. */
+  away: [number, number][];
+  viewers: number;
+  peakViewers: number;
+  /** Every product pinned in the live, longest pinned first. */
+  pinned: SalesPin[];
+  /** The live read again after it was over: what is bought later from its links counts too. */
+  later: SalesLater | null;
+  /** When that is done next; null: no more. */
+  againAt: number | null;
+}
+
+export interface SalesItem { id: string; name: string; n: number; gmv: number }
+
+export interface SalesLater {
+  /** When it was read, and when the live was over. */
+  at: number;
+  over: number;
+  /** Baht bought after the live (they are in `gmvLive`); 0 also when nobody watched as it ended,
+   *  so that what came since may have sold during the live. */
+  gmv: number;
+  /** How many pieces that is (0: not known), and which, if known. */
+  n: number;
+  items: SalesItem[];
+  /** All that was bought from the live, by product. */
+  products: SalesItem[];
+}
+
+export interface SalesPin {
+  id: string;
+  name: string;
+  times: number;
+  minutes: number;
+  /** Sold while pinned (as the app saw it). */
+  soldN: number;
+  soldGmv: number;
+  /** Pinned for some time while the app watched. */
+  watched: boolean;
+}
+
+/** A word the recognizer writes wrong, and what was said. */
+export interface SalesFix {
+  from: string;
+  to: string;
+}
+
+export interface SalesChannel {
+  on: boolean;
+  /** This computer can turn speech into text (macOS), and what the seller answered when asked. */
+  speech: boolean;
+  speechAccess: 'allowed' | 'ask' | 'denied';
+  /** Why sound does not become text now (it is kept, and tried again later); null: it does. */
+  speechProblem: string | null;
+  /** Turn sound into text only after the live (this computer, every channel). */
+  speechLater: boolean;
+  /** Words put right in what was said, and words given to the recognizer (every channel). */
+  fixes: SalesFix[];
+  hints: string[];
+  /** Partner Center wants a login. */
+  login: boolean;
+  /** It was logged in at the last look, maybe before this start. */
+  loggedIn: boolean;
+  listedAt: number;
+  /** Followed and on air now. */
+  live: boolean;
+  /** Newest first. */
+  lives: SalesBrief[];
+  /** The one asked for. */
+  open: SalesLive | null;
+  /** Older lives are kept but not sent. */
+  more: boolean;
 }
 
 export type HostsRequest =
@@ -475,7 +604,7 @@ export interface LiveRecap {
   /** While it is on: what was asked in the last 30 minutes, newest first. */
   questions: { k: string; at: number; t: string; topics: string[] }[];
   /** Who was on camera, longest first, whichever computer saw them, with what it was like then; and during `peak` and `drop`. */
-  people: { id: string; ms: number; comments: number; perMinute: number; watching: number | null; perHundred: number | null }[];
+  people: { id: string; ms: number; spans: [number, number][]; comments: number; perMinute: number; watching: number | null; perHundred: number | null }[];
   peakPeople: string[];
   dropPeople: string[];
 }

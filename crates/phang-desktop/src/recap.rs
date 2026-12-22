@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -484,6 +484,15 @@ fn bars(
 
 // ---------- the files ----------
 
+/// A file's first line alone: whose live it is and when it began.
+fn head(path: &Path) -> Option<Head> {
+    let mut line = String::new();
+    BufReader::new(fs::File::open(path).ok()?)
+        .read_line(&mut line)
+        .ok()?;
+    serde_json::from_str(&line).ok()
+}
+
 fn read(path: &Path) -> Option<(Head, Vec<Line>)> {
     let text = fs::read_to_string(path).ok()?;
     let mut rows = text.lines();
@@ -590,10 +599,20 @@ fn files(data_dir: &Path) -> Vec<PathBuf> {
 
 /// A channel's lives, latest first, and whether there are more than `limit`.
 pub fn of_channel(data_dir: &Path, handle: &str, limit: usize, now: i64) -> (Vec<Recap>, bool) {
-    let mut all: Vec<Recap> = files(data_dir)
+    // A file's first line says whose live it is and when it began: only this channel's latest
+    // are read whole.
+    let mut mine: Vec<(i64, PathBuf)> = files(data_dir)
+        .into_iter()
+        .filter_map(|p| {
+            let h = head(&p)?;
+            h.handle.eq_ignore_ascii_case(handle).then_some((h.from, p))
+        })
+        .collect();
+    mine.sort_by_key(|m| std::cmp::Reverse(m.0));
+    let mut all: Vec<Recap> = mine
         .iter()
-        .filter_map(|p| recap(p, now))
-        .filter(|r| r.handle.eq_ignore_ascii_case(handle))
+        .filter_map(|(_, p)| recap(p, now))
+        .take(limit + 1)
         .collect();
     all.sort_by_key(|r| std::cmp::Reverse(r.from));
     let more = all.len() > limit;
@@ -982,6 +1001,7 @@ mod tests {
         let done = &of_channel(&dir, "shop", 5, min(13)).0[0];
         assert!(!done.on && done.questions.is_empty());
         assert!(of_channel(&dir, "else", 5, min(13)).0.is_empty());
+        assert!(of_channel(&dir, "shop", 0, min(13)).1, "there is more");
         let text = fs::read_to_string(&path).unwrap();
         assert!(!text.contains("shop\",\"t\"") && !text.contains("ตะกร้า 3"));
 

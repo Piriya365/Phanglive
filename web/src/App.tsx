@@ -10,7 +10,7 @@ import { VideosPage } from './pages/Videos';
 import { HistoryPage } from './pages/History';
 import { SettingsPage } from './pages/Settings';
 
-// Hash routes: #/ · #/channel/<id>[/past | /setup/<section>] ·
+// Hash routes: #/ · #/channel/<id>[/past[/<live>] | /setup/<section>] ·
 // #/videos · #/history[/<sid>] · #/settings/<section>
 function useRoute(): string[] {
   const read = () => renamed((window.location.hash.replace(/^#\/?/, '') || '').split('/').filter(Boolean));

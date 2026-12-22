@@ -3133,6 +3133,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-speech"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f9eb609f9d2a25e0f8b76954f3acaa58348ce2a91285fe867643b2224ac4d263"
+dependencies = [
+ "block2",
+ "objc2",
+ "objc2-foundation",
+]
+
+[[package]]
 name = "objc2-ui-kit"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3370,7 +3381,7 @@ dependencies = [
 
 [[package]]
 name = "phang-core"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "chrono",
  "getrandom 0.4.4",
@@ -3380,7 +3391,7 @@ dependencies = [
 
 [[package]]
 name = "phang-desktop"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -3410,7 +3421,7 @@ dependencies = [
 
 [[package]]
 name = "phang-faces"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "image",
  "serde",
@@ -3419,14 +3430,14 @@ dependencies = [
 
 [[package]]
 name = "phang-log"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "chrono",
 ]
 
 [[package]]
 name = "phang-media"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "chrono",
  "nix",
@@ -3442,13 +3453,14 @@ dependencies = [
 
 [[package]]
 name = "phang-native"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "block2",
  "fastrand",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
+ "objc2-speech",
  "objc2-web-kit",
  "phang-log",
  "serde_json",
@@ -3461,7 +3473,7 @@ dependencies = [
 
 [[package]]
 name = "phang-replyhub"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "fastrand",
  "serde",
@@ -3470,7 +3482,7 @@ dependencies = [
 
 [[package]]
 name = "phang-server"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "axum",
  "bytes",
@@ -3499,7 +3511,7 @@ dependencies = [
 
 [[package]]
 name = "phang-vault"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -3525,7 +3537,7 @@ dependencies = [
 
 [[package]]
 name = "phang-webcast"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "base64 0.22.1",
  "flate2",

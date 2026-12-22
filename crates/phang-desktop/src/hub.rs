@@ -487,11 +487,11 @@ pub fn show_hub(shell: &Shell, session_id: &str) -> Value {
 
 /// Where hub windows wait off-screen on Windows (logical px). macOS won't keep a window there
 /// (it pulls it back until a strip shows), so there it becomes a ghost instead.
-const PARK_X: f64 = -30000.0;
-const PARK_Y: f64 = -30000.0;
+pub(crate) const PARK_X: f64 = -30000.0;
+pub(crate) const PARK_Y: f64 = -30000.0;
 
 /// Out of the seller's sight but still a visible page for the browser engine.
-async fn stow(w: &WebviewWindow) {
+pub(crate) async fn stow(w: &WebviewWindow) {
     if !phang_native::set_ghost(w.as_ref(), true)
         .await
         .unwrap_or(false)
@@ -501,7 +501,7 @@ async fn stow(w: &WebviewWindow) {
 }
 
 /// Bring it in front of the seller.
-async fn reveal(w: &WebviewWindow) {
+pub(crate) async fn reveal(w: &WebviewWindow) {
     let _ = phang_native::set_ghost(w.as_ref(), false).await;
     let _ = w.show();
     let _ = w.center();

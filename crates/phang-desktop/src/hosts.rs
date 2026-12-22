@@ -409,6 +409,41 @@ impl Hosts {
             })
     }
 
+    /// Who was on camera on a channel at each of these times (ms): the names of those seen in
+    /// the minute before, longest seen first; if nobody, in the three minutes before. Empty when
+    /// nobody was seen or this is off for the channel.
+    pub fn on_camera_at(&self, handle: &str, times: &[i64]) -> Vec<Vec<String>> {
+        if times.is_empty() || !self.on_for(handle) {
+            return vec![Vec::new(); times.len()];
+        }
+        let people = self.people_on(handle);
+        let names: HashMap<String, String> = lock(&self.book)
+            .hosts
+            .iter()
+            .map(|h| (h.id.clone(), h.name.clone()))
+            .collect();
+        times
+            .iter()
+            .map(|&t| {
+                for back in [60_000, 180_000] {
+                    let mut v: Vec<(i64, &String)> = people
+                        .iter()
+                        .map(|(id, s)| (time_in(s, t - back, t + 5_000), id))
+                        .filter(|x| x.0 > 0)
+                        .collect();
+                    if !v.is_empty() {
+                        v.sort_unstable_by(|a, b| b.cmp(a));
+                        return v
+                            .iter()
+                            .filter_map(|(_, id)| names.get(*id).cloned())
+                            .collect();
+                    }
+                }
+                Vec::new()
+            })
+            .collect()
+    }
+
     pub fn on_for(&self, handle: &str) -> bool {
         lock(&self.book)
             .channels
@@ -902,7 +937,9 @@ impl Hosts {
                 v["people"] = json!(
                     on.iter()
                         .map(|(ms, id)| {
-                            let mut p = json!(r.during(&clip(&people[*id], r.from, r.to)));
+                            let spans = clip(&people[*id], r.from, r.to);
+                            let mut p = json!(r.during(&spans));
+                            p["spans"] = json!(spans);
                             p["id"] = json!(id);
                             p["ms"] = json!(ms);
                             p

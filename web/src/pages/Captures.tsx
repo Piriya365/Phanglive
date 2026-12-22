@@ -10,6 +10,11 @@ const KEEP = [{ key: '7', label: '7 วัน' }, { key: '30', label: '30 วั
 const num = (n: number) => n.toLocaleString('th-TH');
 const name = (list: typeof EVERY, v: number) => list.find((x) => x.key === String(v))?.label ?? '';
 
+export async function openShots(handle: string) {
+  const e = await desktop()!.openCaptures!(handle);
+  if (e) toast(e, 'error');
+}
+
 /** One line about what is set, for the setup menu and for choosing channels to copy to. */
 export function shotSummary(s: CaptureState): string {
   return s.enabled ? `ทุก ${name(EVERY, s.everySeconds)} · ${s.keepDays ? `เก็บ ${s.keepDays} วัน` : 'ไม่ลบเอง'}` : 'ไม่ถ่าย';
