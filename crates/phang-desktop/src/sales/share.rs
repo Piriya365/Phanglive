@@ -47,6 +47,8 @@ struct Sent {
     hosts: u64,
     /// The file was read up to here for what was said.
     said_to: u64,
+    /// The live was over.
+    over: bool,
 }
 
 fn digest(v: &impl std::hash::Hash) -> u64 {
@@ -184,11 +186,12 @@ fn files(dir: &Path) -> Vec<(PathBuf, String)> {
 }
 
 /// Puts what changed since the last time into the outbox. `on_camera`: who was, on a channel at
-/// these times (`hosts.rs`). How many lives.
+/// these times (`hosts.rs`). `following`: the channels and rooms followed now. How many lives.
 fn share(
     data_dir: &Path,
     outbox: &Outbox,
     now: i64,
+    following: &[(String, String)],
     on_camera: impl Fn(&str, &[i64]) -> Vec<Vec<String>>,
 ) -> Result<usize, String> {
     let dir = data_dir.join(super::DIR);
@@ -227,7 +230,7 @@ fn share(
         };
         let same =
             old.is_some_and(|o| (o.len, o.modified, o.fixes) == (new.len, new.modified, new.fixes));
-        if same && now - new.modified > SETTLED {
+        if same && now - new.modified > SETTLED && old.is_some_and(|o| o.over) {
             continue;
         }
         // Who was on camera first: it is known without the long texts, and mostly nothing changed.
@@ -240,7 +243,10 @@ fn share(
         let times: Vec<i64> = short.moments.iter().map(|m| m.at).collect();
         let who = on_camera(short.handle.trim_start_matches('@'), &times);
         new.hosts = digest(&who);
-        if same && old.is_some_and(|o| o.hosts == new.hosts) {
+        // As the page says it: with the app closed before the live was over, no line says so, and
+        // that it is over comes with time and not with a change of the file.
+        new.over = short.ended || super::is_over(&short, following, now);
+        if same && old.is_some_and(|o| (o.hosts, o.over) == (new.hosts, new.over)) {
             continue;
         }
         let Some(mut live) = moments::read(&path, &fixes) else {
@@ -250,6 +256,7 @@ fn share(
         for (m, who) in live.moments.iter_mut().zip(who) {
             m.hosts = who;
         }
+        live.ended = new.over;
         // From the start again if the file is another one, or its words are put right otherwise.
         let from = old
             .filter(|o| o.fixes == new.fixes && o.said_to <= new.len)
@@ -302,10 +309,12 @@ pub async fn run_loop(shell: Arc<Shell>) {
         }
         let s = Arc::clone(&shell);
         let done = tauri::async_runtime::spawn_blocking(move || {
+            let following = super::status().following.clone();
             share(
                 &s.data_dir,
                 &Outbox::new(&s.data_dir),
                 super::now_ms(),
+                &following,
                 |h, t| s.hosts.on_camera_at(h, t),
             )
         })
@@ -365,17 +374,20 @@ mod tests {
         // Not a live's file.
         fs::write(dir.join("notes.jsonl"), "x\n").unwrap();
         let outbox = Outbox::new(&data);
-        let now = super::super::now_ms();
+        let now = super::super::now_ms().max(T + 24 * 60 * 60_000);
         let by = |who: &'static str| {
             move |h: &str, t: &[i64]| {
                 assert_eq!(h, "shop.th");
                 vec![vec![who.to_string()]; t.len()]
             }
         };
-        assert_eq!(share(&data, &outbox, now, by("เอ")), Ok(1));
+        assert_eq!(share(&data, &outbox, now, &[], by("เอ")), Ok(1));
         let all = entries(&outbox);
         assert_eq!(all.len(), 2);
-        let (Entry::Sales { body }, Entry::Said { body: said }) = (&all[0], &all[1]) else {
+        // Put in within the same millisecond, either may be the first; the function takes both ways.
+        let ((Entry::Sales { body }, Entry::Said { body: said })
+        | (Entry::Said { body: said }, Entry::Sales { body })) = (&all[0], &all[1])
+        else {
             panic!("{all:?}")
         };
         assert_eq!(body["room"], "77");
@@ -396,9 +408,9 @@ mod tests {
         assert_eq!(said["said"][0]["text"], "ไอแพด รุ่นนี้");
 
         // Nothing new: nothing sent.
-        assert_eq!(share(&data, &outbox, now, by("เอ")), Ok(0));
+        assert_eq!(share(&data, &outbox, now, &[], by("เอ")), Ok(0));
         // Someone else after all: the sales in the place of the ones waiting, the words not again.
-        assert_eq!(share(&data, &outbox, now, by("บี")), Ok(1));
+        assert_eq!(share(&data, &outbox, now, &[], by("บี")), Ok(1));
         let all = entries(&outbox);
         assert_eq!(all.len(), 2);
         assert!(all.iter().any(
@@ -409,7 +421,7 @@ mod tests {
         let more = json!({"k": "said", "at": T + 200_000, "to": T + 210_000, "text": "ขอบคุณ"});
         text.push_str(&format!("{more}\n{{\"k\":\"sa"));
         fs::write(&file, text).unwrap();
-        assert_eq!(share(&data, &outbox, now, by("บี")), Ok(1));
+        assert_eq!(share(&data, &outbox, now, &[], by("บี")), Ok(1));
         let said: Vec<Value> = entries(&outbox)
             .into_iter()
             .filter_map(|e| match e {
@@ -422,7 +434,46 @@ mod tests {
         assert_eq!(said[1][0]["text"], "ขอบคุณ");
         // Long after, a file that did not change is not even read.
         let years = now + 400 * 24 * 60 * 60_000;
-        assert_eq!(share(&data, &outbox, years, |_, _| panic!("read")), Ok(0));
+        assert_eq!(
+            share(&data, &outbox, years, &[], |_, _| panic!("read")),
+            Ok(0)
+        );
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn a_live_left_before_its_end_is_over_after_a_while() {
+        let data = std::env::temp_dir().join(format!("phang-share-{}", fastrand::u64(..)));
+        let dir = data.join(super::super::DIR);
+        fs::create_dir_all(&dir).unwrap();
+        write(&dir.join("shop.th-77.jsonl"), &live());
+        let outbox = Outbox::new(&data);
+        let nobody = |_: &str, t: &[i64]| vec![Vec::new(); t.len()];
+        let ended = || {
+            let all = entries(&outbox);
+            let mut sales = all.iter().filter_map(|e| match e {
+                Entry::Sales { body } => body["live"]["ended"].as_bool(),
+                _ => None,
+            });
+            (sales.next(), sales.next())
+        };
+        let (soon, later) = (T + 200_000, T + 142_000 + super::super::STALE + 1);
+        let followed = [("shop.th".to_string(), "77".to_string())];
+        // On air: not over, also when nothing new came for long.
+        assert_eq!(share(&data, &outbox, soon, &[], nobody), Ok(1));
+        assert_eq!(ended(), (Some(false), None));
+        assert_eq!(share(&data, &outbox, later, &followed, nobody), Ok(0));
+        // The app was closed before the end: the same file, sent again once.
+        assert_eq!(share(&data, &outbox, later, &[], nobody), Ok(1));
+        assert_eq!(ended(), (Some(true), None));
+        assert_eq!(share(&data, &outbox, later, &[], nobody), Ok(0));
+        // One the cloud has as on air is looked at however old its file is.
+        let sent = dir.join("sent.json");
+        let old = fs::read_to_string(&sent).unwrap();
+        fs::write(&sent, old.replace(",\"over\":true", "")).unwrap();
+        let years = super::super::now_ms().max(T) + 400 * 24 * 60 * 60_000;
+        assert_eq!(share(&data, &outbox, years, &[], nobody), Ok(1));
+        assert_eq!(share(&data, &outbox, years, &[], nobody), Ok(0));
         fs::remove_dir_all(data).unwrap();
     }
 }
