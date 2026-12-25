@@ -755,7 +755,9 @@ pub fn append(path: &Path, line: &Value) {
         let _ = fs::create_dir_all(dir);
     }
     if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(f, "{line}");
+        // In one write: the numbers and the text are added by different threads, and `writeln!`
+        // writes a line in many small pieces, which then mix.
+        let _ = f.write_all(format!("{line}\n").as_bytes());
     }
 }
 
@@ -1765,6 +1767,33 @@ mod tests {
 
     fn taken(v: Value) -> Taken {
         parse_taken(&v).unwrap()
+    }
+
+    #[test]
+    fn lines_written_at_the_same_time_stay_whole() {
+        let dir = std::env::temp_dir().join(format!("phang-whole-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join("a.jsonl");
+        std::thread::scope(|s| {
+            for who in 0..4 {
+                let path = &path;
+                s.spawn(move || {
+                    for n in 0..200 {
+                        append(
+                            path,
+                            &json!({"k": "said", "who": who, "n": n, "text": "ลดราคา \"วันนี้\""}),
+                        );
+                    }
+                });
+            }
+        });
+        let text = fs::read_to_string(&path).unwrap();
+        assert_eq!(text.lines().count(), 800);
+        assert!(
+            text.lines()
+                .all(|l| serde_json::from_str::<Value>(l).is_ok())
+        );
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

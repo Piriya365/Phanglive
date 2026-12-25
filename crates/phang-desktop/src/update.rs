@@ -164,6 +164,16 @@ pub async fn run_loop(app: AppHandle, shell: Arc<Shell>) {
     }
 }
 
+/// Why the check failed, for the seller. A release may be for the other system only.
+fn check_problem(e: &tauri_plugin_updater::Error) -> String {
+    use tauri_plugin_updater::Error;
+    if matches!(e, Error::TargetNotFound(_) | Error::TargetsNotFound(_)) {
+        let system = if cfg!(windows) { "Windows" } else { "Mac" };
+        return format!("ยังไม่มีอัปเดตสำหรับ {system} ใช้รุ่นนี้ต่อได้ตามปกติ แอปจะตรวจให้ใหม่เอง");
+    }
+    format!("ตรวจหาอัปเดตไม่สำเร็จ: {e}")
+}
+
 /// Asks the feed whether there is a newer version. Does nothing while one is being installed.
 pub async fn check(app: &AppHandle, shell: &Shell) -> State {
     {
@@ -178,8 +188,8 @@ pub async fn check(app: &AppHandle, shell: &Shell) -> State {
         u.state.error = None;
     }
     let found = match app.updater() {
-        Ok(up) => up.check().await.map_err(|e| e.to_string()),
-        Err(e) => Err(e.to_string()),
+        Ok(up) => up.check().await,
+        Err(e) => Err(e),
     };
     let mut u = lock(&shell.updates);
     match found {
@@ -203,7 +213,7 @@ pub async fn check(app: &AppHandle, shell: &Shell) -> State {
             } else {
                 "error"
             };
-            u.state.error = Some(format!("ตรวจหาอัปเดตไม่สำเร็จ: {e}"));
+            u.state.error = Some(check_problem(&e));
         }
     }
     u.state.clone()
@@ -474,6 +484,15 @@ async fn download_and_install(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_release_for_the_other_system_is_said_plainly() {
+        use tauri_plugin_updater::Error;
+        let none = Error::TargetsNotFound(vec!["windows-x86_64".into()]);
+        let said = check_problem(&none);
+        assert!(said.starts_with("ยังไม่มีอัปเดตสำหรับ") && !said.contains("platforms"));
+        assert!(check_problem(&Error::ReleaseNotFound).starts_with("ตรวจหาอัปเดตไม่สำเร็จ: "));
+    }
 
     #[test]
     fn an_order_is_tried_a_few_times_and_a_new_one_again() {

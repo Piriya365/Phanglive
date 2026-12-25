@@ -114,7 +114,19 @@ pub fn run() {
         std::process::exit(code);
     }
     let selftest = std::env::var(SELFTEST_ENV).ok().filter(|s| !s.is_empty());
-    let app = tauri::Builder::default()
+    let app = tauri::Builder::default();
+    // Two copies on the same data would both type into the live: the second one only brings the
+    // first one's window forward. First of the plugins, so that nothing else has started yet.
+    // Not with `PHANGLIVE_DATA` (tests, on data of their own).
+    #[cfg(windows)]
+    let app = if std::env::var_os("PHANGLIVE_DATA").is_some_and(|v| !v.is_empty()) {
+        app
+    } else {
+        app.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            bring_forward(app);
+        }))
+    };
+    let app = app
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
@@ -442,23 +454,32 @@ async fn confirm_close(app: &AppHandle, shell: &Shell) {
 
 /// Exit like the engine's SIGTERM path: stop every live (waiting for ffmpeg), let requests
 /// finish, checkpoint the database, then really exit.
+/// Brings the main window back when it is minimized or hidden, and on Windows also when it is
+/// behind other windows (a Mac has done that already).
+#[cfg(any(target_os = "macos", windows))]
+fn bring_forward(app: &AppHandle) {
+    let app = app.clone();
+    // After the caller's callback, not in it: a window coming back may draw at once, and drawing
+    // waits for the event loop, which would be waiting for the callback.
+    tauri::async_runtime::spawn(async move {
+        if let Some(w) = app.get_window(MAIN_LABEL)
+            && (cfg!(windows)
+                || w.is_minimized().unwrap_or(false)
+                || !w.is_visible().unwrap_or(true))
+        {
+            let _ = w.unminimize();
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
+    });
+}
+
 fn on_run_event(app: &AppHandle, event: RunEvent) {
     // The Dock icon was clicked. macOS brings a minimized window back only when the app has no
     // other window open, and it counts the hidden ones (live helper, Partner Center): do it here.
     #[cfg(target_os = "macos")]
     if let RunEvent::Reopen { .. } = event {
-        let app = app.clone();
-        // After this callback, not in it: a window coming back may draw at once, and drawing
-        // waits for the event loop, which would be waiting for this.
-        tauri::async_runtime::spawn(async move {
-            if let Some(w) = app.get_window(MAIN_LABEL)
-                && (w.is_minimized().unwrap_or(false) || !w.is_visible().unwrap_or(true))
-            {
-                let _ = w.unminimize();
-                let _ = w.show();
-                let _ = w.set_focus();
-            }
-        });
+        bring_forward(app);
         return;
     }
     if let RunEvent::ExitRequested { api, .. } = event {

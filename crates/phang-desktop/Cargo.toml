@@ -44,5 +44,9 @@ getrandom = "0.4.4"
 sha2 = "0.11"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 
+# Windows starts a second copy at every double click; a Mac brings the open one forward by itself.
+[target.'cfg(windows)'.dependencies]
+tauri-plugin-single-instance = "2.5.5"
+
 [dev-dependencies]
 prost = { version = "0.14", default-features = false, features = ["derive", "std"] }
